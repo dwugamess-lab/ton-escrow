@@ -104,12 +104,12 @@ jobs:
           echo '--- TSA results per contract (exit code, instruction, count) ---'
           for f in reports/tsa-*.sarif; do
             echo "== $f: $(jq '[.runs[].results[]] | length' "$f" 2>/dev/null || echo unreadable) result(s)"
-            jq -r '.runs[].results[] | (.message.text | capture("exit code: ?(?<c>-?[0-9]+)").c // .message.text) + " " + (.locations[0].logicalLocations[0].properties.inst // "?") + " method=" + (.locations[0].logicalLocations[0].decoratedName // "?")' "$f" 2>/dev/null | sort | uniq -c | sort -rn | head -40
+            jq -r '.runs[].results[] | ((.message.text | [scan("exit code:? ?(-?[0-9]+)")[0]] | first) // .message.text) + " " + (.locations[0].logicalLocations[0].properties.inst // "?") + " method=" + (.locations[0].logicalLocations[0].decoratedName // "?")' "$f" 2>/dev/null | sort | uniq -c | sort -rn | head -40
           done
           echo '--- Example inputs for range (5) and underflow (9) errors on live state ---'
           for f in reports/tsa-state-*.sarif; do
             echo "== $f"
-            jq -c '[.runs[].results[] | select(.message.text | test("code: (5|9|4|8),"))][0:3][] | {msg: .message.text, inst: .locations[0].logicalLocations[0].properties.inst, params: .properties.usedParameters}' "$f" 2>/dev/null | cut -c1-2500
+            jq -c '[.runs[].results[] | select(.message.text | test("code: (5|4|8),"))][0:3][] | {msg: .message.text, inst: .locations[0].logicalLocations[0].properties.inst, params: .properties.usedParameters}' "$f" 2>/dev/null | cut -c1-2500
           done
           {
             echo '## TSA'
