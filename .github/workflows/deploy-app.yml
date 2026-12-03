@@ -1,0 +1,97 @@
+name: Deploy Mini App (testnet)
+
+# Builds the Mini App in app/ and publishes it on Telegram Serverless hosting
+# (free, run by Telegram). Needs the repo secret TGCLOUD_TOKEN: the "CLI Access"
+# token from @BotFather -> your bot -> Serverless. It is not the bot API token.
+# Runs when the app or its testnet config changes on main, or by hand from the
+# Actions tab. The Mini App's address is shown as a notice on the run.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'config/registry.testnet.json'
+      - 'config/app.testnet.json'
+      - '.github/workflows/deploy-app.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-app
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    env:
+      TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the hosting token is set
+        id: gate
+        run: |
+          if [ -z "$TGCLOUD_TOKEN" ]; then
+            echo "::warning title=Mini App not deployed::Add the repo secret TGCLOUD_TOKEN (BotFather -> your bot -> Serverless -> CLI Access -> Access token), then run this job again."
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.skip != '1'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build
+        if: steps.gate.outputs.skip != '1'
+        env:
+          VITE_NETWORK: testnet
+          VITE_BOT_USERNAME: ${{ vars.BOT_USERNAME || 'PactlyBot' }}
+          VITE_TONCENTER_KEY: ${{ secrets.APP_TONCENTER_KEY }}
+        run: |
+          npm ci
+          export VITE_REGISTRY="$(jq -r .registry ../config/registry.testnet.json)"
+          echo "Registry: $VITE_REGISTRY  Bot: @$VITE_BOT_USERNAME"
+          npm run build
+
+      - name: Publish on Telegram Serverless
+        if: steps.gate.outputs.skip != '1'
+        env:
+          NO_COLOR: '1'
+          FORCE_COLOR: '0'
+        run: |
+          set -o pipefail
+          mkdir -p .tgcloud
+          CLI="npx --yes @tgcloud/cli@0.2.0"
+          # Known address (saved after the first deploy): write the wallet
+          # manifest before publishing, so one push is enough.
+          KNOWN=""
+          if [ -f ../config/app.testnet.json ]; then KNOWN="$(jq -r '.url // empty' ../config/app.testnet.json)"; fi
+          write_manifest() {
+            local u="${1%/}"
+            jq --arg u "$u" '.url=$u | .iconUrl=($u + "/icon.png")' public/tonconnect-manifest.json > dist/tonconnect-manifest.json
+          }
+          if [ -n "$KNOWN" ]; then write_manifest "$KNOWN"; fi
+          $CLI push --force 2>&1 | tee push.log
+          URL="$(grep -oE 'https://[A-Za-z0-9.-]+\.tgcloud\.ai/?' push.log | head -1 || true)"
+          URL="${URL%/}"
+          if [ -z "$URL" ]; then URL="$KNOWN"; fi
+          if [ -z "$URL" ]; then
+            echo "::error title=No address::Published, but the CLI printed no Mini App address. See the log above."
+            exit 1
+          fi
+          if [ "$URL" != "$KNOWN" ]; then
+            echo "First deploy at this address: updating the wallet manifest and publishing again."
+            write_manifest "$URL"
+            $CLI push --force 2>&1 | tee -a push.log
+          fi
+          echo "::notice title=Mini App URL::$URL/"
+          echo "Mini App is live at $URL/ (set it in @BotFather if not done yet)." >> "$GITHUB_STEP_SUMMARY"

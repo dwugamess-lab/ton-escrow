@@ -10,13 +10,15 @@
   },
   "dependencies": {
     "@ton/core": "0.63.1",
-    "@ton/ton": "*",
-    "@tonconnect/ui-react": "*",
+    "@ton/ton": "16.3.0",
+    "@tonconnect/ui-react": "6.1.2",
     "buffer": "^6.0.3",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "axios": "1.22.0"
   },
   "devDependencies": {
+    "@types/node": "^22.20.7",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",

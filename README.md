@@ -81,3 +81,18 @@ KEEPER_MNEMONIC="..." REGISTRY=EQ... NETWORK=testnet TONCENTER_KEY=... npm run k
 - [ ] External audit, or launch with the 500 TON cap + a public bug bounty.
 - [ ] Verify the Telegram collection addresses in `config/collections.mainnet.json` on tonviewer.com.
 - [ ] Deploy with `--mainnet`, run `setCollections`, set promo fees, start the keeper.
+
+## Mini App hosting (testnet)
+
+The Mini App is published free on Telegram Serverless by `.github/workflows/deploy-app.yml`
+whenever `app/` or the testnet config changes on `main`.
+
+1. In @BotFather: your bot → Serverless → turn on → CLI Access → Access token.
+2. Save it as the repo secret `TGCLOUD_TOKEN` (not the bot API token).
+3. The run prints the Mini App address (`https://app….tgcloud.ai/`) as a notice.
+   Set it in @BotFather as the bot's Mini App, and save it in `config/app.testnet.json`
+   as `{ "url": "…" }` so later deploys publish in one push.
+
+Optional: repo variable `BOT_USERNAME` (default `PactlyBot`) for deal links, and
+secret `APP_TONCENTER_KEY` (a free toncenter testnet key) to load faster.
+The key ends up in the public page, so never reuse the keeper's key.
