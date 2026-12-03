@@ -49,7 +49,7 @@ export async function scanRegistry(maxPages = 10): Promise<Child[]> {
         // available (HTTP 542), so fall back to a regular node.
         const txs = await client
             .getTransactions(REGISTRY, { limit: 50, lt, hash, archival: true })
-            .catch(() => client.getTransactions(REGISTRY, { limit: 50, lt, hash }));
+            .catch(() => client.getTransactions(REGISTRY!, { limit: 50, lt, hash }));
         for (const tx of txs) {
             for (const m of tx.outMessages.values()) {
                 if (m.info.type !== 'internal' || !m.init?.code) continue;
