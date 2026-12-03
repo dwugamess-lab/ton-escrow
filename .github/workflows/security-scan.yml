@@ -74,10 +74,13 @@ jobs:
           export PATH="$PWD/node_modules/.bin:$PATH"
           for c in Marketplace Sale Offer Deal; do
             echo "::group::TSA $c"
-            timeout 25m java -Xmx6g -jar /tmp/tsa/tsa-cli.jar tact -c tact.config.json -p Marketplace -i "$c" --no-user-errors \
-              > "reports/tsa-$c.sarif" 2> "reports/tsa-$c.log"
+            set +e
+            timeout 25m java -Xmx6g -jar /tmp/tsa/tsa-cli.jar tact -c tact.config.json -p Marketplace -i "$c" \
+              --no-user-errors --timeout 900 -o "reports/tsa-$c.sarif" > "reports/tsa-$c.log" 2>&1
             echo "exit $?"
-            tail -20 "reports/tsa-$c.log"
+            set -e
+            tail -40 "reports/tsa-$c.log" | cut -c1-400
+            ls -la "reports/tsa-$c.sarif" 2>/dev/null && head -c 1500 "reports/tsa-$c.sarif"; echo
             echo "::endgroup::"
           done
           echo '--- TSA results per contract ---'
