@@ -5,7 +5,7 @@
 // Run:  KEEPER_MNEMONIC="word1 ... word24" REGISTRY=EQ... NETWORK=testnet TONCENTER_KEY=... npx ts-node scripts/keeper.ts
 import { Address, Cell, beginCell, internal, toNano } from '@ton/core';
 import { TonClient } from '@ton/ton';
-import { openBotWallet } from './wallet';
+import { openBotWallet, rpc } from './wallet';
 import { Offer, storeCloseOffer } from '../build/Marketplace/Marketplace_Offer';
 import { Deal, storeDealClose } from '../build/Marketplace/Marketplace_Deal';
 
@@ -33,7 +33,7 @@ async function discover(hashes: { offer: string; deal: string }) {
     let lt: string | undefined, hash: string | undefined;
     let maxLt = newestLt;
     for (let page = 0; page < 20; page++) {
-        const txs = await client.getTransactions(registry, { limit: 50, lt, hash, archival: true });
+        const txs = await rpc(() => client.getTransactions(registry, { limit: 50, lt, hash, archival: true }));
         let reachedOld = false;
         for (const tx of txs) {
             if (tx.lt <= newestLt) { reachedOld = true; break; }
@@ -54,8 +54,7 @@ async function discover(hashes: { offer: string; deal: string }) {
 }
 
 async function main() {
-    const pace = async <T>(f: () => Promise<T>) => { await sleep(1100); return f(); };
-    const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, NETWORK !== 'mainnet', pace);
+    const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, NETWORK !== 'mainnet', rpc);
     console.log(`Keeper wallet ${bot.address} (${bot.version}) on ${NETWORK}; registry ${registry.toString()}`);
     const hashes = await codeHashes();
     for (;;) {
@@ -65,15 +64,16 @@ async function main() {
             for (const [addrS, kind] of known) {
                 if (done.has(addrS)) continue;
                 const addr = Address.parse(addrS);
-                await sleep(1100);
-                const st = kind === 'offer' ? await client.open(Offer.fromAddress(addr)).getState() : await client.open(Deal.fromAddress(addr)).getState();
+                const st: { closed: boolean; cfg: { expiry: bigint } } = kind === 'offer'
+                    ? await rpc(() => client.open(Offer.fromAddress(addr)).getState())
+                    : await rpc(() => client.open(Deal.fromAddress(addr)).getState());
                 if (st.closed) { done.add(addrS); continue; }
                 if (now < Number(st.cfg.expiry)) continue;
                 const body: Cell = kind === 'offer'
                     ? beginCell().store(storeCloseOffer({ $$type: 'CloseOffer', queryId: 0n })).endCell()
                     : beginCell().store(storeDealClose({ $$type: 'DealClose', queryId: 0n })).endCell();
-                const seqno = await bot.getSeqno();
-                await bot.send(seqno, [internal({ to: addr, value: toNano('0.05'), bounce: true, body })]);
+                const seqno = await rpc(() => bot.getSeqno());
+                await rpc(() => bot.send(seqno, [internal({ to: addr, value: toNano('0.05'), bounce: true, body })]));
                 console.log(`${new Date().toISOString()} closed expired ${kind} ${addrS}`);
                 done.add(addrS);
                 await sleep(15000); // wait for seqno to advance

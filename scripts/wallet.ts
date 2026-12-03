@@ -5,6 +5,21 @@ import { MessageRelaxed, SendMode } from '@ton/core';
 import { TonClient, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { mnemonicToPrivateKey } from '@ton/crypto';
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Public toncenter allows ~1 request/second without an API key: pace every
+// call and retry with backoff when it answers 429 or has a hiccup.
+export async function rpc<T>(fn: () => Promise<T>): Promise<T> {
+    for (let i = 0; ; i++) {
+        await sleep(1500);
+        try { return await fn(); } catch (e) {
+            if (i >= 6) throw e;
+            console.log(`  retrying after: ${(e as Error).message}`);
+            await sleep(3000 * (i + 1));
+        }
+    }
+}
+
 export async function openBotWallet(client: TonClient, mnemonic: string, testnet: boolean, pace: <T>(f: () => Promise<T>) => Promise<T>) {
     const key = await mnemonicToPrivateKey(mnemonic.trim().split(/\s+/));
     const v5 = client.open(WalletContractV5R1.create({ workchain: 0, publicKey: key.publicKey, walletId: { networkGlobalId: testnet ? -3 : -239 } }));
