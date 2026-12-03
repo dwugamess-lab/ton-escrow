@@ -83,10 +83,33 @@ jobs:
             ls -la "reports/tsa-$c.sarif" 2>/dev/null && head -c 1500 "reports/tsa-$c.sarif"; echo
             echo "::endgroup::"
           done
-          echo '--- TSA results per contract ---'
+          # Second pass: real live state (from the Sandbox), so only the incoming
+          # message is symbolic. Findings here matter most.
+          mkdir -p reports/state
+          npx ts-node scripts/tsaData.ts reports/state
+          for c in Marketplace Sale Offer Deal; do
+            echo "::group::TSA $c (live state)"
+            set +e
+            for fmt in hex b64; do
+              timeout 20m java -Xmx6g -jar /tmp/tsa/tsa-cli.jar tact -c tact.config.json -p Marketplace -i "$c" \
+                --no-user-errors --timeout 900 -d "$(cat reports/state/$c.data.$fmt)" -o "reports/tsa-state-$c.sarif" > "reports/tsa-state-$c.log" 2>&1
+              code=$?
+              echo "format $fmt exit $code"
+              [ $code -eq 0 ] && break
+              tail -15 "reports/tsa-state-$c.log" | cut -c1-400
+            done
+            set -e
+            echo "::endgroup::"
+          done
+          echo '--- TSA results per contract (exit code, instruction, count) ---'
           for f in reports/tsa-*.sarif; do
             echo "== $f: $(jq '[.runs[].results[]] | length' "$f" 2>/dev/null || echo unreadable) result(s)"
-            jq -c '.runs[].results[] | {ruleId, level, msg: .message.text, loc: .locations, props: .properties}' "$f" 2>/dev/null | cut -c1-1500 | head -40 || head -c 3000 "$f"
+            jq -r '.runs[].results[] | (.message.text | capture("exit code: ?(?<c>-?[0-9]+)").c // .message.text) + " " + (.locations[0].logicalLocations[0].properties.inst // "?") + " method=" + (.locations[0].logicalLocations[0].decoratedName // "?")' "$f" 2>/dev/null | sort | uniq -c | sort -rn | head -40
+          done
+          echo '--- Example inputs for range (5) and underflow (9) errors on live state ---'
+          for f in reports/tsa-state-*.sarif; do
+            echo "== $f"
+            jq -c '[.runs[].results[] | select(.message.text | test("code: (5|9|4|8),"))][0:3][] | {msg: .message.text, inst: .locations[0].logicalLocations[0].properties.inst, params: .properties.usedParameters}' "$f" 2>/dev/null | cut -c1-2500
           done
           {
             echo '## TSA'
