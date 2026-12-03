@@ -11,6 +11,18 @@ import { readFileSync } from 'fs';
 import { Marketplace } from '../build/Marketplace/Marketplace_Marketplace';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Public toncenter allows ~1 request/second without a key: pace and retry.
+async function rpc<T>(fn: () => Promise<T>): Promise<T> {
+    for (let i = 0; ; i++) {
+        await sleep(1500);
+        try { return await fn(); } catch (e) {
+            if (i >= 6) throw e;
+            console.log(`  retrying after: ${(e as Error).message}`);
+            await sleep(3000 * (i + 1));
+        }
+    }
+}
+const note = (m: string) => console.log(process.env.GITHUB_ACTIONS ? `::notice::${m}` : m);
 
 async function main() {
     if ((process.env.NETWORK ?? 'testnet') !== 'testnet') throw new Error('This script only deploys on testnet.');
@@ -27,32 +39,35 @@ async function main() {
 
     const client = new TonClient({ endpoint: 'https://testnet.toncenter.com/api/v2/jsonRPC', apiKey: process.env.TONCENTER_KEY });
     const opened = client.open(market);
-    if (await client.isContractDeployed(market.address)) {
+    if (await rpc(() => client.isContractDeployed(market.address))) {
         console.log('Already deployed, nothing to do.');
     } else {
         const key = await mnemonicToPrivateKey(process.env.KEEPER_MNEMONIC!.trim().split(/\s+/));
         const wallet = client.open(WalletContractV4.create({ workchain: 0, publicKey: key.publicKey }));
-        const balance = await wallet.getBalance();
-        console.log(`Paying wallet ${wallet.address.toString({ testOnly: true })}, balance ${Number(balance) / 1e9} TON`);
+        const balance = await rpc(() => wallet.getBalance());
+        note(`Bot (paying) wallet ${wallet.address.toString({ testOnly: true, bounceable: false })} has ${Number(balance) / 1e9} test TON`);
         const value = toNano(process.env.DEPLOY_VALUE ?? '0.5');
         if (balance < value + toNano('0.1')) throw new Error('Paying wallet needs more test TON (top it up from @testgiver_ton_bot).');
-        await sleep(1100);
-        const seqno = await wallet.getSeqno();
-        await wallet.sendTransfer({
+        const seqno = await rpc(() => wallet.getSeqno());
+        await rpc(() => wallet.sendTransfer({
             seqno, secretKey: key.secretKey,
             messages: [internal({ to: market.address, value, bounce: false, init: market.init!, body: undefined })],
-        });
+        }));
         console.log('Deploy sent, waiting for it to land...');
         let ok = false;
         for (let i = 0; i < 30 && !ok; i++) {
             await sleep(4000);
-            ok = await client.isContractDeployed(market.address);
+            ok = await rpc(() => client.isContractDeployed(market.address));
         }
         if (!ok) throw new Error('Deploy not visible after 2 minutes; check the address on testnet.tonviewer.com');
     }
-    await sleep(1100);
-    const c = await opened.getConfig();
+    const c = await rpc(() => opened.getConfig());
+    note(`Marketplace is live at ${addr}`);
     console.log(`Live. Fees: other NFTs ${Number(c.defaultFeeBps) / 100}%, OTC ${Number(c.otcFeeBps) / 100}% (min ${Number(c.otcMinFee) / 1e9} TON), cap ${Number(c.maxPrice) / 1e9} TON`);
     console.log(`View: https://testnet.tonviewer.com/${addr}`);
 }
-main().catch((e) => { console.error(e.message ?? e); process.exit(1); });
+main().catch((e) => {
+    const m = (e as Error).message ?? String(e);
+    console.log(process.env.GITHUB_ACTIONS ? `::error::${m}` : m);
+    process.exit(1);
+});

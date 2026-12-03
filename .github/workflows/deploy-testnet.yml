@@ -6,7 +6,7 @@ name: Deploy marketplace (testnet)
 on:
   push:
     branches: [main]
-    paths: ['config/registry.testnet.json']
+    paths: ['config/registry.testnet.json', 'scripts/deployTestnet.ts']
   workflow_dispatch: {}
 
 permissions:
