@@ -2,17 +2,49 @@
 
 Date: 2026-12-03 · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
 
-**This is an internal review by the developer, not an independent audit.** It is meant to cut the
+**This is an internal review by the developer, not an independent audit.** Updated Dec 3, 2026
+with free scanner results, a TON audit checklist pass and an external review list. It is meant to cut the
 cost and time of an external audit, and to support a capped launch until one is done.
 
 ## Result
 
-- 35 automated tests pass: 32 unit and attack tests, plus 3 invariant fuzzers that run
-  360 random sequences of honest, mistaken and hostile actions (120 per trade type).
-- One fund-handling issue was found and fixed (F-1 below). No open critical or high findings.
-- Static analysis (Misti 0.x): 0 security findings; 63 gas-optimisation hints (low/medium "prefer
-  `message()` over `send()`", "prefer `throwUnless`"). Left as-is for readability; can be applied
-  before audit.
+- 44 automated tests pass: 41 unit, attack and recovery tests, plus 3 invariant fuzzers that run
+  360 random sequences of honest, mistaken and hostile actions (120 per trade type). The fuzzers
+  now also send NFTs without a notification, overpay, and retry deliveries.
+- Second pass (Dec 3, 2026): free scanners, a checklist review, and an external review list
+  (R-1 to R-7 below). Everything rated High or Medium is fixed. Two Low items remain open (R-4, F-3).
+- These fixes change the contracts, so the testnet registry must be redeployed to use them.
+
+## Automated scanners (free)
+
+Both run on every contract change through `.github/workflows/security-scan.yml`.
+
+| Tool | What it does | Result |
+|---|---|---|
+| Misti 0.9 (nowarp), all detectors, with Souffle | Static analysis of the Tact source, 40+ TON-specific detectors | 0 security findings. 88 gas or style hints ("use `message()`", "use `throwUnless`", condition order). `UnboundMap` on `collections` is a false positive: only the owner adds entries and `RemoveCollection` deletes them. |
+| TSA 0.5.3 (tonsec.dev) | Symbolic execution of the compiled TVM code of all 4 contracts, looking for runtime crashes (overflows, cell under/overflow) | See the scan workflow log; summary in the PR |
+
+## Checklist review
+
+Checked against the Certora TON audit guide (Nov 2026) and the arXiv TON audit checklist
+(2509.10823). Items that do not apply: external messages, signatures, seqno replay, upgrades
+(no `SETCODE`), randomness, jettons.
+
+| Checklist item | How the contracts handle it |
+|---|---|
+| Sender authentication | NFT messages accepted only from `cfg.nft`; admin only from `owner`; child admin only from `registry`; only the registry can mark a trade `deployed` |
+| Notifications only when forward amount > 0 (Certora 4) | Was a gap: R-5. Fixed with `RetryDelivery` and `RescueStray` |
+| Non-atomic flows, failed downstream steps (Certora 6, 12, 13, 26) | Was a gap: a failed NFT transfer after payouts had no recovery (R-3). Fixed: recipient stored, `RetryDelivery` |
+| Bounced messages, no double refund (Certora 11, 14) | Only NFT transfers are bounceable; payouts are not. `bounced` only forwards leftover gas from a closed contract and changes no accounting |
+| Overlapping requests, races (arXiv 7-10) | One-shot `closed` flag; first message wins, later ones fail and bounce. Fuzzed |
+| Attached value vs. fees (Certora 23, 27, 33) | Every entry checks value up front; payouts use mode 1; tests assert exact payouts |
+| Mode 128 reachable only safely (Certora 25) | `refundRest` (mode 128 plus 0.01 TON reserve) runs only when a trade closes, and only to the stored buyer or seller |
+| Return excess to sender (arXiv 23) | Was a gap in Deal: R-6. Fixed |
+| Trailing data, cell parsing (Certora 28-30) | Tact-generated parsers; `forwardPayload` is `remaining` by standard |
+| Unbounded data and loops (Certora 31-32, arXiv 20, 24) | No loops. One map, admin-only |
+| Storage fees, freezing (Certora 34, arXiv 6) | A live listing loses about 0.002 TON a year to storage (measured over a simulated 10 years); 0.01 TON reserve kept on close |
+| Privileged configuration (Certora 37) | Hard caps in code; trades snapshot their terms; two-step owner transfer. New admin power: `RescueStray`, limited to NFTs no trade owes anyone |
+| Integer issues (arXiv 18) | Unsigned coins; fee + royalty < price enforced; rounds down |
 
 ## Invariants checked by the fuzzers (after every random sequence)
 
@@ -52,10 +84,10 @@ cost and time of an external audit, and to support a capped launch until one is 
 | F-4 | Info | The registry cannot verify on-chain that an NFT belongs to the collection the seller names. A false claim only changes our fee category; buyers are protected because the app verifies the NFT against the collection before showing it | Accepted; app-side check is mandatory |
 | F-5 | Info | TON sent by mistake to the registry cannot be withdrawn (no withdraw function, on purpose) | Accepted |
 | F-6 | Info | Leftover gas in a closed OTC deal goes to the seller (who funded creation); the buyer's unused gas is returned as a fixed 0.08 TON | Accepted |
-
-## Not yet covered (do before mainnet)
-
-- Test against the real Telegram username, number and gift NFT contracts (fork mainnet state in the
-  Sandbox); TON APIs were not reachable from the build environment.
-- Testnet beta with real wallets through the Mini App.
-- External audit, or until then: per-trade cap (500 TON, already in code) + public bug bounty.
+| R-1 | High (app) | A scammer can deploy a collection and an item that confirm each other; the app showed any such item as "✓ Verified collection". In an OTC deal the victim would pay for a worthless NFT | Fixed: green check only for collections on our known list. Others show "Unlisted collection, check the address" and need an explicit confirmation before Buy or Pay |
+| R-2 | Medium (app) | Deal "Pay" button was enabled while the item check was loading or had failed | Fixed: Pay stays disabled until the check succeeds, as on the Buy page |
+| R-3 | Medium | If an NFT transfer fails after a swap, payouts have already gone out and the NFT stayed in the closed contract with no way out. The Sale did not even store the buyer | Fixed: every trade stores the NFT's recipient (`nftTo`); anyone can send `RetryDelivery`, which can only send the NFT to that recipient |
+| R-4 | Low | A seller calling the registry directly can name a cheaper collection to pay a lower fee or no royalty | Open (known as F-4). In the app, listings whose fee terms do not match the NFT's real collection cannot be bought. Before mainnet: check `get_static_data` on-chain |
+| R-5 | Low (found by us too; we rated it Medium) | An NFT sent without a forward amount (the default in many wallets) never notifies the contract. In a Deal or Offer it was stuck for good | Fixed: Deal records the seller as recipient on close, so `RetryDelivery` returns it. Offer and other strays: admin `RescueStray` through the registry, only for closed trades and never for an NFT a trade owes someone |
+| R-6 | Low (found by us too) | An OTC buyer's overpayment went to the seller. The app itself always sent about 0.05 TON extra | Fixed: `buyerExtra` is tracked and always returned to the buyer |
+| R-7 | Ops | The keeper bot scanned only the latest ~1,000 registry transactions per run | Fixed: it keeps its scan position between runs (GitHub Actions cache) and walks all older history over several runs |
