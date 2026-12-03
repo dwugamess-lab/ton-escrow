@@ -1,19 +1,13 @@
-name: Deploy Mini App (testnet)
+name: Deploy Mini App to Telegram Serverless (testnet)
 
 # Builds the Mini App in app/ and publishes it on Telegram Serverless hosting
 # (free, run by Telegram). Needs the repo secret TGCLOUD_TOKEN: the "CLI Access"
 # token from @BotFather -> your bot -> Serverless. It is not the bot API token.
-# Runs when the app or its testnet config changes on main, or by hand from the
-# Actions tab. The Mini App's address is shown as a notice on the run.
+# Telegram Serverless is in beta with a waitlist, so this job runs only by hand
+# from the Actions tab; GitHub Pages (deploy-pages.yml) hosts the app for now.
+# The Mini App's address is shown as a notice on the run.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - 'config/registry.testnet.json'
-      - 'config/app.testnet.json'
-      - '.github/workflows/deploy-app.yml'
   workflow_dispatch: {}
 
 permissions:
@@ -54,7 +48,7 @@ jobs:
         if: steps.gate.outputs.skip != '1'
         env:
           VITE_NETWORK: testnet
-          VITE_BOT_USERNAME: ${{ vars.BOT_USERNAME || 'PactlyBot' }}
+          VITE_BOT_USERNAME: ${{ vars.BOT_USERNAME || 'PactlyMarketBot' }}
           VITE_TONCENTER_KEY: ${{ secrets.APP_TONCENTER_KEY }}
         run: |
           npm ci
