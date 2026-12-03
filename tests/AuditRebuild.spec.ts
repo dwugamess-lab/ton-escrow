@@ -129,4 +129,45 @@ describe('Audit fixes (Claude + Gemini)', () => {
         expect(r.transactions).toHaveTransaction({ to: offer.address, success: true });
         expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
     });
+
+    // Gemini round 3 asked whether an Offer funded with the bare minimum can run
+    // out of TON when accepted (exit code 37). It cannot: the registry requires
+    // price + TRADE_GAS + CREATE_GAS, and this checks the tightest cases.
+    it.each([toNano('0.1'), toNano('10'), toNano('500')])('minimum-funded Offer at %s nanoTON accepts after 30 days with max fee + royalty and a tiny forward', async (price) => {
+        await env.market.send(env.owner.getSender(), { value: toNano('0.05') }, {
+            $$type: 'SetCollection', collection: env.collection.address, feeBps: 300n, royaltyBps: 1000n, royaltyAddr: env.royaltyWallet.address,
+        });
+        const r0 = await env.market.send(env.buyer.getSender(), { value: price + TRADE_GAS + toNano('0.05') }, {
+            $$type: 'CreateOffer', queryId: 9n, nft: env.nft.address, collection: env.collection.address, price, durationHours: 720n,
+        });
+        const child = r0.transactions.find((t: any) => t.inMessage?.info?.src?.equals?.(env.market.address))!;
+        const offer = env.chain.openContract(Offer.fromAddress((child.inMessage!.info as any).dest));
+        expect((await offer.getState()).deployed).toBe(true);
+        env.chain.now = env.chain.now! + 30 * 24 * 3600 - 60;
+        const r = await transferNft(env.nft, env.seller, offer.address, toNano('0.01'));
+        expect(r.transactions).toHaveTransaction({ to: offer.address, success: true });
+        expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
+        expect((await offer.getState()).closed).toBe(true);
+    });
+
+    it('minimum-funded Sale buy and Deal settle succeed at the smallest price', async () => {
+        const price = toNano('0.1');
+        await env.market.send(env.owner.getSender(), { value: toNano('0.05') }, {
+            $$type: 'SetCollection', collection: env.collection.address, feeBps: 300n, royaltyBps: 1000n, royaltyAddr: env.royaltyWallet.address,
+        });
+        const { sale } = await createSale(env, price);
+        await transferNft(env.nft, env.seller, sale.address);
+        let r = await sale.send(env.buyer.getSender(), { value: price + TRADE_GAS }, { $$type: 'Buy', queryId: 0n, expectedPrice: price });
+        expect(r.transactions).toHaveTransaction({ to: sale.address, success: true });
+        expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
+
+        const nft2 = await deployNft(env.chain, env.seller);
+        env.nft = nft2;
+        const dprice = toNano('2');   // smallest deal price that covers the 0.5 TON minimum fee + 10% royalty
+        const { deal } = await createDeal(env, dprice);
+        await transferNft(nft2, env.seller, deal.address, toNano('0.05'));
+        r = await deal.send(env.buyer.getSender(), { value: dprice + TRADE_GAS + COMMITMENT }, { $$type: 'DealPay', queryId: 0n, expectedPrice: dprice });
+        expect(r.transactions).toHaveTransaction({ to: deal.address, success: true });
+        expect(await nft2.getOwner()).toEqualAddress(env.buyer.address);
+    });
 });
