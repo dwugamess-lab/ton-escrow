@@ -22,7 +22,7 @@ Both run on every contract change through `.github/workflows/security-scan.yml`.
 | Tool | What it does | Result |
 |---|---|---|
 | Misti 0.9 (nowarp), all detectors, with Souffle | Static analysis of the Tact source, 40+ TON-specific detectors | 0 security findings. 88 gas or style hints ("use `message()`", "use `throwUnless`", condition order). `UnboundMap` on `collections` is a false positive: only the owner adds entries and `RemoveCollection` deletes them. |
-| TSA 0.5.3 (tonsec.dev) | Symbolic execution of the compiled TVM code of all 4 contracts, looking for runtime crashes (overflows, cell under/overflow) | See the scan workflow log; summary in the PR |
+| TSA 0.5.3 (tonsec.dev) | Symbolic execution of the compiled TVM code of all 4 contracts, looking for runtime crashes (overflows, cell under/overflow). Run twice: with arbitrary storage, and with real live storage from the Sandbox (`scripts/tsaData.ts`) | **Live storage: no real issues.** Every result is an intended rejection: our own `require` checks, exit 130 (unknown message), exit 9 (malformed or truncated message body) and exit 11 (external messages, which the contracts refuse). Arbitrary storage also gives exit 5 (value too large to store) in `STU`/`STGRAMS`; these need storage values the contracts can never write (e.g. a stored amount near 2^120 nanoTON), so they are false positives. Limitation: live-storage runs start from freshly opened trades, not from every later state; the fuzzers cover those |
 
 ## Checklist review
 
