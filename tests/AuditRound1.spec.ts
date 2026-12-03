@@ -211,4 +211,74 @@ describe('Audit round 1 fixes', () => {
         expect(r.transactions).toHaveTransaction({ to: offer.address, success: true });
         expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
     });
+
+    // ---------------- round 2: tests requested by Gemini ----------------
+
+    it('Deal: if returning the NFT to the seller on cancel bounces, RescueNft returns it to the seller', async () => {
+        const { deal } = await createDeal(env, toNano('10'));
+        await transferNft(env.nft, env.seller, deal.address, toNano('0.1'));
+        await refuse(toNano('0.07'));
+        await deal.send(env.seller.getSender(), { value: toNano('0.05') }, { $$type: 'DealClose', queryId: 0n });
+        expect(await env.nft.getOwner()).toEqualAddress(deal.address);
+        const st = await deal.getState();
+        expect(st.closed).toBe(true);
+        expect(st.nftOwedTo!).toEqualAddress(env.seller.address);
+        expect(st.strayReturnTo).toBeNull();
+        await rescue(deal, env.buyer);   // anyone may trigger it; it can only go to the seller
+        expect(await env.nft.getOwner()).toEqualAddress(env.seller.address);
+    });
+
+    it('Deal: if returning the NFT after the deadline bounces, RescueNft returns it to the seller', async () => {
+        const { deal } = await createDeal(env, toNano('10'));
+        await transferNft(env.nft, env.seller, deal.address, toNano('0.1'));
+        await refuse(toNano('0.07'));
+        env.chain.now = env.chain.now! + 24 * 3600;
+        await deal.send(env.stranger.getSender(), { value: toNano('0.05') }, { $$type: 'DealClose', queryId: 0n });
+        expect(await env.nft.getOwner()).toEqualAddress(deal.address);
+        await rescue(deal, env.stranger);
+        expect(await env.nft.getOwner()).toEqualAddress(env.seller.address);
+    });
+
+    it('RescueNft gas floor: 0.07 TON works, just below is refused', async () => {
+        const price = toNano('10');
+        const { sale } = await createSale(env, price);
+        await transferNft(env.nft, env.seller, sale.address);
+        await refuse(toNano('0.07'));
+        await sale.send(env.buyer.getSender(), { value: price + toNano('0.2') }, { $$type: 'Buy', queryId: 0n, expectedPrice: price });
+        await refuse(0n);
+        let r = await rescue(sale, env.stranger, toNano('0.07') - 1n);
+        expect(r.transactions).toHaveTransaction({ to: sale.address, success: false });
+        expect(await env.nft.getOwner()).toEqualAddress(sale.address);
+        r = await rescue(sale, env.stranger, toNano('0.07'));
+        expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
+    });
+
+    it('expiry boundary: one second before the deadline works, at the deadline it does not', async () => {
+        const price = toNano('10');
+        const payTx = (d: any) => d.send(env.buyer.getSender(), { value: price + TRADE_GAS + COMMITMENT }, { $$type: 'DealPay', queryId: 0n, expectedPrice: price });
+        const { deal: early } = await createDeal(env, price);
+        const { deal: late } = await createDeal(env, price);   // same block, same deadline
+        const expiry = Number((await early.getState()).cfg.expiry);
+        expect(Number((await late.getState()).cfg.expiry)).toBe(expiry);
+        env.chain.now = expiry - 1;
+        let r = await payTx(early);
+        expect(r.transactions).toHaveTransaction({ to: early.address, success: true });
+        env.chain.now = expiry;
+        r = await payTx(late);
+        expect(r.transactions).toHaveTransaction({ to: late.address, success: false });
+
+        const nftA = await deployNft(env.chain, env.seller);
+        const nftB = await deployNft(env.chain, env.seller);
+        env.nft = nftA;
+        const { offer: oa } = await createOffer(env, toNano('5'), 1n);
+        env.nft = nftB;
+        const { offer: ob } = await createOffer(env, toNano('5'), 1n);
+        const oexp = Number((await oa.getState()).cfg.expiry);
+        env.chain.now = oexp - 1;
+        await transferNft(nftA, env.seller, oa.address);
+        expect(await nftA.getOwner()).toEqualAddress(env.buyer.address);    // accepted one second before
+        env.chain.now = Number((await ob.getState()).cfg.expiry);
+        await transferNft(nftB, env.seller, ob.address);
+        expect(await nftB.getOwner()).toEqualAddress(env.seller.address);   // refused at the deadline
+    });
 });

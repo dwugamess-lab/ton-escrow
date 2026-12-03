@@ -72,6 +72,14 @@ on the list below. This is still **not** an independent human audit.
 | R1-10 | Low | Missing `deployed` check in CancelSale/CloseOffer; no gas floor on DealClose | Added |
 | R1-11 | Ops | Keeper re-scanned from scratch each run (max ~1000 registry txs), so older expired trades were never auto-closed | Keeper state is cached between runs |
 
+**Round 2** (fresh re-audit of the fixed code): one improvement accepted (`RescueNft` needs
+0.07 TON so the NFT always gets at least 0.05 after fees). Gemini raised eight other points; on
+checking, each was a misreading (for example the seller's own commitment refund read as a forfeit,
+or send mode 64 read as "whole balance"), and Gemini confirmed the corrections. Its last open
+concern (NFT return bouncing on Deal cancel/expiry) and its requested boundary checks are now
+covered by tests. Gemini did not give a full sign-off; both reviewers agree an independent human
+audit is required before mainnet.
+
 Considered and rejected: paying out only after an NFT `excesses` confirmation (a malicious NFT
 can fake it, and an honest failing one is covered by bounce + `RescueNft`).
 
