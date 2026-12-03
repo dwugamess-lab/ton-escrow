@@ -5,7 +5,7 @@ import { throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
-import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftTransfer } from './contracts/Marketplace_Sale';
+import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftTransfer, storeRetryDelivery } from './contracts/Marketplace_Sale';
 import { Offer, OfferState, storeCloseOffer } from './contracts/Marketplace_Offer';
 import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose } from './contracts/Marketplace_Deal';
 
@@ -122,21 +122,28 @@ export async function collectionTerms(collection: Address): Promise<CollectionCf
     return client.open(Marketplace.fromAddress(REGISTRY)).getCollectionTerms(collection);
 }
 
-export interface Verification { ok: boolean; label: string; collection: Address | null; }
+/**
+ * ok: the NFT and its collection confirm each other and the fee terms match.
+ * known: the collection is also on our own list of known collections. Anyone can
+ * deploy a collection plus an item that vouch for each other, so only `known`
+ * items get the green check; other consistent items are shown as "unlisted".
+ */
+export interface Verification { ok: boolean; known: boolean; label: string; collection: Address | null; }
 
 /** Full buyer-side check for a listing/offer/deal NFT, plus fee terms match the registry. */
 export async function verifyItem(nft: Address, feeBps: bigint | null, royaltyBps: bigint): Promise<Verification> {
     const info = await nftData(nft);
-    if (!info || !info.collection) return { ok: false, label: 'Not a recognised NFT', collection: null };
+    if (!info || !info.collection) return { ok: false, known: false, label: 'Not a recognised NFT', collection: null };
     const belongs = await nftBelongsTo(nft, info);
-    if (!belongs) return { ok: false, label: 'Collection does not confirm this item', collection: info.collection };
+    if (!belongs) return { ok: false, known: false, label: 'Collection does not confirm this item', collection: info.collection };
     const terms = await collectionTerms(info.collection);
     if (terms && ((feeBps !== null && terms.feeBps !== feeBps) || terms.royaltyBps !== royaltyBps)) {
         // Terms may also differ because fees changed after listing; still flag it.
-        return { ok: false, label: 'Fee terms do not match this collection', collection: info.collection };
+        return { ok: false, known: false, label: 'Fee terms do not match this collection', collection: info.collection };
     }
-    const name = KNOWN_COLLECTIONS[info.collection.toString({ bounceable: true, testOnly: false })] ?? 'Verified collection';
-    return { ok: true, label: name, collection: info.collection };
+    const name = KNOWN_COLLECTIONS[info.collection.toString({ bounceable: true, testOnly: false })];
+    if (!name) return { ok: true, known: false, label: 'Unlisted collection, check the address', collection: info.collection };
+    return { ok: true, known: true, label: name, collection: info.collection };
 }
 
 // ---------- transaction builders (TON Connect messages) ----------
@@ -218,3 +225,9 @@ export const short = (a: Address) => {
 };
 export const ton = (n: bigint) => fromNano(n);
 export const pct = (bps: bigint) => `${Number(bps) / 100}%`;
+
+/** Ask a closed trade contract to (re)send its NFT to the recorded recipient. Anyone may do this. */
+export function txRetryDelivery(trade: Address): TxMessage {
+    const body = beginCell().store(storeRetryDelivery({ $$type: 'RetryDelivery', queryId: qid() })).endCell();
+    return { address: trade.toString(), amount: toNano('0.1').toString(), payload: b64(body), summary: 'Send the NFT from this finished trade to the wallet it belongs to. If it was already delivered, your TON comes back minus a small fee.' };
+}

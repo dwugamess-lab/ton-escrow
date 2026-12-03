@@ -37,10 +37,14 @@ describe('Invariant fuzzing', () => {
             const steps = 1 + Math.floor(r() * 8);
             const log: string[] = [];
             for (let i = 0; i < steps; i++) {
-                const a = pick(r, ['deposit', 'deposit', 'commit', 'pay', 'pay', 'payWrong', 'payLow', 'sellerCancel', 'buyerCancel', 'strangerClose', 'time', 'fakeNft', 'strangerPay']);
+                const a = pick(r, ['deposit', 'deposit', 'commit', 'pay', 'pay', 'payWrong', 'payLow', 'sellerCancel', 'buyerCancel', 'strangerClose', 'time', 'fakeNft', 'strangerPay', 'depositSilent', 'overpay', 'retry']);
                 log.push(a);
                 switch (a) {
                     case 'deposit': await transferNft(env.nft, (await env.nft.getOwner()).equals(env.seller.address) ? env.seller : env.seller, deal.address).catch(() => {}); break;
+                    // NFT sent with no forward amount: the deal is never notified
+                    case 'depositSilent': await transferNft(env.nft, env.seller, deal.address, 0n).catch(() => {}); break;
+                    case 'overpay': await deal.send(env.buyer.getSender(), { value: price + TRADE_GAS + COMMITMENT + toNano('3') }, { $$type: 'DealPay', queryId: 0n, expectedPrice: price }); break;
+                    case 'retry': await deal.send(env.stranger.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n }); break;
                     case 'commit': await deal.send(env.buyer.getSender(), { value: COMMITMENT + toNano('0.05') }, { $$type: 'DealCommit', queryId: 0n }); break;
                     case 'pay': await deal.send(env.buyer.getSender(), { value: price + TRADE_GAS + COMMITMENT }, { $$type: 'DealPay', queryId: 0n, expectedPrice: price }); break;
                     case 'payWrong': await deal.send(env.buyer.getSender(), { value: price + toNano('1') }, { $$type: 'DealPay', queryId: 0n, expectedPrice: price + 1n }); break;
@@ -59,6 +63,11 @@ describe('Invariant fuzzing', () => {
             if (!(await deal.getState()).closed) {
                 env.chain.now = env.chain.now! + 73 * 3600;
                 await deal.send(env.stranger.getSender(), { value: toNano('0.05') }, { $$type: 'DealClose', queryId: 0n });
+            }
+            // Recovery: if the NFT is still in the closed deal (sent without a
+            // notification), the seller pulls it back with RetryDelivery.
+            if ((await env.nft.getOwner()).equals(deal.address)) {
+                await deal.send(env.seller.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n });
             }
             const st = await deal.getState();
             const owner = await env.nft.getOwner();
@@ -97,7 +106,7 @@ describe('Invariant fuzzing', () => {
             const steps = 1 + Math.floor(r() * 8);
             const log: string[] = [];
             for (let i = 0; i < steps; i++) {
-                const a = pick(r, ['activate', 'activate', 'buy', 'buy', 'strangerBuy', 'buyStale', 'buyLow', 'cancel', 'strangerCancel', 'reprice', 'fakeNft']);
+                const a = pick(r, ['activate', 'activate', 'buy', 'buy', 'strangerBuy', 'buyStale', 'buyLow', 'cancel', 'strangerCancel', 'reprice', 'fakeNft', 'retry']);
                 log.push(a);
                 switch (a) {
                     case 'activate': if ((await env.nft.getOwner()).equals(env.seller.address)) await transferNft(env.nft, env.seller, sale.address); break;
@@ -106,6 +115,7 @@ describe('Invariant fuzzing', () => {
                     case 'buyStale': await sale.send(env.buyer.getSender(), { value: price + toNano('1') }, { $$type: 'Buy', queryId: 0n, expectedPrice: price - 1n }); break;
                     case 'buyLow': await sale.send(env.buyer.getSender(), { value: price }, { $$type: 'Buy', queryId: 0n, expectedPrice: price }); break;
                     case 'cancel': await sale.send(env.seller.getSender(), { value: toNano('0.1') }, { $$type: 'CancelSale', queryId: 0n }); break;
+                    case 'retry': await sale.send(env.stranger.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n }); break;
                     case 'strangerCancel': await sale.send(env.stranger.getSender(), { value: toNano('0.1') }, { $$type: 'CancelSale', queryId: 0n }); break;
                     case 'reprice': {
                         const np = pick(r, [toNano('1'), toNano('20'), toNano('600')]);
@@ -154,10 +164,13 @@ describe('Invariant fuzzing', () => {
             const steps = 1 + Math.floor(r() * 6);
             const log: string[] = [];
             for (let i = 0; i < steps; i++) {
-                const a = pick(r, ['accept', 'accept', 'buyerClose', 'strangerClose', 'time', 'fakeNft']);
+                const a = pick(r, ['accept', 'accept', 'buyerClose', 'strangerClose', 'time', 'fakeNft', 'acceptSilent', 'buyerRetry']);
                 log.push(a);
                 switch (a) {
                     case 'accept': if ((await env.nft.getOwner()).equals(env.seller.address)) await transferNft(env.nft, env.seller, offer.address); break;
+                    // NFT sent with no forward amount (as many wallets do): the offer is never notified
+                    case 'acceptSilent': if ((await env.nft.getOwner()).equals(env.seller.address)) await transferNft(env.nft, env.seller, offer.address, 0n); break;
+                    case 'buyerRetry': await offer.send(env.buyer.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n }); break;
                     case 'buyerClose': await offer.send(env.buyer.getSender(), { value: toNano('0.05') }, { $$type: 'CloseOffer', queryId: 0n }); break;
                     case 'strangerClose': await offer.send(env.stranger.getSender(), { value: toNano('0.05') }, { $$type: 'CloseOffer', queryId: 0n }); break;
                     case 'time': env.chain.now = env.chain.now! + Math.floor(r() * 30) * 3600; break;
@@ -166,6 +179,11 @@ describe('Invariant fuzzing', () => {
             }
             if (!(await offer.getState()).closed) {
                 await offer.send(env.buyer.getSender(), { value: toNano('0.05') }, { $$type: 'CloseOffer', queryId: 0n });
+            }
+            // Recovery: a silently sent NFT stays in the refunded offer; the admin
+            // returns it to its owner (established off-chain) through the registry.
+            if ((await env.nft.getOwner()).equals(offer.address)) {
+                await env.market.send(env.owner.getSender(), { value: toNano('0.1') }, { $$type: 'RescueStrayVia', target: offer.address, queryId: 0n, nft: env.nft.address, to: env.seller.address });
             }
             const owner = await env.nft.getOwner();
             const d = delta(before, await balances(env));

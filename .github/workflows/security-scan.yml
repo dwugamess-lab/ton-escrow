@@ -1,0 +1,124 @@
+name: Security scan (Misti + TSA)
+
+# Free static analysis of the Tact contracts:
+# - Misti (nowarp) with every detector, including the Souffle-based ones.
+# - TSA (tonsec.dev) symbolic execution of each compiled contract.
+# Reports are uploaded as a build artifact and summarised on the run page.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['contracts/**', '.github/workflows/security-scan.yml']
+  push:
+    branches: ['claude/**']
+    paths: ['contracts/**', '.github/workflows/security-scan.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  misti:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Install Souffle (needed by 3 Misti detectors)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view 2.4.1 -R souffle-lang/souffle --json assets --jq '.assets[].name'
+          deb=$(gh release view 2.4.1 -R souffle-lang/souffle --json assets --jq '.assets[].name' | grep -iE 'ubuntu-(2204|2004).*\.deb$' | sort -r | head -1)
+          gh release download 2.4.1 -R souffle-lang/souffle -p "$deb" -D /tmp/souffle
+          sudo apt-get update -qq
+          sudo apt-get install -y /tmp/souffle/*.deb
+          souffle --version
+      - name: Run Misti (all detectors)
+        run: |
+          mkdir -p reports
+          npx misti --version | tee reports/misti-version.txt
+          npx misti -A -C tact.config.json > reports/misti-all.txt 2>&1 || true
+          npx misti -A -C -m medium tact.config.json > reports/misti-medium-plus.txt 2>&1 || true
+          echo '--- Misti findings (excluding gas hints from the test NFT) ---'
+          cat reports/misti-all.txt
+          {
+            echo '## Misti'
+            echo '```'
+            grep -oE '^\[[A-Z]+\] [A-Za-z]+' reports/misti-all.txt | sort | uniq -c || true
+            grep -i souffle reports/misti-all.txt || echo 'Souffle detectors enabled'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: misti-report, path: reports/ }
+
+  tsa:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Download TSA
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view -R espritoxyz/tsa --json tagName,assets --jq '.tagName, .assets[].name'
+          gh release download -R espritoxyz/tsa -p 'tsa-cli.jar' -D /tmp/tsa
+          java -jar /tmp/tsa/tsa-cli.jar --help || true
+          java -jar /tmp/tsa/tsa-cli.jar tact --help || true
+      - name: Run TSA on each contract
+        run: |
+          mkdir -p reports
+          # TSA calls the Tact compiler itself; make the project's copy reachable.
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          for c in Marketplace Sale Offer Deal; do
+            echo "::group::TSA $c"
+            set +e
+            timeout 25m java -Xmx6g -jar /tmp/tsa/tsa-cli.jar tact -c tact.config.json -p Marketplace -i "$c" \
+              --no-user-errors --timeout 900 -o "reports/tsa-$c.sarif" > "reports/tsa-$c.log" 2>&1
+            echo "exit $?"
+            set -e
+            tail -40 "reports/tsa-$c.log" | cut -c1-400
+            ls -la "reports/tsa-$c.sarif" 2>/dev/null && head -c 1500 "reports/tsa-$c.sarif"; echo
+            echo "::endgroup::"
+          done
+          # Second pass: real live state (from the Sandbox), so only the incoming
+          # message is symbolic. Findings here matter most.
+          mkdir -p reports/state
+          npx ts-node scripts/tsaData.ts reports/state
+          for c in Marketplace Sale Offer Deal; do
+            echo "::group::TSA $c (live state)"
+            set +e
+            for fmt in hex b64; do
+              timeout 20m java -Xmx6g -jar /tmp/tsa/tsa-cli.jar tact -c tact.config.json -p Marketplace -i "$c" \
+                --no-user-errors --timeout 900 -d "$(cat reports/state/$c.data.$fmt)" -o "reports/tsa-state-$c.sarif" > "reports/tsa-state-$c.log" 2>&1
+              code=$?
+              echo "format $fmt exit $code"
+              [ $code -eq 0 ] && break
+              tail -15 "reports/tsa-state-$c.log" | cut -c1-400
+            done
+            set -e
+            echo "::endgroup::"
+          done
+          echo '--- TSA results per contract (exit code, instruction, count) ---'
+          for f in reports/tsa-*.sarif; do
+            echo "== $f: $(jq '[.runs[].results[]] | length' "$f" 2>/dev/null || echo unreadable) result(s)"
+            jq -r '.runs[].results[] | ((.message.text | [scan("exit code:? ?(-?[0-9]+)")[0]] | first) // .message.text) + " " + (.locations[0].logicalLocations[0].properties.inst // "?") + " method=" + (.locations[0].logicalLocations[0].decoratedName // "?")' "$f" 2>/dev/null | sort | uniq -c | sort -rn | head -40
+          done
+          echo '--- Example inputs for range (5) and underflow (9) errors on live state ---'
+          for f in reports/tsa-state-*.sarif; do
+            echo "== $f"
+            jq -c '[.runs[].results[] | select(.message.text | test("code: (5|4|8),"))][0:3][] | {msg: .message.text, inst: .locations[0].logicalLocations[0].properties.inst, params: .properties.usedParameters}' "$f" 2>/dev/null | cut -c1-2500
+          done
+          {
+            echo '## TSA'
+            for f in reports/tsa-*.sarif; do
+              n=$(jq '[.runs[].results[]] | length' "$f" 2>/dev/null || echo 'unreadable')
+              echo "- $(basename "$f"): $n result(s)"
+              jq -r '.runs[].results[] | "  - " + (.ruleId // "?") + ": " + (.message.text // "")' "$f" 2>/dev/null | head -20 || true
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: tsa-report, path: reports/ }

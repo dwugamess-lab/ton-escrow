@@ -4,7 +4,7 @@ import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui
 import { REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose,
+    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery,
     short, ton, pct,
 } from './chain';
 
@@ -53,7 +53,25 @@ function useSender() {
 // ---------------- verification badge ----------------
 function Badge({ v }: { v: Verification | null }) {
     if (!v) return <span className="badge">checking…</span>;
-    return <span className={v.ok ? 'badge ok' : 'badge warn'}>{v.ok ? '✓ ' : '⚠ '}{v.label}</span>;
+    if (v.ok && v.known) return <span className="badge ok">✓ {v.label}</span>;
+    if (v.ok) return <span className="badge">⚠ {v.label}{v.collection ? ` ${short(v.collection)}` : ''}</span>;
+    return <span className="badge warn">⚠ {v.label}</span>;
+}
+
+// Buying or paying for an item from a collection that is not on our known list
+// needs an explicit "I checked it" first: a scammer can make a fake collection
+// and item that confirm each other.
+function useUnlistedConfirm(v: Verification | null | undefined) {
+    const [confirmed, setConfirmed] = useState(false);
+    const needs = !!v && v.ok && !v.known;
+    const ready = !!v && v.ok && (v.known || confirmed);
+    const box = needs ? (
+        <label className="small warn">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />{' '}
+            This collection is not on Pactly's known list. I checked its address {v!.collection ? <code>{v!.collection.toString()}</code> : null} is the real one.
+        </label>
+    ) : null;
+    return { ready, box };
 }
 
 // ---------------- market ----------------
@@ -82,11 +100,45 @@ function Market({ items, me, send, reload }: { items: { c: Child; st: AnyState }
                         <div className="muted">Item <a href={`${EXPLORER}/${s.cfg.nft.toString()}`} target="_blank">{short(s.cfg.nft)}</a> · fee {pct(s.cfg.feeBps)}{s.cfg.royaltyBps > 0n ? ` · royalty ${pct(s.cfg.royaltyBps)}` : ''}</div>
                         {mine
                             ? <button className="ghost" onClick={() => send(txCancelSale(i.c.address))}>Cancel listing</button>
-                            : <button disabled={!me || !checks[k]?.ok} onClick={() => send(txBuy(i.c.address, s.cfg.price))}>Buy</button>}
-                        {checks[k] && !checks[k].ok && !mine && <div className="warn small">Buying is disabled for unverified items.</div>}
+                            : <BuyButton v={checks[k]} me={me} onBuy={() => send(txBuy(i.c.address, s.cfg.price))} />}
                     </div>
                 );
             })}
+        </div>
+    );
+}
+
+function BuyButton({ v, me, onBuy }: { v: Verification | undefined; me: string; onBuy: () => void }) {
+    const { ready, box } = useUnlistedConfirm(v);
+    return (
+        <>
+            {box}
+            <button disabled={!me || !ready} onClick={onBuy}>Buy</button>
+            {v && !v.ok && <div className="warn small">Buying is disabled for unverified items.</div>}
+        </>
+    );
+}
+
+// Finished trades whose NFT is still in the contract (a delivery failed, or the
+// NFT was sent without a notification). The recipient can pull it out.
+function StuckNfts({ me, items, send }: { me: Address | null; items: { c: Child; st: AnyState }[]; send: (m: TxMessage) => void }) {
+    const [stuck, setStuck] = useState<{ c: Child; st: AnyState }[]>([]);
+    useEffect(() => {
+        if (!me) return;
+        const mine = items.filter((i) => i.st.s.closed && i.st.s.nftTo && i.st.s.nftTo.equals(me));
+        Promise.all(mine.map(async (i) => ((await nftData(i.st.s.cfg.nft))?.owner.equals(i.c.address) ? i : null)))
+            .then((r) => setStuck(r.filter((x): x is { c: Child; st: AnyState } => !!x)));
+    }, [items, me?.toString()]);
+    if (!stuck.length) return null;
+    return (
+        <div>
+            <h3>NFTs waiting for you</h3>
+            {stuck.map((i) => (
+                <div className="card" key={i.c.address.toString()}>
+                    <div>Item {short(i.st.s.cfg.nft)} is still in a finished {i.st.kind}.</div>
+                    <button onClick={() => send(txRetryDelivery(i.c.address))}>Deliver it to me</button>
+                </div>
+            ))}
         </div>
     );
 }
@@ -240,7 +292,13 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
     const isSeller = me && s.cfg.seller.equals(me);
     const isBuyer = me && s.cfg.buyer.equals(me);
     const [v, setV] = useState<Verification | null>(null);
-    useEffect(() => { verifyItem(s.cfg.nft, null, s.cfg.royaltyBps).then(setV); }, [addr.toString()]);
+    useEffect(() => {
+        verifyItem(s.cfg.nft, null, s.cfg.royaltyBps)
+            .then(setV)
+            .catch(() => setV({ ok: false, known: false, label: 'Could not check this item, try again later', collection: null }));
+    }, [addr.toString()]);
+    // Pay stays disabled until the item is verified (not while loading or after an error).
+    const { ready: payReady, box: unlistedBox } = useUnlistedConfirm(v);
     const link = BOT_USERNAME
         ? `https://t.me/${BOT_USERNAME}?startapp=deal_${addr.toString()}`
         : `${window.location.origin}${window.location.pathname}?deal=${addr.toString()}`;
@@ -252,11 +310,13 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
             <div className="muted">Seller {short(s.cfg.seller)} · NFT {s.sellerDeposited ? 'deposited ✓' : 'not yet'}</div>
             <div className="muted">Buyer {short(s.cfg.buyer)} · {s.buyerPaid ? 'paid ✓' : s.buyerCommitted ? 'committed' : 'not yet'}</div>
             <div className="muted">Fee {ton(s.cfg.fee)} TON · deadline {new Date(Number(s.cfg.expiry) * 1000).toLocaleString()}</div>
+            {!s.closed && isBuyer && !expired && !s.buyerPaid && unlistedBox}
+            {!s.closed && isBuyer && !expired && !s.buyerPaid && v && !v.ok && <div className="warn small">Paying is disabled until this item is verified.</div>}
             {!s.closed && (
                 <div className="row wrap">
                     {isSeller && !expired && !s.sellerDeposited && <button onClick={() => send(txNftTo(s.cfg.nft, me!, addr, 'deal'))}>Deposit NFT</button>}
                     {isBuyer && !expired && !s.buyerCommitted && <button className="ghost" onClick={() => send(txDealCommit(addr))}>Commit (0.1 TON)</button>}
-                    {isBuyer && !expired && !s.buyerPaid && <button disabled={!!v && !v.ok} onClick={() => send(txDealPay(addr, s.cfg.price, s.buyerCommitted))}>Pay {ton(s.cfg.price)} TON</button>}
+                    {isBuyer && !expired && !s.buyerPaid && <button disabled={!payReady} onClick={() => send(txDealPay(addr, s.cfg.price, s.buyerCommitted))}>Pay {ton(s.cfg.price)} TON</button>}
                     {(isSeller || isBuyer) && !expired && <button className="ghost" onClick={() => send(txDealClose(addr, false))}>Cancel deal</button>}
                     {expired && <button onClick={() => send(txDealClose(addr, true))}>Reclaim deposits</button>}
                 </div>
@@ -318,6 +378,7 @@ export default function App() {
             </nav>
             {error && <div className="warn">{error}</div>}
             {status && <div className="note">{status}</div>}
+            {!loading && <StuckNfts me={me ? Address.parse(me) : null} items={items} send={request} />}
             {loading ? <p className="muted">Loading…</p> : body}
             <footer className="muted small">Non-custodial: every trade is a smart contract that swaps or refunds. Per-trade limit 500 TON during beta. <button className="link" onClick={reload}>Refresh</button></footer>
             {modal}

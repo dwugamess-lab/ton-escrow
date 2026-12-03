@@ -8,6 +8,8 @@ describe('OTC escrow deal', () => {
         env = await setup();
     });
 
+    // commit() sends COMMITMENT + 0.05; the contract keeps 0.02 for gas and owes the buyer the rest.
+    const COMMIT_EXTRA = toNano('0.03');
     const pay = (env: Env, deal: any, price: bigint, extra = COMMITMENT) =>
         deal.send(env.buyer.getSender(), { value: price + TRADE_GAS + extra }, { $$type: 'DealPay', queryId: 0n, expectedPrice: price });
     const commit = (env: Env, deal: any) =>
@@ -80,7 +82,8 @@ describe('OTC escrow deal', () => {
         const r = await close(env, deal, env.stranger);
         expect(await env.nft.getOwner()).toEqualAddress(env.seller.address);
         expect(paid(r, deal.address, env.seller.address)).toBeGreaterThanOrEqual(2n * COMMITMENT);
-        expect(paid(r, deal.address, env.buyer.address)).toBe(0n);
+        // commitment forfeited; only the TON sent above the commitment comes back
+        expect(paid(r, deal.address, env.buyer.address)).toBe(COMMIT_EXTRA);
     });
 
     it('expiry, buyer paid, seller never deposited: buyer gets price + both commitments', async () => {
@@ -100,7 +103,7 @@ describe('OTC escrow deal', () => {
         await transferNft(env.nft, env.seller, deal.address);
         const r = await close(env, deal, env.seller);
         expect(await env.nft.getOwner()).toEqualAddress(env.seller.address);
-        expect(paid(r, deal.address, env.buyer.address)).toBe(2n * COMMITMENT);
+        expect(paid(r, deal.address, env.buyer.address)).toBe(2n * COMMITMENT + COMMIT_EXTRA);
     });
 
     it('seller cancels before anyone else joined: full refund to seller', async () => {

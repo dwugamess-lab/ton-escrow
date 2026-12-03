@@ -63,6 +63,8 @@ message(0x7a3e1105) SetMaxPrice { maxPrice: Int as coins; }
 message(0x7a3e1106) SetPaused { paused: Bool; }
 message(0x7a3e1107) ProposeOwner { newOwner: Address; }
 message(0x7a3e1108) AcceptOwner { }
+// Admin asks a closed trade contract to return a stray NFT (see RescueStray).
+message(0x7a3e1109) RescueStrayVia { target: Address; queryId: Int as uint64; nft: Address; to: Address; }
 
 contract Marketplace {
     owner: Address;
@@ -214,6 +216,19 @@ contract Marketplace {
         require(self.pendingOwner != null && sender() == self.pendingOwner!!, "Not pending owner");
         self.owner = self.pendingOwner!!;
         self.pendingOwner = null;
+    }
+
+    // The trade contract itself refuses unless it is closed and the NFT is not
+    // one it owes to a buyer or seller. The admin's TON pays the gas.
+    receive(msg: RescueStrayVia) {
+        self.requireOwner();
+        send(SendParameters{
+            to: msg.target,
+            value: 0,
+            mode: SendRemainingValue,
+            bounce: true,
+            body: RescueStray{ queryId: msg.queryId, nft: msg.nft, to: msg.to }.toCell()
+        });
     }
 
     // ---------------- getters ----------------
