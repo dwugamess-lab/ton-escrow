@@ -1,0 +1,68 @@
+name: Deploy Mini App (GitHub Pages, testnet)
+
+# Builds the Mini App in app/ and publishes it on GitHub Pages (free for public
+# repos) at https://<owner>.github.io/<repo>/. Runs when the app or its testnet
+# config changes on main, or by hand from the Actions tab.
+# One-time setup: Settings -> Pages -> Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'config/registry.testnet.json'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Build
+        env:
+          VITE_NETWORK: testnet
+          VITE_BOT_USERNAME: ${{ vars.BOT_USERNAME || 'PactlyMarketBot' }}
+          VITE_TONCENTER_KEY: ${{ secrets.APP_TONCENTER_KEY }}
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          npm ci
+          export VITE_REGISTRY="$(jq -r .registry ../config/registry.testnet.json)"
+          echo "Registry: $VITE_REGISTRY  Bot: @$VITE_BOT_USERNAME  URL: $BASE_URL/"
+          npm run build
+          jq --arg u "$BASE_URL" '.url=$u | .iconUrl=($u + "/icon.png")' public/tonconnect-manifest.json > dist/tonconnect-manifest.json
+          cat dist/tonconnect-manifest.json
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: app/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - run: echo "::notice title=Mini App URL::${{ steps.deployment.outputs.page_url }}"

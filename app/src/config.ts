@@ -2,6 +2,12 @@ import { Address } from '@ton/core';
 
 export const NETWORK = (import.meta.env.VITE_NETWORK ?? 'testnet') as 'testnet' | 'mainnet';
 export const REGISTRY = import.meta.env.VITE_REGISTRY ? Address.parse(import.meta.env.VITE_REGISTRY) : null;
+export const APP_NAME = 'Pactly';
+// Telegram bot username (without @). Used for deal links that open inside Telegram.
+export const BOT_USERNAME = (import.meta.env.VITE_BOT_USERNAME as string | undefined) || '';
+// TON Connect chain id: wallets on the other network are refused, so nobody
+// sends real TON to a testnet contract (or the reverse).
+export const CHAIN_ID = NETWORK === 'mainnet' ? '-239' : '-3';
 export const TONCENTER_KEY = import.meta.env.VITE_TONCENTER_KEY as string | undefined;
 export const MANIFEST_URL =
     (import.meta.env.VITE_MANIFEST_URL as string | undefined) ?? `${window.location.origin}${window.location.pathname}tonconnect-manifest.json`;

@@ -1,6 +1,7 @@
 import { Address, beginCell, Cell, fromNano, toNano, TupleBuilder } from '@ton/core';
 import { TonClient } from '@ton/ton';
 import { ENDPOINT, TONCENTER_KEY, REGISTRY, GAS, KNOWN_COLLECTIONS } from './config';
+import { throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
@@ -8,7 +9,7 @@ import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftT
 import { Offer, OfferState, storeCloseOffer } from './contracts/Marketplace_Offer';
 import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose } from './contracts/Marketplace_Deal';
 
-export const client = new TonClient({ endpoint: ENDPOINT, apiKey: TONCENTER_KEY });
+export const client = new TonClient({ endpoint: ENDPOINT, apiKey: TONCENTER_KEY || undefined, httpAdapter: throttledAdapter(!!TONCENTER_KEY) });
 
 export type Kind = 'sale' | 'offer' | 'deal';
 export interface Child { kind: Kind; address: Address; }

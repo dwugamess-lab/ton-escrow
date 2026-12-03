@@ -1,5 +1,5 @@
 {
-  "url": "https://YOUR-APP-DOMAIN",
-  "name": "Escrow Market",
-  "iconUrl": "https://YOUR-APP-DOMAIN/icon.png"
+  "url": "__APP_URL__",
+  "name": "Pactly",
+  "iconUrl": "__APP_URL__/icon.png"
 }

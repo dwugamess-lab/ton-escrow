@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Address, toNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
-import { REGISTRY, NETWORK, EXPLORER } from './config';
+import { REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
     txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose,
@@ -33,7 +33,7 @@ function useSender() {
         const m = pending;
         setPending(null);
         try {
-            await tc.sendTransaction({ validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload }] });
+            await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload }] });
             setStatus('Sent. It usually confirms in 5 to 15 seconds; refresh to see the change.');
         } catch (e: any) {
             setStatus('Not sent: ' + (e?.message ?? 'cancelled'));
@@ -241,7 +241,9 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
     const isBuyer = me && s.cfg.buyer.equals(me);
     const [v, setV] = useState<Verification | null>(null);
     useEffect(() => { verifyItem(s.cfg.nft, null, s.cfg.royaltyBps).then(setV); }, [addr.toString()]);
-    const link = `${window.location.origin}${window.location.pathname}?deal=${addr.toString()}`;
+    const link = BOT_USERNAME
+        ? `https://t.me/${BOT_USERNAME}?startapp=deal_${addr.toString()}`
+        : `${window.location.origin}${window.location.pathname}?deal=${addr.toString()}`;
     const status = s.closed ? 'Closed' : expired ? 'Deadline passed' : 'Open';
     return (
         <div className="card">
@@ -267,6 +269,8 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
 // ---------------- app ----------------
 export default function App() {
     const me = useTonAddress();
+    const [tcui] = useTonConnectUI();
+    useEffect(() => { tcui.setConnectionNetwork(CHAIN_ID); }, [tcui]);
     const [tab, setTab] = useState<Tab>(startParamDeal() ? 'deals' : 'market');
     const [items, setItems] = useState<{ c: Child; st: AnyState }[]>([]);
     const [linked, setLinked] = useState<{ c: Child; st: AnyState } | null>(null);
@@ -303,7 +307,7 @@ export default function App() {
     return (
         <div className="app">
             <header className="row">
-                <b>Escrow Market {NETWORK === 'testnet' && <span className="badge warn">TESTNET</span>}</b>
+                <b>{APP_NAME} {NETWORK === 'testnet' && <span className="badge warn">TESTNET</span>}</b>
                 <TonConnectButton />
             </header>
             {!REGISTRY && <div className="warn">Registry address not configured (VITE_REGISTRY).</div>}

@@ -81,3 +81,18 @@ KEEPER_MNEMONIC="..." REGISTRY=EQ... NETWORK=testnet TONCENTER_KEY=... npm run k
 - [ ] External audit, or launch with the 500 TON cap + a public bug bounty.
 - [ ] Verify the Telegram collection addresses in `config/collections.mainnet.json` on tonviewer.com.
 - [ ] Deploy with `--mainnet`, run `setCollections`, set promo fees, start the keeper.
+
+## Mini App hosting (testnet)
+
+The Mini App is published free on GitHub Pages by `.github/workflows/deploy-pages.yml`
+whenever `app/` or the testnet config changes on `main` (needs a public repo and
+Settings → Pages → Source: GitHub Actions). Address: https://dwugamess-lab.github.io/ton-escrow/
+— set it in @BotFather as the bot's Mini App and menu button. The job writes the
+TON Connect manifest for that address.
+
+Telegram Serverless hosting (`deploy-app.yml`, manual) is ready for when the bot leaves
+its beta waitlist: save BotFather → bot → Serverless → CLI Access token as secret `TGCLOUD_TOKEN`.
+
+Optional: repo variable `BOT_USERNAME` (default `PactlyMarketBot`) for deal links, and
+secret `APP_TONCENTER_KEY` (a free toncenter testnet key) to load faster.
+The key ends up in the public page, so never reuse the keeper's key.
