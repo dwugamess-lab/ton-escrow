@@ -44,7 +44,7 @@ async function main() {
     } else {
         const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, true, rpc);
         note(`Bot (paying) wallet ${bot.address} (${bot.version}) has ${Number(bot.balance) / 1e9} test TON`);
-        const value = toNano(process.env.DEPLOY_VALUE ?? '0.5');
+        const value = toNano(process.env.DEPLOY_VALUE ?? '0.3');
         if (bot.balance < value + toNano('0.1')) throw new Error(`Bot wallet needs more test TON: send ~2 test TON to ${bot.address} (check https://testnet.tonviewer.com/${bot.address}).`);
         const seqno = await rpc(() => bot.getSeqno());
         await rpc(() => bot.send(seqno, [internal({ to: market.address, value, bounce: false, init: market.init!, body: undefined })]));
