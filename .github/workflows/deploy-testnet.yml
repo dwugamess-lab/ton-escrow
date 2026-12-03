@@ -1,0 +1,36 @@
+name: Deploy marketplace (testnet)
+
+# Deploys the registry on testnet using the keeper wallet to pay the fee.
+# Owner and fee wallet come from config/registry.testnet.json. Runs when that
+# file changes, or by hand from the Actions tab. Re-running is harmless.
+on:
+  push:
+    branches: [main]
+    paths: ['config/registry.testnet.json']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keeper
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Deploy on testnet
+        env:
+          NETWORK: testnet
+          KEEPER_MNEMONIC: ${{ secrets.KEEPER_MNEMONIC }}
+          TONCENTER_KEY: ${{ secrets.TONCENTER_KEY }}
+        run: npx ts-node scripts/deployTestnet.ts

@@ -23,19 +23,23 @@ jobs:
       NETWORK: ${{ vars.NETWORK || 'testnet' }}
       REGISTRY: ${{ vars.REGISTRY }}
     steps:
+      - uses: actions/checkout@v4
       - name: Check setup
         id: check
         env:
           HAS_KEY: ${{ secrets.KEEPER_MNEMONIC != '' }}
         run: |
+          # Fall back to the registry address committed for testnet.
+          if [ -z "$REGISTRY" ] && [ "$NETWORK" = "testnet" ] && [ -f config/registry.testnet.json ]; then
+            REGISTRY=$(node -p "require('./config/registry.testnet.json').registry || ''")
+            echo "REGISTRY=$REGISTRY" >> "$GITHUB_ENV"
+          fi
           if [ -z "$REGISTRY" ] || [ "$HAS_KEY" != "true" ]; then
-            echo "Keeper not configured yet (needs variable REGISTRY and secret KEEPER_MNEMONIC). Skipping."
+            echo "Keeper not configured yet (needs a registry address and secret KEEPER_MNEMONIC). Skipping."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
-        if: steps.check.outputs.ready == 'true'
       - uses: actions/setup-node@v4
         if: steps.check.outputs.ready == 'true'
         with:
