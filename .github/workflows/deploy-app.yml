@@ -50,6 +50,8 @@ jobs:
           VITE_NETWORK: testnet
           VITE_BOT_USERNAME: ${{ vars.BOT_USERNAME || 'PactlyMarketBot' }}
           VITE_TONCENTER_KEY: ${{ secrets.APP_TONCENTER_KEY }}
+          # Vetted collections (JSON {"address": "name"}). Only these can be bought in the app.
+          VITE_KNOWN_COLLECTIONS: ${{ vars.KNOWN_COLLECTIONS }}
         run: |
           npm ci
           export VITE_REGISTRY="$(jq -r .registry ../config/registry.testnet.json)"

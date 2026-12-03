@@ -60,6 +60,7 @@ contract Offer {
     // Buyer can withdraw any time before acceptance; anyone can trigger the
     // refund after expiry (funds only ever go back to the buyer).
     receive(msg: CloseOffer) {
+        require(self.deployed, "Not deployed");
         require(!self.closed, "Closed");
         require(sender() == self.cfg.buyer || now() >= self.cfg.expiry, "Only buyer before expiry");
         self.closed = true;
