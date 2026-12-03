@@ -90,11 +90,12 @@ contract Marketplace {
     receive(msg: CreateSale) {
         let ctx: Context = context();
         require(!self.paused, "Paused");
+        self.checkAddresses(ctx.sender, msg.nft, msg.collection);
         self.checkPrice(msg.price);
         require(ctx.value >= CREATE_GAS, "Not enough TON");
         let c: CollectionCfg = self.terms(msg.collection);
         let cfg: SaleConfig = SaleConfig{
-            seller: ctx.sender, nft: msg.nft, price: msg.price,
+            seller: ctx.sender, nft: msg.nft, collection: msg.collection, price: msg.price,
             feeBps: c.feeBps, royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr,
             feeWallet: self.feeWallet, maxPrice: self.maxPrice
         };
@@ -106,12 +107,13 @@ contract Marketplace {
     receive(msg: CreateOffer) {
         let ctx: Context = context();
         require(!self.paused, "Paused");
+        self.checkAddresses(ctx.sender, msg.nft, msg.collection);
         self.checkPrice(msg.price);
         require(msg.durationHours >= 1 && msg.durationHours <= 720, "Bad duration");
         require(ctx.value >= msg.price + TRADE_GAS + CREATE_GAS, "Not enough TON");
         let c: CollectionCfg = self.terms(msg.collection);
         let cfg: OfferConfig = OfferConfig{
-            buyer: ctx.sender, nft: msg.nft, price: msg.price,
+            buyer: ctx.sender, nft: msg.nft, collection: msg.collection, price: msg.price,
             feeBps: c.feeBps, royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr,
             feeWallet: self.feeWallet, expiry: now() + msg.durationHours * 3600
         };
@@ -123,6 +125,8 @@ contract Marketplace {
     receive(msg: CreateDeal) {
         let ctx: Context = context();
         require(!self.paused, "Paused");
+        self.checkAddresses(ctx.sender, msg.nft, msg.collection);
+        requireBasechain(msg.buyer);
         self.checkPrice(msg.price);
         require(msg.durationHours == 24 || msg.durationHours == 48 || msg.durationHours == 72, "Bad duration");
         require(msg.buyer != ctx.sender, "Buyer is seller");
@@ -131,7 +135,7 @@ contract Marketplace {
         let fee: Int = max(bpsOf(msg.price, self.otcFeeBps), self.otcMinFee);
         require(fee + bpsOf(msg.price, c.royaltyBps) < msg.price, "Price too low for fees");
         let cfg: DealConfig = DealConfig{
-            seller: ctx.sender, buyer: msg.buyer, nft: msg.nft, price: msg.price, fee: fee,
+            seller: ctx.sender, buyer: msg.buyer, nft: msg.nft, collection: msg.collection, price: msg.price, fee: fee,
             royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr,
             feeWallet: self.feeWallet, expiry: now() + msg.durationHours * 3600
         };
@@ -150,6 +154,12 @@ contract Marketplace {
             data: init.data,
             body: DeployChild{ queryId: queryId }.toCell()
         });
+    }
+
+    fun checkAddresses(party: Address, nft: Address, collection: Address) {
+        requireBasechain(party);
+        requireBasechain(nft);
+        requireBasechain(collection);
     }
 
     fun checkPrice(price: Int) {
@@ -175,6 +185,7 @@ contract Marketplace {
         self.requireOwner();
         require(msg.feeBps <= MAX_FEE_BPS, "Fee above hard cap");
         require(msg.royaltyBps <= MAX_ROYALTY_BPS, "Royalty above hard cap");
+        requireBasechain(msg.royaltyAddr);
         self.collections.set(msg.collection, CollectionCfg{ feeBps: msg.feeBps, royaltyBps: msg.royaltyBps, royaltyAddr: msg.royaltyAddr });
     }
 
@@ -194,6 +205,7 @@ contract Marketplace {
 
     receive(msg: SetFeeWallet) {
         self.requireOwner();
+        requireBasechain(msg.feeWallet);
         self.feeWallet = msg.feeWallet;
     }
 

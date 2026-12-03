@@ -7,8 +7,10 @@ import "./common";
 //   Deposits can arrive in either order; the second one settles the deal.
 // - The buyer may commit first (DealCommit) to signal intent and lock in
 //   the seller, then pay later before the deadline.
-// - Cancel before the deadline: everything is returned, but if the other side
-//   is committed, the canceller's commitment goes to the other side.
+// - Cancel before the deadline: everything is returned. The canceller forfeits
+//   its commitment to the other side only if the OTHER side has deposited
+//   (seller forfeits if the buyer paid; a committed buyer forfeits if the
+//   seller deposited the NFT). If neither deposited, nobody forfeits.
 // - After the deadline anyone may close the deal: deposits go back to their
 //   owners; a committed side that never deposited, while the other side did,
 //   loses its commitment to the other side.
@@ -114,6 +116,7 @@ contract Deal {
     receive(msg: DealClose) {
         let ctx: Context = context();
         require(self.deployed && !self.closed, "Deal not open");
+        require(ctx.value >= ton("0.03"), "Attach more TON");
         if (now() >= self.cfg.expiry) {
             self.closeOut(ctx.sender, true, msg.queryId);
         } else {
@@ -171,17 +174,26 @@ contract Deal {
                 }
             }
         } else if (caller == seller) {
-            // Seller backs out: forfeits to the buyer only if the buyer is committed.
-            if (self.buyerCommitted) {
+            // Seller backs out before the deadline: forfeits its commitment
+            // only if the buyer already paid. Otherwise each side gets its own back.
+            if (self.buyerPaid) {
                 toBuyer = toBuyer + COMMITMENT + COMMITMENT;
             } else {
                 toSeller = toSeller + COMMITMENT;
+                if (self.buyerCommitted) {
+                    toBuyer = toBuyer + COMMITMENT;
+                }
             }
         } else {
-            // Buyer backs out: the seller is committed, so a committed buyer forfeits.
+            // Buyer backs out before the deadline: a committed buyer forfeits
+            // only if the seller already deposited the NFT. (The seller is always committed.)
             toSeller = toSeller + COMMITMENT;
             if (self.buyerCommitted) {
-                toSeller = toSeller + COMMITMENT;
+                if (self.sellerDeposited) {
+                    toSeller = toSeller + COMMITMENT;
+                } else {
+                    toBuyer = toBuyer + COMMITMENT;
+                }
             }
         }
 

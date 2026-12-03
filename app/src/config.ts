@@ -15,12 +15,29 @@ export const ENDPOINT =
     NETWORK === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
 export const EXPLORER = NETWORK === 'mainnet' ? 'https://tonviewer.com' : 'https://testnet.tonviewer.com';
 
-// Labels for collections we know. Fee terms always come from the registry itself.
-export const KNOWN_COLLECTIONS: Record<string, string> = {
-    // mainnet (verify on tonviewer before launch)
-    'EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi': 'Telegram Usernames',
-    'EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N': 'Anonymous Telegram Numbers',
+// Vetted collections, per network. ONLY these can be bought or paid for in the
+// app: any other collection, even one that confirms its own items on-chain,
+// may be a lookalike made by a scammer. Fee terms always come from the registry.
+// Add more (e.g. your testnet collection) with the repo variable KNOWN_COLLECTIONS,
+// passed to the build as VITE_KNOWN_COLLECTIONS: {"<collection address>": "<name>"}.
+const KNOWN_COLLECTIONS: Record<'mainnet' | 'testnet', Record<string, string>> = {
+    mainnet: {
+        // verify on tonviewer before launch
+        'EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi': 'Telegram Usernames',
+        'EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N': 'Anonymous Telegram Numbers',
+    },
+    testnet: {},
 };
+const extraCollections: Record<string, string> = (() => {
+    try { return JSON.parse((import.meta.env.VITE_KNOWN_COLLECTIONS as string | undefined) || '{}'); } catch { return {}; }
+})();
+const vetted: { address: Address; name: string }[] = Object.entries({ ...KNOWN_COLLECTIONS[NETWORK], ...extraCollections })
+    .flatMap(([a, name]) => { try { return [{ address: Address.parse(a), name }]; } catch { return []; } });
+
+/** Name of a vetted collection, or null. Compared with Address.equals, so the address format does not matter. */
+export function knownCollectionName(collection: Address): string | null {
+    return vetted.find((c) => c.address.equals(collection))?.name ?? null;
+}
 
 // Amounts attached to each action (TON). Contracts refund what is not used.
 export const GAS = {

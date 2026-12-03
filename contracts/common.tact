@@ -68,6 +68,7 @@ const COMMIT_GAS: Int = ton("0.02");      // gas kept from a DealCommit
 struct SaleConfig {
     seller: Address;
     nft: Address;
+    collection: Address;      // stored so the app can check it against the NFT itself
     price: Int as coins;
     feeBps: Int as uint16;
     royaltyBps: Int as uint16;
@@ -79,6 +80,7 @@ struct SaleConfig {
 struct OfferConfig {
     buyer: Address;
     nft: Address;
+    collection: Address;      // stored so the app can check it against the NFT itself
     price: Int as coins;
     feeBps: Int as uint16;
     royaltyBps: Int as uint16;
@@ -91,6 +93,7 @@ struct DealConfig {
     seller: Address;
     buyer: Address;
     nft: Address;
+    collection: Address;      // stored so the app can check it against the NFT itself
     price: Int as coins;
     fee: Int as coins;        // absolute fee, fixed at creation
     royaltyBps: Int as uint16;
@@ -161,4 +164,10 @@ fun refundRest(to: Address, comment: String) {
         bounce: false,
         body: comment.asComment()
     });
+}
+
+// Every party, NFT and payout address must be on the basechain: masterchain
+// forward fees are much higher and could make a settlement run out of gas.
+fun requireBasechain(a: Address) {
+    require(parseStdAddress(a.asSlice()).workchain == 0, "Basechain addresses only");
 }

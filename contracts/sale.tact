@@ -26,6 +26,7 @@ struct SaleState {
     active: Bool;
     closed: Bool;
     nftTo: Address?;
+    price: Int as coins;
 }
 
 contract Sale {
@@ -36,11 +37,16 @@ contract Sale {
     active: Bool = false;    // the NFT has arrived and the listing is live
     closed: Bool = false;    // sold or cancelled; final
     nftTo: Address? = null;  // who the NFT was sent to on closing (buyer or seller)
+    // Current price. cfg (including cfg.price, the price at creation) never
+    // changes, so the app can recompute this contract's address from
+    // (registry, id, cfg) and reject look-alike copies.
+    price: Int as coins;
 
     init(registry: Address, id: Int, cfg: SaleConfig) {
         self.registry = registry;
         self.id = id;
         self.cfg = cfg;
+        self.price = cfg.price;
     }
 
     receive(msg: DeployChild) {
@@ -62,14 +68,14 @@ contract Sale {
     receive(msg: Buy) {
         let ctx: Context = context();
         require(self.deployed && self.active && !self.closed, "Not for sale");
-        require(msg.expectedPrice == self.cfg.price, "Price changed");
-        require(ctx.value >= self.cfg.price + TRADE_GAS, "Not enough TON");
+        require(msg.expectedPrice == self.price, "Price changed");
+        require(ctx.value >= self.price + TRADE_GAS, "Not enough TON");
 
         self.closed = true;
         self.active = false;
         self.nftTo = ctx.sender;
 
-        let price: Int = self.cfg.price;
+        let price: Int = self.price;
         let fee: Int = bpsOf(price, self.cfg.feeBps);
         let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
         let sellerAmount: Int = price - fee - royalty;
@@ -84,6 +90,7 @@ contract Sale {
     receive(msg: CancelSale) {
         let ctx: Context = context();
         require(ctx.sender == self.cfg.seller, "Only seller");
+        require(self.deployed, "Not deployed");
         require(!self.closed, "Closed");
         require(myBalance() >= NFT_TRANSFER_VALUE + MIN_RESERVE + ton("0.02"), "Attach more TON");
 
@@ -100,7 +107,7 @@ contract Sale {
         require(self.deployed && !self.closed, "Closed");
         require(msg.newPrice >= MIN_PRICE, "Price too low");
         require(self.cfg.maxPrice == 0 || msg.newPrice <= self.cfg.maxPrice, "Price above cap");
-        self.cfg.price = msg.newPrice;
+        self.price = msg.newPrice;
         send(SendParameters{ to: ctx.sender, value: 0, mode: SendRemainingValue | SendIgnoreErrors, bounce: false, body: "Price updated".asComment() });
     }
 
@@ -126,6 +133,6 @@ contract Sale {
     }
 
     get fun state(): SaleState {
-        return SaleState{ registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed, active: self.active, closed: self.closed, nftTo: self.nftTo };
+        return SaleState{ registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed, active: self.active, closed: self.closed, nftTo: self.nftTo, price: self.price };
     }
 }

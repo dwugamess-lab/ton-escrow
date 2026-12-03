@@ -120,7 +120,7 @@ describe('Invariant fuzzing', () => {
                     case 'reprice': {
                         const np = pick(r, [toNano('1'), toNano('20'), toNano('600')]);
                         const res = await sale.send(env.seller.getSender(), { value: toNano('0.05') }, { $$type: 'ChangePrice', queryId: 0n, newPrice: np });
-                        if ((await sale.getState()).cfg.price === np) price = np;
+                        if ((await sale.getState()).price === np) price = np;
                         void res;
                         break;
                     }
