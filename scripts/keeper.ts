@@ -80,10 +80,11 @@ async function main() {
             }
         } catch (e) {
             console.error('keeper error (will retry):', (e as Error).message);
-            if (RUN_ONCE) process.exit(1);
+            if (RUN_ONCE) { if (process.env.GITHUB_ACTIONS) console.log(`::error::${(e as Error).message}`); process.exit(1); }
         }
         if (RUN_ONCE) {
-            console.log(`Sweep done: ${known.size} contracts tracked, ${done.size} closed.`);
+            const m = `Sweep done: ${known.size} offers/deals found, ${done.size} already closed or refunded.`;
+            console.log(process.env.GITHUB_ACTIONS ? `::notice::${m}` : m);
             return;
         }
         await sleep(INTERVAL_MS);

@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch: {}
+  # Also run once whenever the bot's code changes, to check it right away.
+  push:
+    branches: [main]
+    paths: ['scripts/keeper.ts', 'scripts/wallet.ts', '.github/workflows/keeper.yml']
 
 permissions:
   contents: read
