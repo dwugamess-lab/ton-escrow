@@ -5,8 +5,8 @@
 //
 // Run:  KEEPER_MNEMONIC="..." npx ts-node scripts/deployTestnet.ts
 import { Address, internal, toNano } from '@ton/core';
-import { TonClient, WalletContractV4 } from '@ton/ton';
-import { mnemonicToPrivateKey } from '@ton/crypto';
+import { TonClient } from '@ton/ton';
+import { openBotWallet } from './wallet';
 import { readFileSync } from 'fs';
 import { Marketplace } from '../build/Marketplace/Marketplace_Marketplace';
 
@@ -42,17 +42,12 @@ async function main() {
     if (await rpc(() => client.isContractDeployed(market.address))) {
         console.log('Already deployed, nothing to do.');
     } else {
-        const key = await mnemonicToPrivateKey(process.env.KEEPER_MNEMONIC!.trim().split(/\s+/));
-        const wallet = client.open(WalletContractV4.create({ workchain: 0, publicKey: key.publicKey }));
-        const balance = await rpc(() => wallet.getBalance());
-        note(`Bot (paying) wallet ${wallet.address.toString({ testOnly: true, bounceable: false })} has ${Number(balance) / 1e9} test TON`);
+        const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, true, rpc);
+        note(`Bot (paying) wallet ${bot.address} (${bot.version}) has ${Number(bot.balance) / 1e9} test TON`);
         const value = toNano(process.env.DEPLOY_VALUE ?? '0.5');
-        if (balance < value + toNano('0.1')) throw new Error('Paying wallet needs more test TON (top it up from @testgiver_ton_bot).');
-        const seqno = await rpc(() => wallet.getSeqno());
-        await rpc(() => wallet.sendTransfer({
-            seqno, secretKey: key.secretKey,
-            messages: [internal({ to: market.address, value, bounce: false, init: market.init!, body: undefined })],
-        }));
+        if (bot.balance < value + toNano('0.1')) throw new Error('Paying wallet needs more test TON (top it up from @testgiver_ton_bot).');
+        const seqno = await rpc(() => bot.getSeqno());
+        await rpc(() => bot.send(seqno, [internal({ to: market.address, value, bounce: false, init: market.init!, body: undefined })]));
         console.log('Deploy sent, waiting for it to land...');
         let ok = false;
         for (let i = 0; i < 30 && !ok; i++) {

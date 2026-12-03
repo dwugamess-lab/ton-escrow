@@ -4,8 +4,8 @@
 //
 // Run:  KEEPER_MNEMONIC="word1 ... word24" REGISTRY=EQ... NETWORK=testnet TONCENTER_KEY=... npx ts-node scripts/keeper.ts
 import { Address, Cell, beginCell, internal, toNano } from '@ton/core';
-import { TonClient, WalletContractV4 } from '@ton/ton';
-import { mnemonicToPrivateKey } from '@ton/crypto';
+import { TonClient } from '@ton/ton';
+import { openBotWallet } from './wallet';
 import { Offer, storeCloseOffer } from '../build/Marketplace/Marketplace_Offer';
 import { Deal, storeDealClose } from '../build/Marketplace/Marketplace_Deal';
 
@@ -54,9 +54,9 @@ async function discover(hashes: { offer: string; deal: string }) {
 }
 
 async function main() {
-    const key = await mnemonicToPrivateKey(process.env.KEEPER_MNEMONIC!.split(' '));
-    const wallet = client.open(WalletContractV4.create({ workchain: 0, publicKey: key.publicKey }));
-    console.log(`Keeper wallet ${wallet.address.toString()} on ${NETWORK}; registry ${registry.toString()}`);
+    const pace = async <T>(f: () => Promise<T>) => { await sleep(1100); return f(); };
+    const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, NETWORK !== 'mainnet', pace);
+    console.log(`Keeper wallet ${bot.address} (${bot.version}) on ${NETWORK}; registry ${registry.toString()}`);
     const hashes = await codeHashes();
     for (;;) {
         try {
@@ -72,8 +72,8 @@ async function main() {
                 const body: Cell = kind === 'offer'
                     ? beginCell().store(storeCloseOffer({ $$type: 'CloseOffer', queryId: 0n })).endCell()
                     : beginCell().store(storeDealClose({ $$type: 'DealClose', queryId: 0n })).endCell();
-                const seqno = await wallet.getSeqno();
-                await wallet.sendTransfer({ seqno, secretKey: key.secretKey, messages: [internal({ to: addr, value: toNano('0.05'), bounce: true, body })] });
+                const seqno = await bot.getSeqno();
+                await bot.send(seqno, [internal({ to: addr, value: toNano('0.05'), bounce: true, body })]);
                 console.log(`${new Date().toISOString()} closed expired ${kind} ${addrS}`);
                 done.add(addrS);
                 await sleep(15000); // wait for seqno to advance
