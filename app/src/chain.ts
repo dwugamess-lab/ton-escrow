@@ -45,7 +45,11 @@ export async function scanRegistry(maxPages = 10): Promise<Child[]> {
     let lt: string | undefined;
     let hash: string | undefined;
     for (let page = 0; page < maxPages; page++) {
-        const txs = await client.getTransactions(REGISTRY, { limit: 50, lt, hash, archival: true });
+        // Archival nodes see the full history, but testnet toncenter often has none
+        // available (HTTP 542), so fall back to a regular node.
+        const txs = await client
+            .getTransactions(REGISTRY, { limit: 50, lt, hash, archival: true })
+            .catch(() => client.getTransactions(REGISTRY!, { limit: 50, lt, hash }));
         for (const tx of txs) {
             for (const m of tx.outMessages.values()) {
                 if (m.info.type !== 'internal' || !m.init?.code) continue;
