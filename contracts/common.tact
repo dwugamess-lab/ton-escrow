@@ -149,9 +149,10 @@ fun refundRest(to: Address, comment: String) {
 }
 
 // Send the NFT out with exactly the value that came in (used by RescueNft).
-// No SendIgnoreErrors: a caller who attached too little gets a bounce.
+// The 0.02 TON margin covers our own fees, so the NFT always gets >= 0.05.
+// No SendIgnoreErrors: if it still fails, the RescueNft message bounces back.
 fun rescueSend(nft: Address, queryId: Int, to: Address) {
-    require(context().value >= NFT_TRANSFER_VALUE, "Attach more TON");
+    require(context().value >= NFT_TRANSFER_VALUE + ton("0.02"), "Attach more TON");
     sendNft(nft, queryId, to, 0, SendRemainingValue);
 }
 

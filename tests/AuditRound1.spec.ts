@@ -28,7 +28,7 @@ describe('Audit round 1 fixes', () => {
         expect(await env.nft.getOwner()).toEqualAddress(sale.address);   // stuck for now
         expect((await sale.getState()).nftOwedTo!).toEqualAddress(env.buyer.address);
         // too little gas: the rescue attempt bounces back to the caller, NFT stays
-        let r = await rescue(sale, env.stranger, toNano('0.03'));
+        let r = await rescue(sale, env.stranger, toNano('0.06'));
         expect(r.transactions).toHaveTransaction({ to: sale.address, success: false });
         // anyone can retry with enough gas; it can only go to the buyer
         r = await rescue(sale, env.stranger, toNano('0.1'));
