@@ -119,7 +119,7 @@ describe('Fixed-price sale', () => {
     it('a sale contract not deployed by the registry never becomes usable', async () => {
         // Attacker deploys a Sale claiming our registry, with a 0% fee.
         const cfg = {
-            $$type: 'SaleConfig' as const, seller: env.stranger.address, nft: env.nft.address, price: toNano('1'),
+            $$type: 'SaleConfig' as const, seller: env.stranger.address, nft: env.nft.address, collection: env.collection.address, price: toNano('1'),
             feeBps: 0n, royaltyBps: 0n, royaltyAddr: env.stranger.address, feeWallet: env.stranger.address, maxPrice: 0n,
         };
         const fake = env.chain.openContract(await Sale.fromInit(env.market.address, 999n, cfg));

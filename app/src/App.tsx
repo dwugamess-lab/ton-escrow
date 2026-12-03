@@ -4,7 +4,7 @@ import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui
 import { REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose,
+    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRescueNft,
     short, ton, pct,
 } from './chain';
 
@@ -65,7 +65,8 @@ function Market({ items, me, send, reload }: { items: { c: Child; st: AnyState }
             if (i.st.kind !== 'sale') return;
             const k = i.c.address.toString();
             if (checks[k]) return;
-            const v = await verifyItem(i.st.s.cfg.nft, i.st.s.cfg.feeBps, i.st.s.cfg.royaltyBps);
+            const c = i.st.s.cfg;
+            const v = await verifyItem({ nft: c.nft, collection: c.collection, feeBps: c.feeBps, royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr });
             setChecks((p) => ({ ...p, [k]: v }));
         });
     }, [items]);
@@ -78,11 +79,11 @@ function Market({ items, me, send, reload }: { items: { c: Child; st: AnyState }
                 const mine = me && s.cfg.seller.equals(Address.parse(me));
                 return (
                     <div className="card" key={k}>
-                        <div className="row"><b>{ton(s.cfg.price)} TON</b><Badge v={checks[k] ?? null} /></div>
+                        <div className="row"><b>{ton(s.price)} TON</b><Badge v={checks[k] ?? null} /></div>
                         <div className="muted">Item <a href={`${EXPLORER}/${s.cfg.nft.toString()}`} target="_blank">{short(s.cfg.nft)}</a> · fee {pct(s.cfg.feeBps)}{s.cfg.royaltyBps > 0n ? ` · royalty ${pct(s.cfg.royaltyBps)}` : ''}</div>
                         {mine
                             ? <button className="ghost" onClick={() => send(txCancelSale(i.c.address))}>Cancel listing</button>
-                            : <button disabled={!me || !checks[k]?.ok} onClick={() => send(txBuy(i.c.address, s.cfg.price))}>Buy</button>}
+                            : <button disabled={!me || !checks[k]?.ok} onClick={() => send(txBuy(i.c.address, s.price))}>Buy</button>}
                         {checks[k] && !checks[k].ok && !mine && <div className="warn small">Buying is disabled for unverified items.</div>}
                     </div>
                 );
@@ -123,7 +124,7 @@ function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState
             {waiting.length > 0 && <h3>Step 2: lock the NFT</h3>}
             {waiting.map((i) => i.st.kind === 'sale' && (
                 <div className="card" key={i.c.address.toString()}>
-                    <div>{ton(i.st.s.cfg.price)} TON · item {short(i.st.s.cfg.nft)}</div>
+                    <div>{ton(i.st.s.price)} TON · item {short(i.st.s.cfg.nft)}</div>
                     <div className="row">
                         <button onClick={() => send(txNftTo(i.st.s.cfg.nft, meA!, i.c.address, 'sale'))}>Lock NFT and go live</button>
                         <button className="ghost" onClick={() => send(txCancelSale(i.c.address))}>Cancel</button>
@@ -240,7 +241,15 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
     const isSeller = me && s.cfg.seller.equals(me);
     const isBuyer = me && s.cfg.buyer.equals(me);
     const [v, setV] = useState<Verification | null>(null);
-    useEffect(() => { verifyItem(s.cfg.nft, null, s.cfg.royaltyBps).then(setV); }, [addr.toString()]);
+    const [nftHere, setNftHere] = useState<boolean | null>(null);   // does the deal contract hold the NFT right now?
+    useEffect(() => {
+        setV(null); setNftHere(null);
+        verifyItem({ nft: s.cfg.nft, collection: s.cfg.collection, feeBps: null, royaltyBps: s.cfg.royaltyBps, royaltyAddr: s.cfg.royaltyAddr }).then(setV);
+        nftData(s.cfg.nft).then((d) => setNftHere(!!d && d.owner.equals(addr))).catch(() => setNftHere(false));
+    }, [addr.toString(), s.sellerDeposited, s.closed]);
+    // Pay only once the NFT is verifiably locked in this contract. Paying first
+    // is allowed on-chain, but it only ties up the buyer's TON until the deadline.
+    const canPay = !!v?.ok && s.sellerDeposited && nftHere === true;
     const link = BOT_USERNAME
         ? `https://t.me/${BOT_USERNAME}?startapp=deal_${addr.toString()}`
         : `${window.location.origin}${window.location.pathname}?deal=${addr.toString()}`;
@@ -256,11 +265,13 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
                 <div className="row wrap">
                     {isSeller && !expired && !s.sellerDeposited && <button onClick={() => send(txNftTo(s.cfg.nft, me!, addr, 'deal'))}>Deposit NFT</button>}
                     {isBuyer && !expired && !s.buyerCommitted && <button className="ghost" onClick={() => send(txDealCommit(addr))}>Commit (0.1 TON)</button>}
-                    {isBuyer && !expired && !s.buyerPaid && <button disabled={!!v && !v.ok} onClick={() => send(txDealPay(addr, s.cfg.price, s.buyerCommitted))}>Pay {ton(s.cfg.price)} TON</button>}
+                    {isBuyer && !expired && !s.buyerPaid && <button disabled={!canPay} onClick={() => send(txDealPay(addr, s.cfg.price, s.buyerCommitted))}>Pay {ton(s.cfg.price)} TON</button>}
                     {(isSeller || isBuyer) && !expired && <button className="ghost" onClick={() => send(txDealClose(addr, false))}>Cancel deal</button>}
                     {expired && <button onClick={() => send(txDealClose(addr, true))}>Reclaim deposits</button>}
                 </div>
             )}
+            {isBuyer && !s.closed && !s.buyerPaid && !canPay && <div className="small muted">{!v ? 'Checking the item…' : !v.ok ? 'Paying is disabled: the item could not be verified.' : 'You can pay once the seller has locked the NFT in this contract.'}</div>}
+            {s.closed && nftHere && (isSeller || isBuyer) && <button onClick={() => send(txRescueNft(addr))}>Deliver the NFT still held here</button>}
             {isSeller && !s.closed && <div className="small">Share with the buyer: <code>{link}</code> <button className="link" onClick={() => navigator.clipboard?.writeText(link)}>Copy</button></div>}
         </div>
     );

@@ -53,6 +53,28 @@ cost and time of an external audit, and to support a capped launch until one is 
 | F-5 | Info | TON sent by mistake to the registry cannot be withdrawn (no withdraw function, on purpose) | Accepted |
 | F-6 | Info | Leftover gas in a closed OTC deal goes to the seller (who funded creation); the buyer's unused gas is returned as a fixed 0.08 TON | Accepted |
 
+## Audit round 1 (Claude + Gemini, 2026-12-04)
+
+Two AI reviewers audited the code independently, compared findings, argued the fixes, and agreed
+on the list below. This is still **not** an independent human audit.
+
+| ID | Severity | Finding | Fix |
+|---|---|---|---|
+| R1-1 | Critical | Anyone can deploy the Sale/Offer/Deal code with hand-made data (`deployed = true`, own fee wallet); a shared link to it passed the app's check | App recomputes the address from `(registry, id, cfg)` and rejects mismatches. `cfg` is now immutable (Sale's current price moved to its own `price` field) |
+| R1-2 | High | A lookalike collection that vouches for its own fake items showed as "Verified collection" | Only vetted collections (per-network allowlist in `app/src/config.ts`) are verified; everything else cannot be bought or paid for in the app |
+| R1-3 | High | If the NFT transfer out of a closed trade bounced, the NFT stayed stuck and the buyer had already paid | Contracts record who the NFT is owed to; new `RescueNft` (anyone, closed contracts only) delivers it there |
+| R1-4 | Medium | NFT sent with no or too little forward amount (or before deploy) could be stuck forever in a Deal/Offer | Failed returns are recorded (`strayReturnTo`); cancel/close then `RescueNft` returns it. Note: an NFT sent to an Offer with no notification at all has no known owner and stays unrecoverable |
+| R1-5 | Medium | Deal "Pay" button worked before verification finished, and before the NFT was in escrow | Pay only when verified, `sellerDeposited`, and the NFT's on-chain owner is the deal |
+| R1-6 | Medium | Deal buyer overpayment (0.05 TON on every app payment) went to the seller | Excess refunded immediately |
+| R1-7 | Medium | Unfair Deal cancel rule (a buyer who paid lost his commitment to a seller who never deposited) | Before the deadline, the canceller forfeits only if the other side has deposited |
+| R1-8 | Low | Fee/royalty category chosen by the caller-named collection | Collection stored in every trade; app requires it to equal the NFT's real collection and checks fee, royalty and royalty address |
+| R1-9 | Low | Masterchain addresses could make settlement run out of gas | Registry accepts basechain addresses only |
+| R1-10 | Low | Missing `deployed` check in CancelSale/CloseOffer; no gas floor on DealClose | Added |
+| R1-11 | Ops | Keeper re-scanned from scratch each run (max ~1000 registry txs), so older expired trades were never auto-closed | Keeper state is cached between runs |
+
+Considered and rejected: paying out only after an NFT `excesses` confirmation (a malicious NFT
+can fake it, and an honest failing one is covered by bounce + `RescueNft`).
+
 ## Not yet covered (do before mainnet)
 
 - Test against the real Telegram username, number and gift NFT contracts (fork mainnet state in the

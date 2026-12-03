@@ -1,13 +1,13 @@
-import { Address, beginCell, Cell, fromNano, toNano, TupleBuilder } from '@ton/core';
+import { Address, beginCell, Cell, contractAddress, fromNano, toNano, TupleBuilder } from '@ton/core';
 import { TonClient } from '@ton/ton';
-import { ENDPOINT, TONCENTER_KEY, REGISTRY, GAS, KNOWN_COLLECTIONS } from './config';
+import { ENDPOINT, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName } from './config';
 import { throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
 import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftTransfer } from './contracts/Marketplace_Sale';
 import { Offer, OfferState, storeCloseOffer } from './contracts/Marketplace_Offer';
-import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose } from './contracts/Marketplace_Deal';
+import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose, storeRescueNft } from './contracts/Marketplace_Deal';
 
 export const client = new TonClient({ endpoint: ENDPOINT, apiKey: TONCENTER_KEY || undefined, httpAdapter: throttledAdapter(!!TONCENTER_KEY) });
 
@@ -21,9 +21,9 @@ let codeHashes: Promise<Record<string, Kind>> | null = null;
 function knownCodes() {
     if (!codeHashes) {
         codeHashes = (async () => {
-            const sale = await Sale.fromInit(Z, 0n, { $$type: 'SaleConfig', seller: Z, nft: Z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, maxPrice: 0n });
-            const offer = await Offer.fromInit(Z, 0n, { $$type: 'OfferConfig', buyer: Z, nft: Z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, expiry: 0n });
-            const deal = await Deal.fromInit(Z, 0n, { $$type: 'DealConfig', seller: Z, buyer: Z, nft: Z, price: 0n, fee: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, expiry: 0n });
+            const sale = await Sale.fromInit(Z, 0n, { $$type: 'SaleConfig', seller: Z, nft: Z, collection: Z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, maxPrice: 0n });
+            const offer = await Offer.fromInit(Z, 0n, { $$type: 'OfferConfig', buyer: Z, nft: Z, collection: Z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, expiry: 0n });
+            const deal = await Deal.fromInit(Z, 0n, { $$type: 'DealConfig', seller: Z, buyer: Z, nft: Z, collection: Z, price: 0n, fee: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, expiry: 0n });
             return {
                 [sale.init!.code.hash().toString('hex')]: 'sale',
                 [offer.init!.code.hash().toString('hex')]: 'offer',
@@ -85,7 +85,19 @@ export async function readVerified(address: Address): Promise<AnyState | null> {
     if (!kind) return null;
     const s = await readState({ kind, address });
     if (!s || !s.s.deployed || !s.s.registry.equals(REGISTRY)) return null;
+    // Anyone can deploy our code with hand-made data (deployed = true, any fee
+    // wallet). Only the address the registry itself would derive is genuine.
+    if (!(await expectedAddress(s)).equals(address)) return null;
     return s;
+}
+
+/** The address the registry derives for this trade's (registry, id, cfg). */
+export async function expectedAddress(st: AnyState): Promise<Address> {
+    const init =
+        st.kind === 'sale' ? await Sale.init(st.s.registry, st.s.id, st.s.cfg)
+        : st.kind === 'offer' ? await Offer.init(st.s.registry, st.s.id, st.s.cfg)
+        : await Deal.init(st.s.registry, st.s.id, st.s.cfg);
+    return contractAddress(0, init);
 }
 
 // ---------- NFT checks ----------
@@ -124,19 +136,40 @@ export async function collectionTerms(collection: Address): Promise<CollectionCf
 
 export interface Verification { ok: boolean; label: string; collection: Address | null; }
 
-/** Full buyer-side check for a listing/offer/deal NFT, plus fee terms match the registry. */
-export async function verifyItem(nft: Address, feeBps: bigint | null, royaltyBps: bigint): Promise<Verification> {
-    const info = await nftData(nft);
-    if (!info || !info.collection) return { ok: false, label: 'Not a recognised NFT', collection: null };
-    const belongs = await nftBelongsTo(nft, info);
-    if (!belongs) return { ok: false, label: 'Collection does not confirm this item', collection: info.collection };
-    const terms = await collectionTerms(info.collection);
-    if (terms && ((feeBps !== null && terms.feeBps !== feeBps) || terms.royaltyBps !== royaltyBps)) {
-        // Terms may also differ because fees changed after listing; still flag it.
-        return { ok: false, label: 'Fee terms do not match this collection', collection: info.collection };
+/** What a trade contract says about its NFT (from its immutable cfg). */
+export interface ItemTerms { nft: Address; collection: Address; feeBps: bigint | null; royaltyBps: bigint; royaltyAddr: Address; }
+
+/**
+ * Full buyer-side check. Fails closed: any error, or anything we cannot
+ * confirm, means "not verified" and buying/paying stays disabled.
+ *  1. the NFT reports a collection, and that collection confirms the item;
+ *  2. the collection is one we vetted (allowlist per network) - a lookalike
+ *     collection that vouches for its own fake items is NOT verified;
+ *  3. the collection the trade was created with is that same collection;
+ *  4. fee, royalty and royalty address match the registry's terms for it.
+ */
+export async function verifyItem(t: ItemTerms): Promise<Verification> {
+    try {
+        const info = await nftData(t.nft);
+        if (!info || !info.collection) return { ok: false, label: 'Not a recognised NFT', collection: null };
+        const belongs = await nftBelongsTo(t.nft, info);
+        if (!belongs) return { ok: false, label: 'Collection does not confirm this item', collection: info.collection };
+        const name = knownCollectionName(info.collection);
+        if (!name) return { ok: false, label: 'Unlisted collection - not verified', collection: info.collection };
+        if (!t.collection.equals(info.collection)) {
+            return { ok: false, label: 'Trade names a different collection', collection: info.collection };
+        }
+        const terms = await collectionTerms(info.collection);
+        if (!terms) return { ok: false, label: 'Could not read fee terms', collection: info.collection };
+        if ((t.feeBps !== null && terms.feeBps !== t.feeBps) || terms.royaltyBps !== t.royaltyBps
+            || (t.royaltyBps > 0n && !terms.royaltyAddr.equals(t.royaltyAddr))) {
+            // Terms may also differ because fees changed after listing; still flag it.
+            return { ok: false, label: 'Fee terms do not match this collection', collection: info.collection };
+        }
+        return { ok: true, label: name, collection: info.collection };
+    } catch {
+        return { ok: false, label: 'Could not verify (network error)', collection: null };
     }
-    const name = KNOWN_COLLECTIONS[info.collection.toString({ bounceable: true, testOnly: false })] ?? 'Verified collection';
-    return { ok: true, label: name, collection: info.collection };
 }
 
 // ---------- transaction builders (TON Connect messages) ----------
@@ -204,6 +237,11 @@ export function txDealPay(deal: Address, price: bigint, committed: boolean): TxM
     const body = beginCell().store(storeDealPay({ $$type: 'DealPay', queryId: qid(), expectedPrice: price })).endCell();
     const extra = toNano(committed ? GAS.payExtraCommitted : GAS.payExtraUncommitted);
     return { address: deal.toString(), amount: (price + extra).toString(), payload: b64(body), summary: `Pay ${tonStr(price)} into escrow. The NFT is released to you the moment both sides are in; otherwise you are refunded at the deadline.` };
+}
+
+export function txRescueNft(contract: Address): TxMessage {
+    const body = beginCell().store(storeRescueNft({ $$type: 'RescueNft', queryId: qid() })).endCell();
+    return { address: contract.toString(), amount: toNano(GAS.rescue).toString(), payload: b64(body), summary: 'Deliver the NFT still held by this closed contract to the person entitled to it. Unused gas goes to that person.' };
 }
 
 export function txDealClose(deal: Address, expired: boolean): TxMessage {

@@ -13,6 +13,8 @@ struct OfferState {
     cfg: OfferConfig;
     deployed: Bool;
     closed: Bool;
+    nftOwedTo: Address?;
+    strayReturnTo: Address?;
 }
 
 contract Offer {
@@ -21,6 +23,8 @@ contract Offer {
     cfg: OfferConfig;
     deployed: Bool = false;
     closed: Bool = false;
+    nftOwedTo: Address? = null;      // the buyer, once the offer was accepted
+    strayReturnTo: Address? = null;  // last sender of cfg.nft that we tried to give back
 
     init(registry: Address, id: Int, cfg: OfferConfig) {
         self.registry = registry;
@@ -39,6 +43,8 @@ contract Offer {
         let ctx: Context = context();
         if (ctx.sender == self.cfg.nft && self.deployed && !self.closed && now() < self.cfg.expiry) {
             self.closed = true;
+            self.nftOwedTo = self.cfg.buyer;
+            self.strayReturnTo = null;
             let price: Int = self.cfg.price;
             let fee: Int = bpsOf(price, self.cfg.feeBps);
             let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
@@ -51,20 +57,37 @@ contract Offer {
             refundRest(self.cfg.buyer, "Offer change");
             return;
         }
+        if (ctx.sender == self.cfg.nft) {
+            self.strayReturnTo = msg.prevOwner;  // so RescueNft can retry if this return fails
+        }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
     }
 
     // Buyer can withdraw any time before acceptance; anyone can trigger the
     // refund after expiry (funds only ever go back to the buyer).
     receive(msg: CloseOffer) {
+        require(self.deployed, "Not deployed");
         require(!self.closed, "Closed");
         require(sender() == self.cfg.buyer || now() >= self.cfg.expiry, "Only buyer before expiry");
         self.closed = true;
         refundRest(self.cfg.buyer, "Offer refunded");
     }
 
-    // Only NFT transfers sent while closing can bounce (e.g. cancelling a
-    // listing whose NFT never arrived). Pass the returned gas money on.
+    // Retry delivery of an NFT still held here: one we tried to give back,
+    // or the bought NFT if the transfer to the buyer bounced. An NFT that
+    // arrived without any notification has no known owner and cannot be sent.
+    receive(msg: RescueNft) {
+        require(self.closed, "Offer not closed");
+        if (self.strayReturnTo != null) {
+            rescueSend(self.cfg.nft, msg.queryId, self.strayReturnTo!!);
+            return;
+        }
+        require(self.nftOwedTo != null, "Nothing to rescue");
+        rescueSend(self.cfg.nft, msg.queryId, self.nftOwedTo!!);
+    }
+
+    // NFT transfers can bounce (e.g. an NFT that refuses the transfer). Pass
+    // the gas money on; the NFT, if still here, can be delivered with RescueNft.
     bounced(msg: Slice) {
         if (self.closed) {
             refundRest(self.cfg.buyer, "Returned gas");
@@ -72,6 +95,6 @@ contract Offer {
     }
 
     get fun state(): OfferState {
-        return OfferState{ registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed, closed: self.closed };
+        return OfferState{ registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed, closed: self.closed, nftOwedTo: self.nftOwedTo, strayReturnTo: self.strayReturnTo };
     }
 }

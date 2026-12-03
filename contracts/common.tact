@@ -24,6 +24,13 @@ message(0x7a3e0001) DeployChild {
     queryId: Int as uint64;
 }
 
+// Recovery: send this contract's NFT (cfg.nft) to whoever is entitled to it.
+// Anyone may call it; the destination comes only from stored state, and the
+// whole attached value is forwarded so a heavy NFT can be paid for.
+message(0x7a3e0002) RescueNft {
+    queryId: Int as uint64;
+}
+
 // ---------------------------------------------------------------
 // Constants. Hard caps are compiled into the code: no admin action
 // can raise them.
@@ -48,7 +55,8 @@ const PAY_GAS_REFUND: Int = ton("0.08");  // unused part of the buyer's TRADE_GA
 struct SaleConfig {
     seller: Address;
     nft: Address;
-    price: Int as coins;
+    collection: Address;      // stored so the app can check it against the NFT itself
+    price: Int as coins;      // listing price at creation; never changes (see Sale.price)
     feeBps: Int as uint16;
     royaltyBps: Int as uint16;
     royaltyAddr: Address;
@@ -59,6 +67,7 @@ struct SaleConfig {
 struct OfferConfig {
     buyer: Address;
     nft: Address;
+    collection: Address;
     price: Int as coins;
     feeBps: Int as uint16;
     royaltyBps: Int as uint16;
@@ -71,6 +80,7 @@ struct DealConfig {
     seller: Address;
     buyer: Address;
     nft: Address;
+    collection: Address;
     price: Int as coins;
     fee: Int as coins;        // absolute fee, fixed at creation
     royaltyBps: Int as uint16;
@@ -136,4 +146,17 @@ fun refundRest(to: Address, comment: String) {
         bounce: false,
         body: comment.asComment()
     });
+}
+
+// Send the NFT out with exactly the value that came in (used by RescueNft).
+// No SendIgnoreErrors: a caller who attached too little gets a bounce.
+fun rescueSend(nft: Address, queryId: Int, to: Address) {
+    require(context().value >= NFT_TRANSFER_VALUE, "Attach more TON");
+    sendNft(nft, queryId, to, 0, SendRemainingValue);
+}
+
+// Every party, NFT and payout address must be on the basechain: masterchain
+// forward fees are much higher and could make a settlement run out of gas.
+fun requireBasechain(a: Address) {
+    require(parseStdAddress(a.asSlice()).workchain == 0, "Basechain addresses only");
 }
