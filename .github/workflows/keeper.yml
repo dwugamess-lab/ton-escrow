@@ -1,0 +1,54 @@
+name: Keeper (refund expired offers and deals)
+
+# Runs every 15 minutes. Closes expired offers and OTC deals so deposits go back
+# to their owners. The keeper wallet only pays gas (~0.05 TON per close); it can
+# never receive or move user funds.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keeper
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      NETWORK: ${{ vars.NETWORK || 'testnet' }}
+      REGISTRY: ${{ vars.REGISTRY }}
+    steps:
+      - name: Check setup
+        id: check
+        env:
+          HAS_KEY: ${{ secrets.KEEPER_MNEMONIC != '' }}
+        run: |
+          if [ -z "$REGISTRY" ] || [ "$HAS_KEY" != "true" ]; then
+            echo "Keeper not configured yet (needs variable REGISTRY and secret KEEPER_MNEMONIC). Skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ready == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.check.outputs.ready == 'true'
+        run: npm ci
+      - if: steps.check.outputs.ready == 'true'
+        run: npm run build
+      - name: Run one keeper sweep
+        if: steps.check.outputs.ready == 'true'
+        env:
+          RUN_ONCE: '1'
+          KEEPER_MNEMONIC: ${{ secrets.KEEPER_MNEMONIC }}
+          TONCENTER_KEY: ${{ secrets.TONCENTER_KEY }}
+        run: npx ts-node scripts/keeper.ts

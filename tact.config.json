@@ -1,0 +1,6 @@
+{
+  "projects": [
+    { "name": "Marketplace", "path": "./contracts/marketplace.tact", "output": "./build/Marketplace", "options": { "debug": false } },
+    { "name": "TestNft", "path": "./tests/contracts/test_nft.tact", "output": "./build/TestNft" }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "ton-escrow",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tact --config ./tact.config.json",
+    "test": "jest --verbose",
+    "fuzz": "FUZZ_RUNS=1000 jest tests/Fuzz.spec.ts",
+    "keeper": "ts-node scripts/keeper.ts"
+  },
+  "devDependencies": {
+    "@nowarp/misti": "^0.9.0",
+    "@tact-lang/compiler": "1.6.13",
+    "@ton/blueprint": "0.47.1",
+    "@ton/core": "0.63.1",
+    "@ton/crypto": "3.3.0",
+    "@ton/sandbox": "0.45.0",
+    "@ton/test-utils": "0.12.0",
+    "@ton/ton": "*",
+    "@types/jest": "^29.5.12",
+    "@types/node": "^22.0.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.5",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.6.3"
+  }
+}

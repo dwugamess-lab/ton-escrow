@@ -1,0 +1,215 @@
+import { Address, beginCell, Cell, fromNano, toNano, TupleBuilder } from '@ton/core';
+import { TonClient } from '@ton/ton';
+import { ENDPOINT, TONCENTER_KEY, REGISTRY, GAS, KNOWN_COLLECTIONS } from './config';
+import {
+    Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
+} from './contracts/Marketplace_Marketplace';
+import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftTransfer } from './contracts/Marketplace_Sale';
+import { Offer, OfferState, storeCloseOffer } from './contracts/Marketplace_Offer';
+import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose } from './contracts/Marketplace_Deal';
+
+export const client = new TonClient({ endpoint: ENDPOINT, apiKey: TONCENTER_KEY });
+
+export type Kind = 'sale' | 'offer' | 'deal';
+export interface Child { kind: Kind; address: Address; }
+export type AnyState = { kind: 'sale'; s: SaleState } | { kind: 'offer'; s: OfferState } | { kind: 'deal'; s: DealState };
+
+// ---------- code hashes of genuine trade contracts ----------
+const Z = new Address(0, Buffer.alloc(32));
+let codeHashes: Promise<Record<string, Kind>> | null = null;
+function knownCodes() {
+    if (!codeHashes) {
+        codeHashes = (async () => {
+            const sale = await Sale.fromInit(Z, 0n, { $$type: 'SaleConfig', seller: Z, nft: Z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, maxPrice: 0n });
+            const offer = await Offer.fromInit(Z, 0n, { $$type: 'OfferConfig', buyer: Z, nft: Z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, expiry: 0n });
+            const deal = await Deal.fromInit(Z, 0n, { $$type: 'DealConfig', seller: Z, buyer: Z, nft: Z, price: 0n, fee: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, expiry: 0n });
+            return {
+                [sale.init!.code.hash().toString('hex')]: 'sale',
+                [offer.init!.code.hash().toString('hex')]: 'offer',
+                [deal.init!.code.hash().toString('hex')]: 'deal',
+            } as Record<string, Kind>;
+        })();
+    }
+    return codeHashes;
+}
+
+/**
+ * Every genuine trade contract is deployed by the registry, so we discover them
+ * from the registry's own outgoing deploy messages. Nothing else is shown.
+ */
+export async function scanRegistry(maxPages = 10): Promise<Child[]> {
+    if (!REGISTRY) return [];
+    const codes = await knownCodes();
+    const out: Child[] = [];
+    let lt: string | undefined;
+    let hash: string | undefined;
+    for (let page = 0; page < maxPages; page++) {
+        const txs = await client.getTransactions(REGISTRY, { limit: 50, lt, hash, archival: true });
+        for (const tx of txs) {
+            for (const m of tx.outMessages.values()) {
+                if (m.info.type !== 'internal' || !m.init?.code) continue;
+                const kind = codes[m.init.code.hash().toString('hex')];
+                if (kind) out.push({ kind, address: m.info.dest });
+            }
+        }
+        if (txs.length < 50) break;
+        const last = txs[txs.length - 1];
+        lt = last.lt.toString();
+        hash = last.hash().toString('base64');
+    }
+    return out;
+}
+
+export async function readState(c: Child): Promise<AnyState | null> {
+    try {
+        if (c.kind === 'sale') return { kind: 'sale', s: await client.open(Sale.fromAddress(c.address)).getState() };
+        if (c.kind === 'offer') return { kind: 'offer', s: await client.open(Offer.fromAddress(c.address)).getState() };
+        return { kind: 'deal', s: await client.open(Deal.fromAddress(c.address)).getState() };
+    } catch {
+        return null; // not deployed / not ours
+    }
+}
+
+/** Read a contract that the user opened from a shared link, and check it is genuinely ours. */
+export async function readVerified(address: Address): Promise<AnyState | null> {
+    if (!REGISTRY) return null;
+    const st = await client.getContractState(address);
+    if (st.state !== 'active' || !st.code) return null;
+    const codes = await knownCodes();
+    const kind = codes[Cell.fromBoc(st.code)[0].hash().toString('hex')];
+    if (!kind) return null;
+    const s = await readState({ kind, address });
+    if (!s || !s.s.deployed || !s.s.registry.equals(REGISTRY)) return null;
+    return s;
+}
+
+// ---------- NFT checks ----------
+export interface NftInfo { index: bigint; collection: Address | null; owner: Address; }
+
+export async function nftData(nft: Address): Promise<NftInfo | null> {
+    try {
+        const r = await client.runMethod(nft, 'get_nft_data');
+        r.stack.readBigNumber(); // init flag
+        const index = r.stack.readBigNumber();
+        const collection = r.stack.readAddressOpt();
+        const owner = r.stack.readAddress();
+        return { index, collection, owner };
+    } catch {
+        return null;
+    }
+}
+
+/** True if the collection itself confirms this NFT is one of its items. */
+export async function nftBelongsTo(nft: Address, info: NftInfo): Promise<boolean> {
+    if (!info.collection) return false;
+    try {
+        const tb = new TupleBuilder();
+        tb.writeNumber(info.index);
+        const r = await client.runMethod(info.collection, 'get_nft_address_by_index', tb.build());
+        return r.stack.readAddress().equals(nft);
+    } catch {
+        return false;
+    }
+}
+
+export async function collectionTerms(collection: Address): Promise<CollectionCfg | null> {
+    if (!REGISTRY) return null;
+    return client.open(Marketplace.fromAddress(REGISTRY)).getCollectionTerms(collection);
+}
+
+export interface Verification { ok: boolean; label: string; collection: Address | null; }
+
+/** Full buyer-side check for a listing/offer/deal NFT, plus fee terms match the registry. */
+export async function verifyItem(nft: Address, feeBps: bigint | null, royaltyBps: bigint): Promise<Verification> {
+    const info = await nftData(nft);
+    if (!info || !info.collection) return { ok: false, label: 'Not a recognised NFT', collection: null };
+    const belongs = await nftBelongsTo(nft, info);
+    if (!belongs) return { ok: false, label: 'Collection does not confirm this item', collection: info.collection };
+    const terms = await collectionTerms(info.collection);
+    if (terms && ((feeBps !== null && terms.feeBps !== feeBps) || terms.royaltyBps !== royaltyBps)) {
+        // Terms may also differ because fees changed after listing; still flag it.
+        return { ok: false, label: 'Fee terms do not match this collection', collection: info.collection };
+    }
+    const name = KNOWN_COLLECTIONS[info.collection.toString({ bounceable: true, testOnly: false })] ?? 'Verified collection';
+    return { ok: true, label: name, collection: info.collection };
+}
+
+// ---------- transaction builders (TON Connect messages) ----------
+export interface TxMessage { address: string; amount: string; payload?: string; summary: string; }
+const b64 = (c: Cell) => c.toBoc().toString('base64');
+const qid = () => BigInt(Date.now());
+const tonStr = (n: bigint) => `${fromNano(n)} TON`;
+
+export function fwdEmpty() {
+    return beginCell().storeUint(0, 1).endCell().asSlice();
+}
+
+export function txCreateSale(nft: Address, collection: Address, price: bigint): TxMessage {
+    const body = beginCell().store(storeCreateSale({ $$type: 'CreateSale', queryId: qid(), nft, collection, price })).endCell();
+    return { address: REGISTRY!.toString(), amount: toNano(GAS.createSale).toString(), payload: b64(body), summary: `Create a listing at ${tonStr(price)} (step 1 of 2). Unused gas is returned when the listing closes.` };
+}
+
+export function txNftTo(nft: Address, owner: Address, to: Address, kind: 'sale' | 'deal'): TxMessage {
+    const forward = toNano(kind === 'sale' ? GAS.saleForward : GAS.dealForward);
+    const body = beginCell().store(storeNftTransfer({
+        $$type: 'NftTransfer', queryId: qid(), newOwner: to, responseDestination: owner, customPayload: null, forwardAmount: forward, forwardPayload: fwdEmpty(),
+    })).endCell();
+    return {
+        address: nft.toString(), amount: toNano(kind === 'sale' ? GAS.nftIntoSale : GAS.nftIntoDeal).toString(), payload: b64(body),
+        summary: `Lock your NFT in the ${kind === 'sale' ? 'listing' : 'escrow'} contract ${short(to)}. Only you can cancel and get it back${kind === 'deal' ? ' (or it returns automatically after the deadline)' : ''}.`,
+    };
+}
+
+export function txBuy(sale: Address, price: bigint): TxMessage {
+    const body = beginCell().store(storeBuy({ $$type: 'Buy', queryId: qid(), expectedPrice: price })).endCell();
+    return { address: sale.toString(), amount: (price + toNano(GAS.buyExtra)).toString(), payload: b64(body), summary: `Buy for exactly ${tonStr(price)}. If the price changed or someone bought first, your TON comes back automatically.` };
+}
+
+export function txCancelSale(sale: Address): TxMessage {
+    const body = beginCell().store(storeCancelSale({ $$type: 'CancelSale', queryId: qid() })).endCell();
+    return { address: sale.toString(), amount: toNano(GAS.cancel).toString(), payload: b64(body), summary: 'Cancel the listing and return the NFT to you. No fee.' };
+}
+
+export function txChangePrice(sale: Address, newPrice: bigint): TxMessage {
+    const body = beginCell().store(storeChangePrice({ $$type: 'ChangePrice', queryId: qid(), newPrice })).endCell();
+    return { address: sale.toString(), amount: toNano('0.05').toString(), payload: b64(body), summary: `Change the price to ${tonStr(newPrice)}.` };
+}
+
+export function txCreateOffer(nft: Address, collection: Address, price: bigint, hours: bigint): TxMessage {
+    const body = beginCell().store(storeCreateOffer({ $$type: 'CreateOffer', queryId: qid(), nft, collection, price, durationHours: hours })).endCell();
+    return { address: REGISTRY!.toString(), amount: (price + toNano(GAS.offerExtra)).toString(), payload: b64(body), summary: `Offer ${tonStr(price)} for this NFT for ${hours} hours. Your TON is locked in an offer contract; you can withdraw it at any time before the owner accepts.` };
+}
+
+export function txCloseOffer(offer: Address): TxMessage {
+    const body = beginCell().store(storeCloseOffer({ $$type: 'CloseOffer', queryId: qid() })).endCell();
+    return { address: offer.toString(), amount: toNano(GAS.close).toString(), payload: b64(body), summary: 'Close the offer and refund the TON to the buyer.' };
+}
+
+export function txCreateDeal(buyer: Address, nft: Address, collection: Address, price: bigint, hours: bigint): TxMessage {
+    const body = beginCell().store(storeCreateDeal({ $$type: 'CreateDeal', queryId: qid(), buyer, nft, collection, price, durationHours: hours })).endCell();
+    return { address: REGISTRY!.toString(), amount: toNano(GAS.createDeal).toString(), payload: b64(body), summary: `Create a private escrow deal: ${short(buyer)} pays ${tonStr(price)} within ${hours} hours. Includes your 0.1 TON commitment, which you get back unless you back out after the buyer commits.` };
+}
+
+export function txDealCommit(deal: Address): TxMessage {
+    const body = beginCell().store(storeDealCommit({ $$type: 'DealCommit', queryId: qid() })).endCell();
+    return { address: deal.toString(), amount: toNano(GAS.commit).toString(), payload: b64(body), summary: 'Commit to this deal with a 0.1 TON deposit. You get it back when the deal completes; you lose it to the seller only if they deposit and you never pay or you back out.' };
+}
+
+export function txDealPay(deal: Address, price: bigint, committed: boolean): TxMessage {
+    const body = beginCell().store(storeDealPay({ $$type: 'DealPay', queryId: qid(), expectedPrice: price })).endCell();
+    const extra = toNano(committed ? GAS.payExtraCommitted : GAS.payExtraUncommitted);
+    return { address: deal.toString(), amount: (price + extra).toString(), payload: b64(body), summary: `Pay ${tonStr(price)} into escrow. The NFT is released to you the moment both sides are in; otherwise you are refunded at the deadline.` };
+}
+
+export function txDealClose(deal: Address, expired: boolean): TxMessage {
+    const body = beginCell().store(storeDealClose({ $$type: 'DealClose', queryId: qid() })).endCell();
+    return { address: deal.toString(), amount: toNano(GAS.close).toString(), payload: b64(body), summary: expired ? 'Deadline passed: return every deposit to its owner.' : 'Cancel the deal. Deposits are returned; if the other side already committed, your commitment goes to them.' };
+}
+
+// ---------- formatting ----------
+export const short = (a: Address) => {
+    const s = a.toString();
+    return `${s.slice(0, 4)}…${s.slice(-4)}`;
+};
+export const ton = (n: bigint) => fromNano(n);
+export const pct = (bps: bigint) => `${Number(bps) / 100}%`;

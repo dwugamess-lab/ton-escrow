@@ -1,0 +1,44 @@
+// Set per-collection fees from config/collections.<network>.json, reading each
+// collection's on-chain royalty (TEP-66) so royalties match exactly.
+// Run:  npx blueprint run setCollections --testnet --tonconnect   (sender must be the owner)
+import { Address, toNano } from '@ton/core';
+import { NetworkProvider } from '@ton/blueprint';
+import { readFileSync } from 'fs';
+import { Marketplace } from '../build/Marketplace/Marketplace_Marketplace';
+
+interface Entry { name: string; address: string; feeBps: number; }
+
+export async function run(provider: NetworkProvider) {
+    const ui = provider.ui();
+    const registry = await ui.inputAddress('Registry address:');
+    const net = provider.network() === 'mainnet' ? 'mainnet' : 'testnet';
+    const entries: Entry[] = JSON.parse(readFileSync(`config/collections.${net}.json`, 'utf8'));
+    const market = provider.open(Marketplace.fromAddress(registry));
+    for (const e of entries) {
+        const collection = Address.parse(e.address);
+        let royaltyBps = 0n;
+        let royaltyAddr = (await market.getConfig()).feeWallet;
+        try {
+            const r = await provider.provider(collection).get('royalty_params', []);
+            const num = r.stack.readBigNumber();
+            const den = r.stack.readBigNumber();
+            const dest = r.stack.readAddress();
+            if (den > 0n && num > 0n) {
+                royaltyBps = (num * 10000n) / den;
+                royaltyAddr = dest;
+            }
+        } catch {
+            ui.write(`  ${e.name}: no royalty_params get-method, using 0%`);
+        }
+        if (royaltyBps > 1000n) {
+            ui.write(`  ${e.name}: on-chain royalty ${royaltyBps} bps is above our 10% cap; skipped`);
+            continue;
+        }
+        ui.write(`${e.name}: fee ${e.feeBps / 100}%, royalty ${Number(royaltyBps) / 100}% -> ${royaltyAddr.toString()}`);
+        await market.send(provider.sender(), { value: toNano('0.05') }, {
+            $$type: 'SetCollection', collection, feeBps: BigInt(e.feeBps), royaltyBps, royaltyAddr,
+        });
+        await new Promise((r) => setTimeout(r, 15000));
+    }
+    ui.write('Done. Check with the collectionTerms getter on tonviewer.');
+}

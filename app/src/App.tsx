@@ -1,0 +1,322 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Address, toNano } from '@ton/core';
+import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
+import { REGISTRY, NETWORK, EXPLORER } from './config';
+import {
+    scanRegistry, readState, readVerified, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
+    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose,
+    short, ton, pct,
+} from './chain';
+
+type Tab = 'market' | 'sell' | 'offers' | 'deals';
+
+function parseAddr(s: string): Address | null {
+    try { return Address.parse(s.trim()); } catch { return null; }
+}
+
+function startParamDeal(): string | null {
+    const url = new URL(window.location.href);
+    const q = url.searchParams.get('deal');
+    if (q) return q;
+    const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param;
+    return sp?.startsWith('deal_') ? sp.slice(5) : null;
+}
+
+// ---------------- confirm + send ----------------
+function useSender() {
+    const [tc] = useTonConnectUI();
+    const [pending, setPending] = useState<TxMessage | null>(null);
+    const [status, setStatus] = useState<string>('');
+    const request = (m: TxMessage) => { setStatus(''); setPending(m); };
+    const confirm = async () => {
+        if (!pending) return;
+        const m = pending;
+        setPending(null);
+        try {
+            await tc.sendTransaction({ validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload }] });
+            setStatus('Sent. It usually confirms in 5 to 15 seconds; refresh to see the change.');
+        } catch (e: any) {
+            setStatus('Not sent: ' + (e?.message ?? 'cancelled'));
+        }
+    };
+    const modal = pending && (
+        <div className="modal"><div className="sheet">
+            <h3>Check before you sign</h3>
+            <p>{pending.summary}</p>
+            <p className="muted">You will send {ton(BigInt(pending.amount))} TON to {short(Address.parse(pending.address))}. Unused gas is refunded. We never ask for your seed phrase.</p>
+            <div className="row"><button onClick={() => setPending(null)} className="ghost">Back</button><button onClick={confirm}>Continue in wallet</button></div>
+        </div></div>
+    );
+    return { request, modal, status };
+}
+
+// ---------------- verification badge ----------------
+function Badge({ v }: { v: Verification | null }) {
+    if (!v) return <span className="badge">checking…</span>;
+    return <span className={v.ok ? 'badge ok' : 'badge warn'}>{v.ok ? '✓ ' : '⚠ '}{v.label}</span>;
+}
+
+// ---------------- market ----------------
+function Market({ items, me, send, reload }: { items: { c: Child; st: AnyState }[]; me: string; send: (m: TxMessage) => void; reload: () => void }) {
+    const sales = items.filter((i) => i.st.kind === 'sale' && i.st.s.active && !i.st.s.closed);
+    const [checks, setChecks] = useState<Record<string, Verification>>({});
+    useEffect(() => {
+        sales.forEach(async (i) => {
+            if (i.st.kind !== 'sale') return;
+            const k = i.c.address.toString();
+            if (checks[k]) return;
+            const v = await verifyItem(i.st.s.cfg.nft, i.st.s.cfg.feeBps, i.st.s.cfg.royaltyBps);
+            setChecks((p) => ({ ...p, [k]: v }));
+        });
+    }, [items]);
+    if (!sales.length) return <p className="muted">No live listings yet. <button className="link" onClick={reload}>Refresh</button></p>;
+    return (
+        <div className="list">
+            {sales.map((i) => {
+                if (i.st.kind !== 'sale') return null;
+                const s = i.st.s; const k = i.c.address.toString();
+                const mine = me && s.cfg.seller.equals(Address.parse(me));
+                return (
+                    <div className="card" key={k}>
+                        <div className="row"><b>{ton(s.cfg.price)} TON</b><Badge v={checks[k] ?? null} /></div>
+                        <div className="muted">Item <a href={`${EXPLORER}/${s.cfg.nft.toString()}`} target="_blank">{short(s.cfg.nft)}</a> · fee {pct(s.cfg.feeBps)}{s.cfg.royaltyBps > 0n ? ` · royalty ${pct(s.cfg.royaltyBps)}` : ''}</div>
+                        {mine
+                            ? <button className="ghost" onClick={() => send(txCancelSale(i.c.address))}>Cancel listing</button>
+                            : <button disabled={!me || !checks[k]?.ok} onClick={() => send(txBuy(i.c.address, s.cfg.price))}>Buy</button>}
+                        {checks[k] && !checks[k].ok && !mine && <div className="warn small">Buying is disabled for unverified items.</div>}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+// ---------------- sell ----------------
+function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState }[]; send: (m: TxMessage) => void }) {
+    const [nftS, setNft] = useState('');
+    const [price, setPrice] = useState('');
+    const [err, setErr] = useState('');
+    const meA = me ? Address.parse(me) : null;
+    // Listings of mine that are deployed but still waiting for the NFT (step 2).
+    const waiting = items.filter((i) => i.st.kind === 'sale' && meA && i.st.s.cfg.seller.equals(meA) && i.st.s.deployed && !i.st.s.active && !i.st.s.closed);
+
+    const step1 = async () => {
+        setErr('');
+        const nft = parseAddr(nftS);
+        if (!nft || !meA) return setErr('Enter a valid NFT address and connect your wallet.');
+        const info = await nftData(nft);
+        if (!info?.collection) return setErr('This address is not an NFT item.');
+        if (!info.owner.equals(meA)) return setErr('This wallet does not own that NFT.');
+        let p: bigint;
+        try { p = toNano(price); } catch { return setErr('Enter a price in TON.'); }
+        send(txCreateSale(nft, info.collection, p));
+    };
+
+    return (
+        <div>
+            <h3>List an item for sale</h3>
+            <p className="muted">Step 1 creates your listing contract. Step 2 locks your NFT in it; the listing goes live once it arrives. Cancel at any time before a sale.</p>
+            <input placeholder="NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
+            <input placeholder="Price in TON" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+            <button disabled={!me} onClick={step1}>Step 1: create listing</button>
+            {err && <div className="warn">{err}</div>}
+            {waiting.length > 0 && <h3>Step 2: lock the NFT</h3>}
+            {waiting.map((i) => i.st.kind === 'sale' && (
+                <div className="card" key={i.c.address.toString()}>
+                    <div>{ton(i.st.s.cfg.price)} TON · item {short(i.st.s.cfg.nft)}</div>
+                    <div className="row">
+                        <button onClick={() => send(txNftTo(i.st.s.cfg.nft, meA!, i.c.address, 'sale'))}>Lock NFT and go live</button>
+                        <button className="ghost" onClick={() => send(txCancelSale(i.c.address))}>Cancel</button>
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+}
+
+// ---------------- offers ----------------
+function Offers({ me, items, send }: { me: string; items: { c: Child; st: AnyState }[]; send: (m: TxMessage) => void }) {
+    const [nftS, setNft] = useState('');
+    const [price, setPrice] = useState('');
+    const [hours, setHours] = useState('24');
+    const [err, setErr] = useState('');
+    const meA = me ? Address.parse(me) : null;
+    const now = Math.floor(Date.now() / 1000);
+    const open = items.filter((i) => i.st.kind === 'offer' && !i.st.s.closed);
+
+    const make = async () => {
+        setErr('');
+        const nft = parseAddr(nftS);
+        if (!nft) return setErr('Enter a valid NFT address.');
+        const info = await nftData(nft);
+        if (!info?.collection) return setErr('This address is not an NFT item.');
+        let p: bigint;
+        try { p = toNano(price); } catch { return setErr('Enter a price in TON.'); }
+        send(txCreateOffer(nft, info.collection, p, BigInt(hours)));
+    };
+
+    return (
+        <div>
+            <h3>Make an offer</h3>
+            <input placeholder="NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
+            <input placeholder="Offer in TON" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+            <select value={hours} onChange={(e) => setHours(e.target.value)}>
+                <option value="24">Valid 24 hours</option><option value="72">Valid 3 days</option><option value="168">Valid 7 days</option>
+            </select>
+            <button disabled={!me} onClick={make}>Place offer</button>
+            {err && <div className="warn">{err}</div>}
+            <h3>Open offers</h3>
+            {!open.length && <p className="muted">None.</p>}
+            {open.map((i) => {
+                if (i.st.kind !== 'offer') return null;
+                const s = i.st.s; const expired = now >= Number(s.cfg.expiry);
+                const mineAsBuyer = meA && s.cfg.buyer.equals(meA);
+                return (
+                    <div className="card" key={i.c.address.toString()}>
+                        <div className="row"><b>{ton(s.cfg.price)} TON</b><span className="muted">{expired ? 'expired' : `until ${new Date(Number(s.cfg.expiry) * 1000).toLocaleString()}`}</span></div>
+                        <div className="muted">for item {short(s.cfg.nft)}</div>
+                        {mineAsBuyer || expired
+                            ? <button className="ghost" onClick={() => send(txCloseOffer(i.c.address))}>{expired ? 'Refund buyer' : 'Withdraw offer'}</button>
+                            : meA && <AcceptOffer nft={s.cfg.nft} me={meA} offer={i.c.address} send={send} />}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+function AcceptOffer({ nft, me, offer, send }: { nft: Address; me: Address; offer: Address; send: (m: TxMessage) => void }) {
+    const [owns, setOwns] = useState(false);
+    useEffect(() => { nftData(nft).then((d) => setOwns(!!d && d.owner.equals(me))); }, [nft.toString(), me.toString()]);
+    if (!owns) return null;
+    return <button onClick={() => send({ ...txNftTo(nft, me, offer, 'sale'), summary: 'Accept this offer: your NFT goes to the buyer and you are paid in the same transaction. If the offer was withdrawn or expired, the NFT comes straight back.' })}>Accept offer</button>;
+}
+
+// ---------------- OTC deals ----------------
+function Deals({ me, items, send, linked }: { me: string; items: { c: Child; st: AnyState }[]; send: (m: TxMessage) => void; linked: { c: Child; st: AnyState } | null }) {
+    const [buyerS, setBuyer] = useState('');
+    const [nftS, setNft] = useState('');
+    const [price, setPrice] = useState('');
+    const [hours, setHours] = useState('24');
+    const [err, setErr] = useState('');
+    const meA = me ? Address.parse(me) : null;
+    const mine = items.filter((i) => i.st.kind === 'deal' && meA && (i.st.s.cfg.seller.equals(meA) || i.st.s.cfg.buyer.equals(meA)));
+    const list = linked && !mine.find((m) => m.c.address.equals(linked.c.address)) ? [linked, ...mine] : mine;
+
+    const create = async () => {
+        setErr('');
+        const buyer = parseAddr(buyerS); const nft = parseAddr(nftS);
+        if (!buyer || !nft || !meA) return setErr('Enter valid addresses and connect your wallet.');
+        const info = await nftData(nft);
+        if (!info?.collection) return setErr('This address is not an NFT item.');
+        if (!info.owner.equals(meA)) return setErr('This wallet does not own that NFT.');
+        let p: bigint;
+        try { p = toNano(price); } catch { return setErr('Enter a price in TON.'); }
+        send(txCreateDeal(buyer, nft, info.collection, p, BigInt(hours)));
+    };
+
+    return (
+        <div>
+            <h3>Private escrow deal</h3>
+            <p className="muted">For a price you agreed in chat. Both sides deposit; the swap happens automatically when both are in. After the deadline every deposit goes back to its owner. Fee 1.5% (min 0.5 TON), only if the deal completes.</p>
+            <input placeholder="Buyer's wallet address" value={buyerS} onChange={(e) => setBuyer(e.target.value)} />
+            <input placeholder="NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
+            <input placeholder="Price in TON" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+            <select value={hours} onChange={(e) => setHours(e.target.value)}>
+                <option value="24">Deadline 24 hours</option><option value="48">Deadline 48 hours</option><option value="72">Deadline 72 hours</option>
+            </select>
+            <button disabled={!me} onClick={create}>Create deal</button>
+            {err && <div className="warn">{err}</div>}
+            <h3>Your deals</h3>
+            {!list.length && <p className="muted">None yet.</p>}
+            {list.map((i) => i.st.kind === 'deal' && <DealCard key={i.c.address.toString()} addr={i.c.address} s={i.st.s} me={meA} send={send} />)}
+        </div>
+    );
+}
+
+function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | null; send: (m: TxMessage) => void }) {
+    const now = Math.floor(Date.now() / 1000);
+    const expired = now >= Number(s.cfg.expiry);
+    const isSeller = me && s.cfg.seller.equals(me);
+    const isBuyer = me && s.cfg.buyer.equals(me);
+    const [v, setV] = useState<Verification | null>(null);
+    useEffect(() => { verifyItem(s.cfg.nft, null, s.cfg.royaltyBps).then(setV); }, [addr.toString()]);
+    const link = `${window.location.origin}${window.location.pathname}?deal=${addr.toString()}`;
+    const status = s.closed ? 'Closed' : expired ? 'Deadline passed' : 'Open';
+    return (
+        <div className="card">
+            <div className="row"><b>{ton(s.cfg.price)} TON</b><span className="badge">{status}</span></div>
+            <div className="muted">Item {short(s.cfg.nft)} <Badge v={v} /></div>
+            <div className="muted">Seller {short(s.cfg.seller)} · NFT {s.sellerDeposited ? 'deposited ✓' : 'not yet'}</div>
+            <div className="muted">Buyer {short(s.cfg.buyer)} · {s.buyerPaid ? 'paid ✓' : s.buyerCommitted ? 'committed' : 'not yet'}</div>
+            <div className="muted">Fee {ton(s.cfg.fee)} TON · deadline {new Date(Number(s.cfg.expiry) * 1000).toLocaleString()}</div>
+            {!s.closed && (
+                <div className="row wrap">
+                    {isSeller && !expired && !s.sellerDeposited && <button onClick={() => send(txNftTo(s.cfg.nft, me!, addr, 'deal'))}>Deposit NFT</button>}
+                    {isBuyer && !expired && !s.buyerCommitted && <button className="ghost" onClick={() => send(txDealCommit(addr))}>Commit (0.1 TON)</button>}
+                    {isBuyer && !expired && !s.buyerPaid && <button disabled={!!v && !v.ok} onClick={() => send(txDealPay(addr, s.cfg.price, s.buyerCommitted))}>Pay {ton(s.cfg.price)} TON</button>}
+                    {(isSeller || isBuyer) && !expired && <button className="ghost" onClick={() => send(txDealClose(addr, false))}>Cancel deal</button>}
+                    {expired && <button onClick={() => send(txDealClose(addr, true))}>Reclaim deposits</button>}
+                </div>
+            )}
+            {isSeller && !s.closed && <div className="small">Share with the buyer: <code>{link}</code> <button className="link" onClick={() => navigator.clipboard?.writeText(link)}>Copy</button></div>}
+        </div>
+    );
+}
+
+// ---------------- app ----------------
+export default function App() {
+    const me = useTonAddress();
+    const [tab, setTab] = useState<Tab>(startParamDeal() ? 'deals' : 'market');
+    const [items, setItems] = useState<{ c: Child; st: AnyState }[]>([]);
+    const [linked, setLinked] = useState<{ c: Child; st: AnyState } | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+    const { request, modal, status } = useSender();
+
+    const reload = async () => {
+        setLoading(true); setError('');
+        try {
+            const children = await scanRegistry();
+            const states = await Promise.all(children.map(async (c) => ({ c, st: await readState(c) })));
+            setItems(states.filter((x): x is { c: Child; st: AnyState } => !!x.st));
+            const d = startParamDeal();
+            const a = d ? parseAddr(d) : null;
+            if (a) {
+                const st = await readVerified(a);
+                setLinked(st ? { c: { kind: 'deal', address: a }, st } : null);
+                if (!st) setError('This deal link is not a genuine contract of this marketplace. Do not send anything to it.');
+            }
+        } catch (e: any) {
+            setError('Could not load data: ' + (e?.message ?? e));
+        } finally { setLoading(false); }
+    };
+    useEffect(() => { reload(); }, []);
+
+    const body = useMemo(() => {
+        if (tab === 'market') return <Market items={items} me={me} send={request} reload={reload} />;
+        if (tab === 'sell') return <Sell items={items} me={me} send={request} />;
+        if (tab === 'offers') return <Offers items={items} me={me} send={request} />;
+        return <Deals items={items} me={me} send={request} linked={linked} />;
+    }, [tab, items, me, linked]);
+
+    return (
+        <div className="app">
+            <header className="row">
+                <b>Escrow Market {NETWORK === 'testnet' && <span className="badge warn">TESTNET</span>}</b>
+                <TonConnectButton />
+            </header>
+            {!REGISTRY && <div className="warn">Registry address not configured (VITE_REGISTRY).</div>}
+            <nav className="tabs">
+                {(['market', 'sell', 'offers', 'deals'] as Tab[]).map((t) => (
+                    <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ market: 'Buy', sell: 'Sell', offers: 'Offers', deals: 'Escrow deals' }[t]}</button>
+                ))}
+            </nav>
+            {error && <div className="warn">{error}</div>}
+            {status && <div className="note">{status}</div>}
+            {loading ? <p className="muted">Loading…</p> : body}
+            <footer className="muted small">Non-custodial: every trade is a smart contract that swaps or refunds. Per-trade limit 500 TON during beta. <button className="link" onClick={reload}>Refresh</button></footer>
+            {modal}
+        </div>
+    );
+}
