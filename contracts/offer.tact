@@ -13,6 +13,7 @@ struct OfferState {
     cfg: OfferConfig;
     deployed: Bool;
     closed: Bool;
+    nftTo: Address?;
 }
 
 contract Offer {
@@ -21,6 +22,7 @@ contract Offer {
     cfg: OfferConfig;
     deployed: Bool = false;
     closed: Bool = false;
+    nftTo: Address? = null;  // the buyer, once the offer is accepted
 
     init(registry: Address, id: Int, cfg: OfferConfig) {
         self.registry = registry;
@@ -39,6 +41,7 @@ contract Offer {
         let ctx: Context = context();
         if (ctx.sender == self.cfg.nft && self.deployed && !self.closed && now() < self.cfg.expiry) {
             self.closed = true;
+            self.nftTo = self.cfg.buyer;
             let price: Int = self.cfg.price;
             let fee: Int = bpsOf(price, self.cfg.feeBps);
             let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
@@ -63,8 +66,21 @@ contract Offer {
         refundRest(self.cfg.buyer, "Offer refunded");
     }
 
-    // Only NFT transfers sent while closing can bounce (e.g. cancelling a
-    // listing whose NFT never arrived). Pass the returned gas money on.
+    receive(msg: RetryDelivery) {
+        require(self.closed && self.nftTo != null, "Nothing to deliver");
+        require(context().value >= RETRY_GAS, "Not enough TON");
+        sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
+    }
+
+    // After a refund (offer never accepted), even cfg.nft is a stray: it can
+    // only be here if its owner sent it without a notification.
+    receive(msg: RescueStray) {
+        require(sender() == self.registry, "Only registry");
+        require(self.closed && (msg.nft != self.cfg.nft || self.nftTo == null), "Not a stray");
+        sendNftWithValue(msg.nft, msg.queryId, msg.to);
+    }
+
+    // Only NFT transfers can bounce (failed delivery, retries, rescues).
     bounced(msg: Slice) {
         if (self.closed) {
             refundRest(self.cfg.buyer, "Returned gas");
@@ -72,6 +88,6 @@ contract Offer {
     }
 
     get fun state(): OfferState {
-        return OfferState{ registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed, closed: self.closed };
+        return OfferState{ registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed, closed: self.closed, nftTo: self.nftTo };
     }
 }

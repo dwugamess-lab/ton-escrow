@@ -24,6 +24,24 @@ message(0x7a3e0001) DeployChild {
     queryId: Int as uint64;
 }
 
+// Anyone may ask a closed trade contract to (re)send its NFT to the
+// recorded recipient (buyer after a swap, seller after a cancel/close).
+// Covers an NFT transfer that failed, and an NFT that arrived without a
+// notification. The caller pays the gas; the NFT can only go to `nftTo`.
+message(0x7a3e0002) RetryDelivery {
+    queryId: Int as uint64;
+}
+
+// Registry -> closed trade contract: return a stray NFT (one the contract was
+// never meant to hold, e.g. sent without a notification) to its rightful
+// owner, which the admin establishes off-chain from the NFT's history.
+// Never applies to an NFT the contract owes to a buyer or seller.
+message(0x7a3e0003) RescueStray {
+    queryId: Int as uint64;
+    nft: Address;
+    to: Address;
+}
+
 // ---------------------------------------------------------------
 // Constants. Hard caps are compiled into the code: no admin action
 // can raise them.
@@ -40,6 +58,8 @@ const COMMITMENT: Int = ton("0.1");      // OTC commitment deposit per side
 const CREATE_GAS: Int = ton("0.05");     // minimum to create a listing or offer
 const DEAL_CREATE_GAS: Int = ton("0.1");  // minimum gas (on top of COMMITMENT) to create an OTC deal
 const PAY_GAS_REFUND: Int = ton("0.08");  // unused part of the buyer's TRADE_GAS, returned when a deal closes
+const RETRY_GAS: Int = ton("0.07");       // minimum a caller attaches to RetryDelivery / RescueStray
+const COMMIT_GAS: Int = ton("0.02");      // gas kept from a DealCommit
 
 // ---------------------------------------------------------------
 // Config snapshots. Every trade contract stores the terms it was
@@ -105,6 +125,11 @@ fun sendNft(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int
             forwardPayload: emptyForwardPayload()
         }.toCell()
     });
+}
+
+// Send an NFT using only the value of the incoming message (RetryDelivery / RescueStray).
+fun sendNftWithValue(nft: Address, queryId: Int, to: Address) {
+    sendNft(nft, queryId, to, 0, SendRemainingValue);
 }
 
 // Give back an NFT this contract did not expect, paid only from the

@@ -36,6 +36,8 @@ struct DealState {
     buyerCommitted: Bool;
     buyerPaid: Bool;
     closed: Bool;
+    nftTo: Address?;
+    buyerExtra: Int;
 }
 
 contract Deal {
@@ -47,6 +49,8 @@ contract Deal {
     buyerCommitted: Bool = false;
     buyerPaid: Bool = false;
     closed: Bool = false;
+    nftTo: Address? = null;          // who the NFT goes to on closing
+    buyerExtra: Int as coins = 0;    // buyer's TON above what was required; always returned to the buyer
 
     init(registry: Address, id: Int, cfg: DealConfig) {
         self.registry = registry;
@@ -83,8 +87,9 @@ contract Deal {
         require(ctx.sender == self.cfg.buyer, "Only buyer");
         require(self.isOpen(), "Deal not open");
         require(!self.buyerCommitted, "Already committed");
-        require(ctx.value >= COMMITMENT + ton("0.02"), "Not enough TON");
+        require(ctx.value >= COMMITMENT + COMMIT_GAS, "Not enough TON");
         self.buyerCommitted = true;
+        self.buyerExtra = self.buyerExtra + (ctx.value - COMMITMENT - COMMIT_GAS);
     }
 
     receive(msg: DealPay) {
@@ -98,6 +103,7 @@ contract Deal {
             need = need + COMMITMENT;
         }
         require(ctx.value >= need, "Not enough TON");
+        self.buyerExtra = self.buyerExtra + (ctx.value - need);
         self.buyerPaid = true;
         self.buyerCommitted = true;
         if (self.sellerDeposited) {
@@ -118,6 +124,7 @@ contract Deal {
 
     fun settle(queryId: Int) {
         self.closed = true;
+        self.nftTo = self.cfg.buyer;
         let price: Int = self.cfg.price;
         let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
         let sellerAmount: Int = price - self.cfg.fee - royalty;
@@ -126,12 +133,15 @@ contract Deal {
         payTo(self.cfg.feeWallet, self.cfg.fee, "Marketplace fee");
         payTo(self.cfg.royaltyAddr, royalty, "Royalty");
         payTo(self.cfg.seller, sellerAmount + COMMITMENT, "Deal completed");
-        payTo(self.cfg.buyer, COMMITMENT + PAY_GAS_REFUND, "Commitment returned");
+        payTo(self.cfg.buyer, COMMITMENT + PAY_GAS_REFUND + self.buyerExtra, "Commitment returned");
         refundRest(self.cfg.seller, "Deal change");
     }
 
     fun closeOut(caller: Address, expired: Bool, queryId: Int) {
         self.closed = true;
+        // Even if no deposit was recorded (NFT sent without a notification),
+        // the seller can later pull the NFT back with RetryDelivery.
+        self.nftTo = self.cfg.seller;
         let seller: Address = self.cfg.seller;
         let buyer: Address = self.cfg.buyer;
 
@@ -140,7 +150,7 @@ contract Deal {
             sendNft(self.cfg.nft, queryId, seller, NFT_TRANSFER_VALUE, SendPayGasSeparately);
         }
         let toSeller: Int = 0;
-        let toBuyer: Int = 0;
+        let toBuyer: Int = self.buyerExtra;
         if (self.buyerPaid) {
             toBuyer = toBuyer + self.cfg.price + PAY_GAS_REFUND;
         }
@@ -182,11 +192,22 @@ contract Deal {
         refundRest(seller, "Deal change");
     }
 
-    // Only NFT transfers sent while closing can bounce (e.g. cancelling a
-    // listing whose NFT never arrived). Pass the returned gas money on.
+    receive(msg: RetryDelivery) {
+        require(self.closed && self.nftTo != null, "Nothing to deliver");
+        require(context().value >= RETRY_GAS, "Not enough TON");
+        sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
+    }
+
+    receive(msg: RescueStray) {
+        require(sender() == self.registry, "Only registry");
+        require(self.closed && msg.nft != self.cfg.nft, "Not a stray");
+        sendNftWithValue(msg.nft, msg.queryId, msg.to);
+    }
+
+    // Only NFT transfers can bounce (failed delivery, retries, rescues).
     bounced(msg: Slice) {
         if (self.closed) {
-            refundRest(self.cfg.seller, "Returned gas");
+            refundRest(self.nftTo!!, "Returned gas");
         }
     }
 
@@ -194,7 +215,7 @@ contract Deal {
         return DealState{
             registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed,
             sellerDeposited: self.sellerDeposited, buyerCommitted: self.buyerCommitted,
-            buyerPaid: self.buyerPaid, closed: self.closed
+            buyerPaid: self.buyerPaid, closed: self.closed, nftTo: self.nftTo, buyerExtra: self.buyerExtra
         };
     }
 }

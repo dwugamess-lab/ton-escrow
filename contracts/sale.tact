@@ -25,6 +25,7 @@ struct SaleState {
     deployed: Bool;
     active: Bool;
     closed: Bool;
+    nftTo: Address?;
 }
 
 contract Sale {
@@ -34,6 +35,7 @@ contract Sale {
     deployed: Bool = false;  // set only by the registry: proves the contract is genuine
     active: Bool = false;    // the NFT has arrived and the listing is live
     closed: Bool = false;    // sold or cancelled; final
+    nftTo: Address? = null;  // who the NFT was sent to on closing (buyer or seller)
 
     init(registry: Address, id: Int, cfg: SaleConfig) {
         self.registry = registry;
@@ -65,6 +67,7 @@ contract Sale {
 
         self.closed = true;
         self.active = false;
+        self.nftTo = ctx.sender;
 
         let price: Int = self.cfg.price;
         let fee: Int = bpsOf(price, self.cfg.feeBps);
@@ -86,6 +89,7 @@ contract Sale {
 
         self.closed = true;
         self.active = false;
+        self.nftTo = self.cfg.seller;
         sendNft(self.cfg.nft, msg.queryId, self.cfg.seller, NFT_TRANSFER_VALUE, SendPayGasSeparately);
         refundRest(self.cfg.seller, "Listing cancelled");
     }
@@ -100,15 +104,28 @@ contract Sale {
         send(SendParameters{ to: ctx.sender, value: 0, mode: SendRemainingValue | SendIgnoreErrors, bounce: false, body: "Price updated".asComment() });
     }
 
-    // Only NFT transfers sent while closing can bounce (e.g. cancelling a
-    // listing whose NFT never arrived). Pass the returned gas money on.
+    receive(msg: RetryDelivery) {
+        require(self.closed && self.nftTo != null, "Nothing to deliver");
+        require(context().value >= RETRY_GAS, "Not enough TON");
+        sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
+    }
+
+    receive(msg: RescueStray) {
+        require(sender() == self.registry, "Only registry");
+        require(self.closed && msg.nft != self.cfg.nft, "Not a stray");
+        sendNftWithValue(msg.nft, msg.queryId, msg.to);
+    }
+
+    // Only NFT transfers can bounce: a cancel whose NFT never arrived, a failed
+    // delivery, or a retry when the NFT was already delivered. The NFT (if
+    // still here) stays claimable through RetryDelivery; pass the gas on.
     bounced(msg: Slice) {
         if (self.closed) {
-            refundRest(self.cfg.seller, "Returned gas");
+            refundRest(self.nftTo!!, "Returned gas");
         }
     }
 
     get fun state(): SaleState {
-        return SaleState{ registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed, active: self.active, closed: self.closed };
+        return SaleState{ registry: self.registry, id: self.id, cfg: self.cfg, deployed: self.deployed, active: self.active, closed: self.closed, nftTo: self.nftTo };
     }
 }
