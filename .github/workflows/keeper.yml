@@ -53,10 +53,26 @@ jobs:
         run: npm ci
       - if: steps.check.outputs.ready == 'true'
         run: npm run build
+      # Remember which registry transactions were already scanned, so every
+      # run only reads new ones and older offers/deals are never skipped.
+      - name: Restore keeper state
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: keeper-state.json
+          key: keeper-state-${{ env.NETWORK }}-${{ github.run_id }}
+          restore-keys: keeper-state-${{ env.NETWORK }}-
       - name: Run one keeper sweep
         if: steps.check.outputs.ready == 'true'
         env:
+          STATE_FILE: keeper-state.json
           RUN_ONCE: '1'
           KEEPER_MNEMONIC: ${{ secrets.KEEPER_MNEMONIC }}
           TONCENTER_KEY: ${{ secrets.TONCENTER_KEY }}
         run: npx ts-node scripts/keeper.ts
+      - name: Save keeper state
+        if: always() && steps.check.outputs.ready == 'true' && hashFiles('keeper-state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: keeper-state.json
+          key: keeper-state-${{ env.NETWORK }}-${{ github.run_id }}

@@ -4,7 +4,7 @@ import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui
 import { REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose,
+    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery,
     short, ton, pct,
 } from './chain';
 
@@ -116,6 +116,30 @@ function BuyButton({ v, me, onBuy }: { v: Verification | undefined; me: string; 
             <button disabled={!me || !ready} onClick={onBuy}>Buy</button>
             {v && !v.ok && <div className="warn small">Buying is disabled for unverified items.</div>}
         </>
+    );
+}
+
+// Finished trades whose NFT is still in the contract (a delivery failed, or the
+// NFT was sent without a notification). The recipient can pull it out.
+function StuckNfts({ me, items, send }: { me: Address | null; items: { c: Child; st: AnyState }[]; send: (m: TxMessage) => void }) {
+    const [stuck, setStuck] = useState<{ c: Child; st: AnyState }[]>([]);
+    useEffect(() => {
+        if (!me) return;
+        const mine = items.filter((i) => i.st.s.closed && i.st.s.nftTo && i.st.s.nftTo.equals(me));
+        Promise.all(mine.map(async (i) => ((await nftData(i.st.s.cfg.nft))?.owner.equals(i.c.address) ? i : null)))
+            .then((r) => setStuck(r.filter((x): x is { c: Child; st: AnyState } => !!x)));
+    }, [items, me?.toString()]);
+    if (!stuck.length) return null;
+    return (
+        <div>
+            <h3>NFTs waiting for you</h3>
+            {stuck.map((i) => (
+                <div className="card" key={i.c.address.toString()}>
+                    <div>Item {short(i.st.s.cfg.nft)} is still in a finished {i.st.kind}.</div>
+                    <button onClick={() => send(txRetryDelivery(i.c.address))}>Deliver it to me</button>
+                </div>
+            ))}
+        </div>
     );
 }
 
@@ -354,6 +378,7 @@ export default function App() {
             </nav>
             {error && <div className="warn">{error}</div>}
             {status && <div className="note">{status}</div>}
+            {!loading && <StuckNfts me={me ? Address.parse(me) : null} items={items} send={request} />}
             {loading ? <p className="muted">Loading…</p> : body}
             <footer className="muted small">Non-custodial: every trade is a smart contract that swaps or refunds. Per-trade limit 500 TON during beta. <button className="link" onClick={reload}>Refresh</button></footer>
             {modal}

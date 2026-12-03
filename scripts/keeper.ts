@@ -3,6 +3,7 @@
 // to the original depositors; the keeper just pays ~0.05 TON gas per close.
 //
 // Run:  KEEPER_MNEMONIC="word1 ... word24" REGISTRY=EQ... NETWORK=testnet TONCENTER_KEY=... npx ts-node scripts/keeper.ts
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { Address, Cell, beginCell, internal, toNano } from '@ton/core';
 import { TonClient } from '@ton/ton';
 import { openBotWallet, rpc } from './wallet';
@@ -27,17 +28,47 @@ async function codeHashes() {
 
 const done = new Set<string>();   // closed contracts, never checked again
 const known = new Map<string, 'offer' | 'deal'>();
-let newestLt = 0n;
+// Every registry transaction with lt <= doneLt has been scanned, except the
+// ranges listed in `gaps` (left over when a sweep ran out of its page budget).
+// Gap: scan backwards from (lt, hash) down to (exclusive) downTo.
+interface Gap { lt: string; hash: string; downTo: string; }
+let doneLt = 0n;
+let gaps: Gap[] = [];
 
-async function discover(hashes: { offer: string; deal: string }) {
-    let lt: string | undefined, hash: string | undefined;
-    let maxLt = newestLt;
-    for (let page = 0; page < 20; page++) {
+// STATE_FILE keeps this between runs (the GitHub Actions job caches it), so
+// each run only reads new transactions and older trades are never forgotten.
+// Without a state file the first run walks the whole history, over as many
+// runs as needed.
+const STATE_FILE = process.env.STATE_FILE;
+const PAGE_BUDGET = Number(process.env.PAGE_BUDGET ?? 150); // 50 tx per page
+
+function loadState() {
+    if (!STATE_FILE || !existsSync(STATE_FILE)) return;
+    const st = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
+    if (st.registry !== registry.toString()) return; // new registry: start over
+    doneLt = BigInt(st.doneLt);
+    gaps = st.gaps ?? [];
+    for (const [a, k] of st.known ?? []) known.set(a, k);
+    for (const a of st.done ?? []) done.add(a);
+}
+
+function saveState() {
+    if (!STATE_FILE) return;
+    writeFileSync(STATE_FILE, JSON.stringify({
+        registry: registry.toString(), doneLt: doneLt.toString(), gaps, known: [...known], done: [...done],
+    }));
+}
+
+/** Scan backwards from (lt, hash) (or the newest tx) down to downTo. Returns the cursor if the budget ran out. */
+async function scan(hashes: { offer: string; deal: string }, from: { lt?: string; hash?: string }, downTo: bigint, budget: { pages: number }, top?: { lt: bigint }) {
+    let { lt, hash } = from;
+    for (;;) {
+        if (budget.pages <= 0) return lt && hash ? { lt, hash } : null;
+        budget.pages--;
         const txs = await rpc(() => client.getTransactions(registry, { limit: 50, lt, hash, archival: true }));
-        let reachedOld = false;
         for (const tx of txs) {
-            if (tx.lt <= newestLt) { reachedOld = true; break; }
-            if (tx.lt > maxLt) maxLt = tx.lt;
+            if (tx.lt <= downTo) return null;
+            if (top && tx.lt > top.lt) top.lt = tx.lt;
             for (const m of tx.outMessages.values()) {
                 if (m.info.type !== 'internal' || !m.init?.code) continue;
                 const h = m.init.code.hash().toString('hex');
@@ -45,18 +76,34 @@ async function discover(hashes: { offer: string; deal: string }) {
                 if (h === hashes.deal) known.set(m.info.dest.toString(), 'deal');
             }
         }
-        if (reachedOld || txs.length < 50) break;
+        if (txs.length < 50) return null; // reached the start of history
         lt = txs[txs.length - 1].lt.toString();
         hash = txs[txs.length - 1].hash().toString('base64');
         await sleep(1100);
     }
-    newestLt = maxLt;
+}
+
+async function discover(hashes: { offer: string; deal: string }) {
+    const budget = { pages: PAGE_BUDGET };
+    // 1. New transactions since the last sweep.
+    const top = { lt: doneLt };
+    const left = await scan(hashes, {}, doneLt, budget, top);
+    if (left) gaps.push({ ...left, downTo: doneLt.toString() });
+    doneLt = top.lt;
+    // 2. Older ranges a previous sweep could not finish.
+    const remaining: Gap[] = [];
+    for (const g of gaps) {
+        const rest = budget.pages > 0 ? await scan(hashes, { lt: g.lt, hash: g.hash }, BigInt(g.downTo), budget) : { lt: g.lt, hash: g.hash };
+        if (rest) remaining.push({ ...rest, downTo: g.downTo });
+    }
+    gaps = remaining;
 }
 
 async function main() {
     const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, NETWORK !== 'mainnet', rpc);
     console.log(`Keeper wallet ${bot.address} (${bot.version}) on ${NETWORK}; registry ${registry.toString()}`);
     const hashes = await codeHashes();
+    loadState();
     for (;;) {
         try {
             await discover(hashes);
@@ -80,10 +127,13 @@ async function main() {
             }
         } catch (e) {
             console.error('keeper error (will retry):', (e as Error).message);
+            saveState();
             if (RUN_ONCE) { if (process.env.GITHUB_ACTIONS) console.log(`::error::${(e as Error).message}`); process.exit(1); }
         }
+        saveState();
         if (RUN_ONCE) {
-            const m = `Sweep done: ${known.size} offers/deals found, ${done.size} already closed or refunded.`;
+            const m = `Sweep done: ${known.size} offers/deals found, ${done.size} already closed or refunded` +
+                (gaps.length ? `; older history still being scanned (${gaps.length} range(s) left).` : '.');
             console.log(process.env.GITHUB_ACTIONS ? `::notice::${m}` : m);
             return;
         }
