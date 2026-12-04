@@ -12,6 +12,13 @@ message(0x5fcc3d14) NftTransfer {
     forwardPayload: Slice as remaining;
 }
 
+// TEP-62: the NFT item sends this to the transfer's response destination when a
+// transfer succeeds. Our marked returns name this contract as that destination, so
+// this confirms the return was delivered (round 7).
+message(0xd53276db) Excesses {
+    queryId: Int as uint64;
+}
+
 message(0x05138d91) OwnershipAssigned {
     queryId: Int as uint64;
     prevOwner: Address;
@@ -67,6 +74,9 @@ const NOTICE_GAS_LIMIT: Int = 100000;     // gas units our balance may pay for o
 // return can be recognised and its sender recorded (round 7, ChatGPT H-01).
 // No other NFT transfer ever uses it: sendNft() remaps a user-chosen queryId equal to it.
 const RETURN_QUERY_ID: Int = 0x7265746e;
+// While a marked return may still bounce, nothing may move cfg.nft (ChatGPT round 7).
+// Bounces arrive within seconds; after this window the return is assumed delivered.
+const RETURN_WINDOW: Int = 3600;
 
 // ---------------------------------------------------------------
 // Config snapshots. Every trade contract stores the terms it was
@@ -128,12 +138,17 @@ fun sendNft(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int
     sendNftRaw(nft, q, newOwner, value, mode);
 }
 
-// Our return of an unexpected cfg.nft, tagged with RETURN_QUERY_ID.
+// Our return of an unexpected cfg.nft, tagged with RETURN_QUERY_ID. The response
+// (Excesses) comes back to us, so a successful return is confirmed at once.
 fun sendMarkedReturn(nft: Address, to: Address) {
-    sendNftRaw(nft, RETURN_QUERY_ID, to, 0, SendRemainingValue | SendIgnoreErrors);
+    sendNftTo(nft, RETURN_QUERY_ID, to, myAddress(), 0, SendRemainingValue | SendIgnoreErrors);
 }
 
 fun sendNftRaw(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int) {
+    sendNftTo(nft, queryId, newOwner, newOwner, value, mode);
+}
+
+fun sendNftTo(nft: Address, queryId: Int, newOwner: Address, response: Address, value: Int, mode: Int) {
     send(SendParameters{
         to: nft,
         value: value,
@@ -142,7 +157,7 @@ fun sendNftRaw(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: 
         body: NftTransfer{
             queryId: queryId,
             newOwner: newOwner,
-            responseDestination: newOwner,
+            responseDestination: response,
             customPayload: null,
             forwardAmount: 0,
             forwardPayload: emptyForwardPayload()

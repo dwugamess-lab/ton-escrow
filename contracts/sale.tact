@@ -39,6 +39,7 @@ contract Sale {
     nftTo: Address? = null;  // who the NFT was sent to on closing (buyer or seller)
     strayFrom: Address? = null;      // sender of cfg.nft whose return may have failed (never the active deposit)
     returningTo: Address? = null;    // sender of cfg.nft whose return is in flight (recorded only if it bounces)
+    returningUntil: Int as uint32 = 0; // end of the window in which that return may still bounce
     // Current price. cfg (including cfg.price, the price at creation) never
     // changes, so the app can recompute this contract's address from
     // (registry, id, cfg) and reject look-alike copies.
@@ -84,6 +85,7 @@ contract Sale {
             // Remember who sent it: if the NFT refuses this return and it bounces,
             // the bounce handler records them, so RetryDelivery returns it to them.
             self.returningTo = msg.prevOwner;
+            self.returningUntil = now() + RETURN_WINDOW;
             sendMarkedReturn(ctx.sender, msg.prevOwner);
             return;
         }
@@ -120,6 +122,7 @@ contract Sale {
         require(!self.closed, "Closed");
         require(myBalance() >= NFT_TRANSFER_VALUE + MIN_RESERVE + ton("0.03"), "Attach more TON");
 
+        require(!self.returnPending(), "Return in progress, try again shortly");
         // An NFT we hold without a live listing belongs to whoever sent it.
         let to: Address = self.cfg.seller;
         if (!self.active && self.strayFrom != null) {
@@ -128,7 +131,6 @@ contract Sale {
         self.closed = true;
         self.active = false;
         self.nftTo = to;
-        self.returningTo = null;   // cfg.nft is leaving by another route
         sendNft(self.cfg.nft, msg.queryId, to, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
         refundRest(self.cfg.seller, "Listing cancelled");
     }
@@ -146,6 +148,13 @@ contract Sale {
     // A closed contract cannot already hold cfg.nft for someone else when it
     // receives it (nobody can send an NFT the contract owns), so the sender is
     // the rightful recipient. Before closing, it is kept apart in strayFrom.
+    // A marked return of an unexpected cfg.nft may still bounce back: until it does
+    // (or the window passes) nobody may move cfg.nft, so it cannot go to anyone but
+    // its sender (ChatGPT, round 7). No record is guessed (audit round 4).
+    fun returnPending(): Bool {
+        return self.returningTo != null && now() < self.returningUntil;
+    }
+
     fun keepStray(sender: Address) {
         if (self.closed) {
             self.nftTo = sender;
@@ -154,19 +163,29 @@ contract Sale {
         }
     }
 
+    // The NFT confirms our marked return was delivered: the return is over, and the
+    // leftover gas belongs to whoever sent the NFT. Only the real NFT can send this,
+    // and only for a transfer that succeeded, so clearing on it is always correct.
+    receive(msg: Excesses) {
+        if (sender() == self.cfg.nft && msg.queryId == RETURN_QUERY_ID && self.returningTo != null) {
+            let to: Address = self.returningTo!!;
+            self.returningTo = null;
+            send(SendParameters{ to: to, value: 0, mode: SendRemainingValue | SendIgnoreErrors, bounce: false, body: "Returned NFT: gas change".asComment() });
+        }
+    }
+
     receive(msg: RetryDelivery) {
         require(context().value >= RETRY_GAS, "Not enough TON");
+        require(!self.returnPending(), "Return in progress, try again shortly");
         if (!self.closed && self.strayFrom != null) {
             // A stray we hold while the trade is open: return it now. Safe while
             // open because no deposit of cfg.nft can arrive while we hold it.
             let to: Address = self.strayFrom!!;
             self.strayFrom = null;
-            self.returningTo = null;
             sendNftWithValue(self.cfg.nft, msg.queryId, to);
             return;
         }
         require(self.closed && self.nftTo != null, "Nothing to deliver");
-        self.returningTo = null;   // cfg.nft is leaving by another route
         sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
     }
 
