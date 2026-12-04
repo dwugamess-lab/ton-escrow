@@ -288,6 +288,9 @@ contract Deal {
         // Our return of an unexpected cfg.nft was refused: we still hold it, so
         // record its sender (the only one RetryDelivery may then send it to).
         if (sender() == self.cfg.nft && self.returningTo != null && isMarkedReturn(msg)) {
+            // Only the real NFT can bounce our own transfer, so our balance may pay
+            // for recording it even if the bounce carries almost no value (DeepSeek B1).
+            setGasLimit(NOTICE_GAS_LIMIT);
             self.keepStray(self.returningTo!!);
             self.returningTo = null;
             return;

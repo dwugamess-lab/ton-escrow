@@ -146,3 +146,43 @@ describe('Round 7: the return marker cannot be forged by a user queryId', () => 
         expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
     });
 });
+
+describe('Round 7: H-01 on a closed (finished) trade', () => {
+    let env: Env;
+    beforeEach(async () => {
+        env = await setup();
+    });
+    it('sale sold: the buyer later sends the NFT back by mistake, return bounces, it goes back to the buyer', async () => {
+        const price = toNano('10');
+        const { sale } = await createSale(env, price);
+        await transferNft(env.nft, env.seller, sale.address);
+        await sale.send(env.buyer.getSender(), { value: price + toNano('0.2') }, { $$type: 'Buy', queryId: 0n, expectedPrice: price });
+        expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'LockAfterNextTransfer' });
+        await transferNft(env.nft, env.buyer, sale.address, toNano('0.05'));
+        expect(await env.nft.getOwner()).toEqualAddress(sale.address);
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: false });
+        await sale.send(env.stranger.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n });
+        expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
+    });
+});
+
+describe('Round 7: DeepSeek B1 (low-value bounce still recorded)', () => {
+    let env: Env;
+    beforeEach(async () => {
+        env = await setup();
+    });
+    it('an unexpected NFT sent with exactly RETURN_MIN whose return bounces is still recorded', async () => {
+        const { deal } = await createDeal(env, toNano('10'));
+        await env.nft.send(env.seller.getSender(), { value: toNano('0.1') }, {
+            $$type: 'NftTransfer', queryId: 0n, newOwner: env.stranger.address, responseDestination: env.stranger.address,
+            customPayload: null, forwardAmount: 0n, forwardPayload: beginCell().storeUint(0, 1).asSlice(),
+        });
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'LockAfterNextTransfer' });
+        await transferNft(env.nft, env.stranger, deal.address, toNano('0.03'));
+        expect(await env.nft.getOwner()).toEqualAddress(deal.address);
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: false });
+        await deal.send(env.stranger.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n });
+        expect(await env.nft.getOwner()).toEqualAddress(env.stranger.address);
+    });
+});
