@@ -1,6 +1,6 @@
 # Internal security review (pre-audit)
 
-Date: 2026-12-03 · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
+Date: 2026-12-03, last updated 2026-12-05 (audit round 7) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
 
 **This is an internal review by the developer, not an independent audit.** Updated Dec 3, 2026
 with free scanner results, a TON audit checklist pass and an external review list. It is meant to cut the
@@ -189,3 +189,25 @@ Scope: the owner page (`?admin=pause`), GRAM wording, the live price cap, the re
 | R6-5 | Info | Old testnet registries (owner `…ha_a`) are unpaused | Checked on-chain: all five have `nextId 0` (no trades ever), hold only test coins, and the app ignores them. Links to them show "not genuine" (fails closed) |
 | R6-6 | Info | Keeper after the registry change | Checked in the run log: no `REGISTRY` repository variable is set, so the keeper follows `config/registry.testnet.json` (the new registry). GitHub's scheduled runs can lag by an hour or more; anyone can still close an expired trade themselves |
 | R6-7 | Info | Oversized cap input (beyond the contract's amount range) threw an error in the page | Fixed by `parseGram` |
+
+## Audit round 7: five-AI review (Claude, ChatGPT, Grok, DeepSeek, Gemini), Dec 2026
+
+Scope: all four contracts and the shared code. ChatGPT, Grok and DeepSeek each reviewed the source on their own. Every finding was then sent to all the other reviewers, and each fix was argued over until all five agreed. Claude ran the review and did not accept a fix just because a majority liked it. Three rounds of argument: final verdict **AGREE ALL from all five** on commit `22c0445`.
+
+For each race fix, a test was written that sets up the exact message order on a chain with no queued messages. Each one was checked to fail on the commit before the fix and pass after it.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| R7-1 (ChatGPT H-01) | High | Someone other than the expected party sends the trade's NFT with a notification. The contract tries to send it back. If that return transfer fails, the NFT stays in the contract with no record of who sent it, so neither a retry nor an owner rescue can return it | Fixed: the return is marked (`RETURN_TAG` and a per-return sequence number in the queryId, with the contract itself as the response destination). A bounce with the matching mark records the sender, so a retry sends the NFT back to them. Tests for Sale, Deal, Offer and a finished trade |
+| R7-2 (ChatGPT, sparring round 1) | High | Race: while a marked return could still bounce, a cancel, close or retry could send the NFT elsewhere first, and the bounce then recorded the wrong owner | Fixed: no path that can move the NFT runs while a return is unresolved (`returnPending()`). A return counts as resolved only on the NFT's own `Excesses` receipt for that exact return, or on its bounce. Elapsed time never counts, since TON gives no delivery deadline (a 1-hour fallback window was removed after ChatGPT, DeepSeek and Gemini objected). A seller can still cancel a listing during a pending return: the listing closes and the seller is refunded without touching the NFT |
+| R7-3 (sparring) | Medium | A late receipt from an earlier return could clear the lock of a later one | Fixed: per-return sequence number. Worst-order test (receipt #1 delivered after bounce #2 was sent) fails on the old commit |
+| R7-4 (ChatGPT A-02, DeepSeek) | Medium | The owner's stray rescue on an Offer could take the NFT while its return was still pending | Fixed: rescue refused while a return is pending |
+| R7-5 (sparring) | Medium | A buyer could pick the return mark as their own queryId to impersonate a return | Fixed: user queryIds that carry the mark are changed to 0 before any NFT transfer |
+| R7-6 (DeepSeek B1) | Low | A bounce or receipt carrying very little value could run out of gas before recording | Fixed: `setGasLimit` in both handlers. Test with the minimum value |
+| R7-7 (DeepSeek) | Info | Claims about late deposits and refused trade creation | Refuted with tests: nobody loses funds, and a refused `CreateDeal` bounces back minus gas |
+| R7-8 (ChatGPT A-03) | Low | An NFT sent with no notification (`forward_amount = 0`) gives the contract no way to learn who sent it, so Sale and Deal deliver it to the recorded trade party and Offer leaves it for a logged owner rescue | Accepted as a documented limitation (agreed by all five). A contract cannot attribute a transfer it was never told about. The app always deposits with a notification and warns against manual transfers |
+| R7-9 (DeepSeek) | Info | A non-standard item that never sends a receipt or a bounce leaves the return lock set for good: the trade can still be closed and refunded, but that NFT cannot be retried | Accepted: the sender chose to send an unexpected item, and no other party's assets are affected. Only allowlisted collections are offered in the app |
+
+Result: 105 tests and 300 fuzz runs per contract pass. Testing also found duplicated test blocks in `FiveAiReview.spec.ts`; they were removed, which accounts for the earlier count of 109.
+
+**What this is, and is not.** These are reviews by AI systems, guided by the developer. They are not a professional audit, and agreement among models does not prove the absence of bugs. A human audit is still planned before the beta's limits are raised.

@@ -12,6 +12,13 @@ message(0x5fcc3d14) NftTransfer {
     forwardPayload: Slice as remaining;
 }
 
+// TEP-62: the NFT item sends this to the transfer's response destination when a
+// transfer succeeds. Our marked returns name this contract as that destination, so
+// this confirms the return was delivered (round 7).
+message(0xd53276db) Excesses {
+    queryId: Int as uint64;
+}
+
 message(0x05138d91) OwnershipAssigned {
     queryId: Int as uint64;
     prevOwner: Address;
@@ -63,6 +70,15 @@ const COMMIT_GAS: Int = ton("0.02");      // gas kept from a DealCommit
 const RETURN_MIN: Int = ton("0.03");      // below this, a stray cfg.nft is kept and recorded instead of returned
 const EXTRA_REFUND_NOW: Int = ton("0.1");  // a Deal overpayment above this is returned at once
 const NOTICE_GAS_LIMIT: Int = 100000;     // gas units our balance may pay for one NFT notification (about 0.04 TON at testnet prices)
+// queryId that marks our own return of an unexpected cfg.nft, so its bounce or its
+// Excesses receipt can be recognised (round 7, ChatGPT H-01): the high 32 bits are
+// RETURN_TAG, the low 32 bits the return's sequence number, so a late receipt of an
+// earlier return can never be taken for the current one. No other NFT transfer uses
+// the tag: sendNft() remaps a user-chosen queryId carrying it.
+const RETURN_TAG: Int = 0x7265746e;
+// While a marked return is unresolved (neither its Excesses receipt nor its bounce
+// has arrived), nothing may move cfg.nft. There is no timeout: TON gives no upper
+// bound on message delivery, so elapsed time is never taken as proof (round 7).
 
 // ---------------------------------------------------------------
 // Config snapshots. Every trade contract stores the terms it was
@@ -117,6 +133,28 @@ fun emptyForwardPayload(): Slice {
 }
 
 fun sendNft(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int) {
+    let q: Int = queryId;
+    if ((q >> 32) == RETURN_TAG) {
+        q = 0;   // reserved for sendMarkedReturn()
+    }
+    sendNftRaw(nft, q, newOwner, value, mode);
+}
+
+// Our return number `seq` of an unexpected cfg.nft, tagged with markedQueryId(seq).
+// The response (Excesses) comes back to us, so a successful return is confirmed at once.
+fun sendMarkedReturn(nft: Address, to: Address, seq: Int) {
+    sendNftTo(nft, markedQueryId(seq), to, myAddress(), 0, SendRemainingValue | SendIgnoreErrors);
+}
+
+fun markedQueryId(seq: Int): Int {
+    return (RETURN_TAG << 32) | seq;
+}
+
+fun sendNftRaw(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int) {
+    sendNftTo(nft, queryId, newOwner, newOwner, value, mode);
+}
+
+fun sendNftTo(nft: Address, queryId: Int, newOwner: Address, response: Address, value: Int, mode: Int) {
     send(SendParameters{
         to: nft,
         value: value,
@@ -125,7 +163,7 @@ fun sendNft(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int
         body: NftTransfer{
             queryId: queryId,
             newOwner: newOwner,
-            responseDestination: newOwner,
+            responseDestination: response,
             customPayload: null,
             forwardAmount: 0,
             forwardPayload: emptyForwardPayload()
@@ -157,6 +195,16 @@ fun sendNftWithValue(nft: Address, queryId: Int, to: Address) {
 // value that came with it, so strangers cannot drain the balance.
 fun returnNft(nft: Address, queryId: Int, to: Address) {
     sendNft(nft, queryId, to, 0, SendRemainingValue | SendIgnoreErrors);
+}
+
+// True if a bounced body is our marked return number `seq` (NftTransfer + marked queryId).
+fun isMarkedReturn(body: Slice, seq: Int): Bool {
+    if (body.bits() < 96) {
+        return false;
+    }
+    let op: Int = body.loadUint(32);
+    let q: Int = body.loadUint(64);
+    return op == 0x5fcc3d14 && q == markedQueryId(seq);
 }
 
 // Payouts never bounce back: a bounce would strand funds in a closed contract.

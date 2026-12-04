@@ -69,4 +69,5 @@ export const GAS = {
 // Testnet: none. The earlier testnet registries (up to kQCrjuiO...JF) belong to the
 // old owner wallet 0QCXmj...ha_a, which the new owner cannot pause; they hold only
 // test coins. Mainnet starts with a fresh registry.
-export const RETIRED_REGISTRIES: string[] = [];
+// Mainnet: the first registry (Dec 2026, never traded), replaced after round 7 (H-01).
+export const RETIRED_REGISTRIES: string[] = NETWORK === 'mainnet' ? ['EQDgx_VvK8KsGBJ3w3safD1H8DPZp-uwK7gHbEanMwoW2_mR'] : [];

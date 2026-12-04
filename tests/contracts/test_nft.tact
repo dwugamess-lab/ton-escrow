@@ -46,7 +46,7 @@ contract TestNft {
         }
         let rest: Int = ctx.value - msg.forwardAmount - ton("0.01");
         if (rest > 0) {
-            send(SendParameters{ to: msg.responseDestination, value: rest, mode: SendPayGasSeparately, bounce: false, body: emptyCell() });
+            send(SendParameters{ to: msg.responseDestination, value: rest, mode: SendPayGasSeparately, bounce: false, body: Excesses{ queryId: msg.queryId }.toCell() });
         }
     }
 
