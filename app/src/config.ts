@@ -58,3 +58,13 @@ export const GAS = {
     payExtraCommitted: '0.15',
     payExtraUncommitted: '0.25',
 };
+
+// Retired registries (older contract versions). The owner pauses them from the
+// "?admin=pause" page so they take no new trades (OpenSea 2022 / Magic Eden 2026).
+// Pausing is enforced on-chain: only the registry owner's message is accepted.
+export const RETIRED_REGISTRIES: string[] = NETWORK === 'testnet' ? [
+    'kQDvvVFLZviLxQ6GVPPmues06AFaBmQKsiKC5ReW3iHW2UEW',
+    'kQDfaHwu2W0XLoN8ugKi6q2NmMfK5IR6FC2CSX-MA6snMbgj',
+    'kQDaHgPVQC7rSLoj6g50fDzhCOTaqBGAlCvfYAQCZpp8tNBF',
+    'kQCzcrpQZnCfM09KYe6w_f3PnWHeNhbLEZdl8togCG4Fsy2P',
+] : [];

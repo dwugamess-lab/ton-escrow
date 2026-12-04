@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Address, toNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
-import { REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
+import { RETIRED_REGISTRIES, REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery,
+    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry,
     short, ton, pct,
 } from './chain';
 
@@ -319,8 +319,38 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
     );
 }
 
+// ---------------- owner page: pause retired registries ----------------
+function PauseRetired() {
+    const [tc] = useTonConnectUI();
+    const me = useTonAddress();
+    const [status, setStatus] = useState('');
+    const list = RETIRED_REGISTRIES.map((a) => Address.parse(a));
+    const go = async () => {
+        try {
+            await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300,
+                messages: list.map((a) => { const m = txPauseRegistry(a); return { address: m.address, amount: m.amount, payload: m.payload }; }) });
+            setStatus('Sent. Give it about 30 seconds to confirm.');
+        } catch (e: any) { setStatus('Not sent: ' + (e?.message ?? 'cancelled')); }
+    };
+    return (
+        <div className="app">
+            <header className="row"><b>{APP_NAME} owner: pause retired registries</b><TonConnectButton /></header>
+            <p>Connect the <b>registry owner wallet</b>. One transaction sends a pause to each retired registry below ({list.length} x 0.05 TON). Trades already in them stay safe and can still be finished or refunded. Any other wallet is rejected on-chain.</p>
+            {list.map((a) => <p key={a.toString()}><code className="addr">{a.toString()}</code></p>)}
+            {list.length === 0 ? <p className="muted">Nothing to pause on this network.</p>
+                : <button disabled={!me} onClick={go}>{me ? 'Pause all in wallet' : 'Connect wallet first'}</button>}
+            {status && <div className="note">{status}</div>}
+        </div>
+    );
+}
+
 // ---------------- app ----------------
 export default function App() {
+    if (new URL(window.location.href).searchParams.get('admin') === 'pause') return <PauseRetired />;
+    return <Main />;
+}
+
+function Main() {
     const me = useTonAddress();
     const [tcui] = useTonConnectUI();
     useEffect(() => { tcui.setConnectionNetwork(CHAIN_ID); }, [tcui]);

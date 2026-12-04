@@ -5,6 +5,7 @@ import { throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
+import { storeSetPaused } from './contracts/Marketplace_Marketplace';
 import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftTransfer, storeRetryDelivery } from './contracts/Marketplace_Sale';
 import { Offer, OfferState, storeCloseOffer } from './contracts/Marketplace_Offer';
 import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose } from './contracts/Marketplace_Deal';
@@ -261,4 +262,11 @@ export const pct = (bps: bigint) => `${Number(bps) / 100}%`;
 export function txRetryDelivery(trade: Address): TxMessage {
     const body = beginCell().store(storeRetryDelivery({ $$type: 'RetryDelivery', queryId: qid() })).endCell();
     return { address: trade.toString(), amount: toNano('0.1').toString(), payload: b64(body), summary: 'Send the NFT from this finished trade to the wallet it belongs to. If it was already delivered, your TON comes back minus a small fee.' };
+}
+
+// Owner only: pause a retired registry (rejected on-chain for anyone else; the
+// TON then bounces back minus fees).
+export function txPauseRegistry(registry: Address): TxMessage {
+    const body = beginCell().store(storeSetPaused({ $$type: 'SetPaused', paused: true })).endCell();
+    return { address: registry.toString(), amount: toNano('0.05').toString(), payload: b64(body), summary: 'Pause retired registry' };
 }
