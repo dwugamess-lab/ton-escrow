@@ -219,7 +219,7 @@ describe('Round 7: the return marker cannot be forged by a user queryId', () => 
         const { sale } = await createSale(env, price);
         await transferNft(env.nft, env.seller, sale.address);
         await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: true });
-        await sale.send(env.buyer.getSender(), { value: price + toNano('0.2') }, { $$type: 'Buy', queryId: 0x7265746en, expectedPrice: price });
+        await sale.send(env.buyer.getSender(), { value: price + toNano('0.2') }, { $$type: 'Buy', queryId: (0x7265746en << 32n) | 1n, expectedPrice: price });
         expect(await env.nft.getOwner()).toEqualAddress(sale.address);   // delivery bounced
         expect((await sale.getState()).nftTo).toEqualAddress(env.buyer.address);
         await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: false });
@@ -394,8 +394,73 @@ describe('Round 7: successful returns are confirmed by the NFT receipt (Excesses
     });
     it('an Excesses message from anyone but the NFT changes nothing', async () => {
         const { deal } = await createDeal(env, toNano('10'));
-        const r = await env.stranger.send({ to: deal.address, value: toNano('0.05'), body: beginCell().storeUint(0xd53276db, 32).storeUint(0x7265746e, 64).endCell() });
+        const r = await env.stranger.send({ to: deal.address, value: toNano('0.05'), body: beginCell().storeUint(0xd53276db, 32).storeUint((0x7265746en << 32n) | 1n, 64).endCell() });
         expect(r.transactions).toHaveTransaction({ to: deal.address, success: true });
         expect((await deal.getState()).closed).toBe(false);
+    });
+});
+
+describe('Round 7: a late receipt of an earlier return cannot clear the current one', () => {
+    let env: Env;
+    beforeEach(async () => {
+        env = await setup();
+    });
+    it('return #1 confirmed late, return #2 refused: #2 is still recorded for its sender', async () => {
+        const { deal } = await createDeal(env, toNano('10'));
+        await env.nft.send(env.seller.getSender(), { value: toNano('0.1') }, {
+            $$type: 'NftTransfer', queryId: 0n, newOwner: env.stranger.address, responseDestination: env.stranger.address,
+            customPayload: null, forwardAmount: 0n, forwardPayload: beginCell().storeUint(0, 1).asSlice(),
+        });
+        const body = beginCell().store(storeNftTransfer({
+            $$type: 'NftTransfer', queryId: 9n, newOwner: deal.address, responseDestination: env.stranger.address,
+            customPayload: null, forwardAmount: toNano('0.05'), forwardPayload: beginCell().storeUint(0, 1).asSlice(),
+        })).endCell();
+        // Return #1 succeeds; capture its receipt (Excesses to the deal) instead of delivering it.
+        const it = await env.chain.sendMessageIter(internal({ from: env.stranger.address, to: env.nft.address, value: toNano('0.2'), body }));
+        let receipt: any = null;
+        for (;;) {
+            const r = await it.next(); if (r.done) break;
+            const t: any = r.value;
+            for (const m of t.outMessages.values()) {
+                if (m.info.type === 'internal' && m.info.dest.equals(deal.address) && m.info.src.equals(env.nft.address)
+                    && m.body.beginParse().loadUint(32) === 0xd53276db) receipt = m;
+            }
+            if (receipt) break;
+        }
+        expect(receipt).not.toBeNull();
+        const frozen = env.chain.snapshot();
+        const c2 = await Blockchain.create(); await c2.loadFrom(frozen); c2.now = env.chain.now;
+        env.chain = c2; env.stranger = await c2.treasury('stranger'); env.seller = await c2.treasury('seller');
+        env.nft = c2.openContract(TestNft.fromAddress(env.nft.address));
+        expect(await env.nft.getOwner()).toEqualAddress(env.stranger.address);
+        // Return #2: the stranger sends it again and the NFT refuses our return; freeze
+        // the chain with that bounce NOT delivered yet.
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'LockAfterNextTransfer' });
+        const body2 = beginCell().store(storeNftTransfer({
+            $$type: 'NftTransfer', queryId: 10n, newOwner: deal.address, responseDestination: env.stranger.address,
+            customPayload: null, forwardAmount: toNano('0.05'), forwardPayload: beginCell().storeUint(0, 1).asSlice(),
+        })).endCell();
+        const it2 = await env.chain.sendMessageIter(internal({ from: env.stranger.address, to: env.nft.address, value: toNano('0.2'), body: body2 }));
+        let bounce2: any = null;
+        for (;;) {
+            const r = await it2.next(); if (r.done) break;
+            const t: any = r.value;
+            if (t.inMessage?.info?.dest?.equals(env.nft.address) && t.inMessage.info.src.equals(deal.address) && !t.description.computePhase.success) {
+                bounce2 = t.outMessages.get(0); break;
+            }
+        }
+        expect(bounce2?.info?.bounced).toBe(true);
+        const frozen2 = env.chain.snapshot();
+        const c3 = await Blockchain.create(); await c3.loadFrom(frozen2); c3.now = env.chain.now;
+        env.chain = c3; env.stranger = await c3.treasury('stranger');
+        env.nft = c3.openContract(TestNft.fromAddress(env.nft.address));
+        const deal3 = c3.openContract(Deal.fromAddress(deal.address));
+        expect(await env.nft.getOwner()).toEqualAddress(deal.address);
+        // Worst ordering: the late receipt of return #1, THEN the bounce of return #2.
+        await env.chain.sendMessage(receipt);
+        await env.chain.sendMessage(bounce2);
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: false });
+        await deal3.send(env.stranger.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n });
+        expect(await env.nft.getOwner()).toEqualAddress(env.stranger.address);
     });
 });

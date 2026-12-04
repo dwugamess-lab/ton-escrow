@@ -55,6 +55,7 @@ contract Deal {
     strayFrom: Address? = null;      // sender of cfg.nft whose return may have failed (never the seller's deposit)
     returningTo: Address? = null;    // sender of cfg.nft whose return is in flight (recorded only if it bounces)
     returningUntil: Int as uint32 = 0; // end of the window in which that return may still bounce
+    returnSeq: Int as uint32 = 0;      // sequence number of the latest marked return
     buyerExtra: Int as coins = 0;    // buyer's TON above what was required; always returned to the buyer
 
     init(registry: Address, id: Int, cfg: DealConfig) {
@@ -106,7 +107,8 @@ contract Deal {
             // the bounce handler records them, so RetryDelivery returns it to them.
             self.returningTo = msg.prevOwner;
             self.returningUntil = now() + RETURN_WINDOW;
-            sendMarkedReturn(ctx.sender, msg.prevOwner);
+            self.returnSeq = (self.returnSeq + 1) % 4294967296;
+            sendMarkedReturn(ctx.sender, msg.prevOwner, self.returnSeq);
             return;
         }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
@@ -274,7 +276,7 @@ contract Deal {
     // leftover gas belongs to whoever sent the NFT. Only the real NFT can send this,
     // and only for a transfer that succeeded, so clearing on it is always correct.
     receive(msg: Excesses) {
-        if (sender() == self.cfg.nft && msg.queryId == RETURN_QUERY_ID && self.returningTo != null) {
+        if (sender() == self.cfg.nft && msg.queryId == markedQueryId(self.returnSeq) && self.returningTo != null) {
             let to: Address = self.returningTo!!;
             self.returningTo = null;
             send(SendParameters{ to: to, value: 0, mode: SendRemainingValue | SendIgnoreErrors, bounce: false, body: "Returned NFT: gas change".asComment() });
@@ -306,7 +308,7 @@ contract Deal {
     bounced(msg: Slice) {
         // Our return of an unexpected cfg.nft was refused: we still hold it, so
         // record its sender (the only one RetryDelivery may then send it to).
-        if (sender() == self.cfg.nft && self.returningTo != null && isMarkedReturn(msg)) {
+        if (sender() == self.cfg.nft && self.returningTo != null && isMarkedReturn(msg, self.returnSeq)) {
             // Only the real NFT can bounce our own transfer, so our balance may pay
             // for recording it even if the bounce carries almost no value (DeepSeek B1).
             setGasLimit(NOTICE_GAS_LIMIT);
