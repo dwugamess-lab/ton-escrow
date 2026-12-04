@@ -3,6 +3,10 @@ import { Address } from '@ton/core';
 export const NETWORK = (import.meta.env.VITE_NETWORK ?? 'testnet') as 'testnet' | 'mainnet';
 export const REGISTRY = import.meta.env.VITE_REGISTRY ? Address.parse(import.meta.env.VITE_REGISTRY) : null;
 export const APP_NAME = 'Pactly';
+// Mainnet deploy settings (only used by the ?admin=deploy page).
+export const DEPLOY_OWNER = import.meta.env.VITE_OWNER ? Address.parse(import.meta.env.VITE_OWNER) : null;
+export const DEPLOY_FEE_WALLET = import.meta.env.VITE_FEE_WALLET ? Address.parse(import.meta.env.VITE_FEE_WALLET) : null;
+export const BETA_CAP_TEXT = '500 GRAM';
 // Telegram bot username (without @). Used for deal links that open inside Telegram.
 export const BOT_USERNAME = (import.meta.env.VITE_BOT_USERNAME as string | undefined) || '';
 // TON Connect chain id: wallets on the other network are refused, so nobody
