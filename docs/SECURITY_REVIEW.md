@@ -97,3 +97,23 @@ Checked against the Certora TON audit guide (Nov 2026) and the arXiv TON audit c
 | A-4 | Medium | Deal cancel rule: a buyer who paid lost his commitment to a seller who never deposited | Fixed: before the deadline the canceller forfeits only if the OTHER side has deposited |
 | A-5 | Low | R-4 (fee category by named collection) | Narrowed: collection stored in every trade; app requires it to equal the NFT's real collection and checks fee, royalty and royalty address. On-chain `get_static_data` check still open before mainnet |
 | A-6 | Low | Masterchain addresses could make settlement run out of gas; no `deployed` check in CancelSale/CloseOffer; no gas floor on DealClose | Fixed |
+
+## Audit round 4 (Claude + Gemini, Dec 4 2026): every remaining Low / Info item
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| R4-1 | Low | Deprecated send mode name `SendPayGasSeparately` | Renamed to `SendPayFwdFeesSeparately` (same mode). `SendIgnoreErrors` kept on the final leftover sweep on purpose: without it a failed sweep would undo a settled trade |
+| R4-2 | Low | CancelSale balance floor tight | Raised to NFT transfer + reserve + 0.03 TON (the app attaches 0.1) |
+| R4-4 | Low | `bounced` used `nftTo!!` | Guarded: `closed && nftTo != null` |
+| R4-5 | Low | Admin rescue could target a masterchain address; rescues not visible | Basechain destination required; every rescue emits a public log message |
+| R4-6 | Low | DealClose 0.03 TON floor questioned | Kept (closing is paid from the deal's own balance); test closes the heaviest case at exactly 0.03 TON |
+| R4-7 | Info | Single admin key, no timelock | Accepted for testnet. **Before mainnet: registry owner moves to a multisig wallet** |
+| R4-8 | Low | The app's toncenter key is in the public JS bundle | By design: `APP_TONCENTER_KEY` must be a separate, throwaway, rate-limited key (it is separate from the keeper's) |
+| R4-10 | Low | Deploy job reused the keeper wallet secret | Uses `DEPLOYER_MNEMONIC` when set, else the keeper's |
+| R4-11 | Info | GitHub Actions pinned by mutable tags | Every action pinned to a full commit SHA |
+| R4-12 | Info | Security scan only on PRs | Also on push to `main` and weekly |
+| R4-13 | Info | Deal links: malformed links gave no message; a genuine Sale/Offer address opened from a deal link was shown as a deal | Clear errors; deal links accept only deal contracts |
+| C4-1 | Low | A third party's NFT sent to a Sale/Deal with too little value could end up with the seller | Below 0.03 TON the contract keeps the NFT and records its sender instead of attempting a return; cancel/close and `RetryDelivery` return it to that sender (also possible while the trade is open). A record therefore always means "we hold this sender's NFT", so it can never misdirect a later transfer |
+| C4-2 | Info | Fee category still follows the caller-named collection on-chain (R-4) | Accepted: the app refuses any trade whose stored collection differs from the NFT's real one; an on-chain check would add async races and a fake NFT can lie anyway |
+
+Rejected after checking: R4-3 (ChangePrice already returns gas), R4-9 (keeper rescans history on a cache miss, never skips), M4-1/M4-2 (covered by minimum-funding tests and keeper pacing), M4-3 (an Offer now returns or records a late `cfg.nft`; the admin path only remains for an NFT sent with no notification at all).

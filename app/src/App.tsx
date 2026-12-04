@@ -331,10 +331,14 @@ export default function App() {
             setItems(states.filter((x): x is { c: Child; st: AnyState } => !!x.st));
             const d = startParamDeal();
             const a = d ? parseAddr(d) : null;
+            if (d && !a) setError('This deal link is broken (not a valid TON address). Ask the seller to share it again.');
             if (a) {
                 const st = await readVerified(a);
-                setLinked(st ? { c: { kind: 'deal', address: a }, st } : null);
-                if (!st) setError('This deal link is not a genuine contract of this marketplace. Do not send anything to it.');
+                // Only a genuine DEAL may be opened from a deal link; a genuine
+                // listing or offer address would otherwise be shown as a deal.
+                const ok = st && st.kind === 'deal' ? st : null;
+                setLinked(ok ? { c: { kind: 'deal', address: a }, st: ok } : null);
+                if (!ok) setError(st ? 'This link points to a listing or offer, not an OTC deal. Open it from the Market or Offers tab instead.' : 'This deal link is not a genuine contract of this marketplace. Do not send anything to it.');
             }
         } catch (e: any) {
             setError('Could not load data: ' + (e?.message ?? e));

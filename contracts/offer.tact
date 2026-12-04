@@ -23,6 +23,7 @@ contract Offer {
     deployed: Bool = false;
     closed: Bool = false;
     nftTo: Address? = null;  // the buyer, once the offer is accepted
+    strayFrom: Address? = null;  // sender of cfg.nft whose return may have failed
 
     init(registry: Address, id: Int, cfg: OfferConfig) {
         self.registry = registry;
@@ -47,11 +48,19 @@ contract Offer {
             let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
             let sellerAmount: Int = price - fee - royalty;
 
-            sendNft(self.cfg.nft, msg.queryId, self.cfg.buyer, NFT_TRANSFER_VALUE, SendPayGasSeparately);
+            sendNft(self.cfg.nft, msg.queryId, self.cfg.buyer, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
             payTo(self.cfg.feeWallet, fee, "Marketplace fee");
             payTo(self.cfg.royaltyAddr, royalty, "Royalty");
             payTo(msg.prevOwner, sellerAmount + ctx.value, "Offer accepted");
             refundRest(self.cfg.buyer, "Offer change");
+            return;
+        }
+        // Anything else: give it back. Our own NFT (cfg.nft) sent with too
+        // little value to pay for the return is KEPT instead, and its sender
+        // recorded, so the record always means "we hold this sender's NFT" and
+        // RetryDelivery can only ever return it to them.
+        if (ctx.sender == self.cfg.nft && ctx.value < RETURN_MIN) {
+            self.keepStray(msg.prevOwner);
             return;
         }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
@@ -64,12 +73,32 @@ contract Offer {
         require(!self.closed, "Closed");
         require(sender() == self.cfg.buyer || now() >= self.cfg.expiry, "Only buyer before expiry");
         self.closed = true;
+        self.nftTo = self.strayFrom;   // usually null; set only if a returned NFT may still be here
         refundRest(self.cfg.buyer, "Offer refunded");
     }
 
+    // A closed contract cannot already hold cfg.nft for someone else when it
+    // receives it (nobody can send an NFT the contract owns), so the sender is
+    // the rightful recipient. Before closing, it is kept apart in strayFrom.
+    fun keepStray(sender: Address) {
+        if (self.closed) {
+            self.nftTo = sender;
+        } else {
+            self.strayFrom = sender;
+        }
+    }
+
     receive(msg: RetryDelivery) {
-        require(self.closed && self.nftTo != null, "Nothing to deliver");
         require(context().value >= RETRY_GAS, "Not enough TON");
+        if (!self.closed && self.strayFrom != null) {
+            // A stray we hold while the trade is open: return it now. Safe while
+            // open because no deposit of cfg.nft can arrive while we hold it.
+            let to: Address = self.strayFrom!!;
+            self.strayFrom = null;
+            sendNftWithValue(self.cfg.nft, msg.queryId, to);
+            return;
+        }
+        require(self.closed && self.nftTo != null, "Nothing to deliver");
         sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
     }
 
