@@ -52,6 +52,7 @@ contract Deal {
     buyerPaid: Bool = false;
     closed: Bool = false;
     nftTo: Address? = null;          // who the NFT goes to on closing
+    strayFrom: Address? = null;      // sender of cfg.nft whose return may have failed (never the seller's deposit)
     buyerExtra: Int as coins = 0;    // buyer's TON above what was required; always returned to the buyer
 
     init(registry: Address, id: Int, cfg: DealConfig) {
@@ -76,9 +77,18 @@ contract Deal {
         if (ctx.sender == self.cfg.nft && self.isOpen() && msg.prevOwner == self.cfg.seller
             && !self.sellerDeposited && ctx.value >= NFT_TRANSFER_VALUE) {
             self.sellerDeposited = true;
+            self.strayFrom = null;
             if (self.buyerPaid) {
                 self.settle(msg.queryId);
             }
+            return;
+        }
+        // Anything else: give it back. Our own NFT (cfg.nft) sent with too
+        // little value to pay for the return is KEPT instead, and its sender
+        // recorded, so the record always means "we hold this sender's NFT" and
+        // RetryDelivery can only ever return it to them.
+        if (ctx.sender == self.cfg.nft && ctx.value < RETURN_MIN) {
+            self.keepStray(msg.prevOwner);
             return;
         }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
@@ -132,7 +142,7 @@ contract Deal {
         let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
         let sellerAmount: Int = price - self.cfg.fee - royalty;
 
-        sendNft(self.cfg.nft, queryId, self.cfg.buyer, NFT_TRANSFER_VALUE, SendPayGasSeparately);
+        sendNft(self.cfg.nft, queryId, self.cfg.buyer, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
         payTo(self.cfg.feeWallet, self.cfg.fee, "Marketplace fee");
         payTo(self.cfg.royaltyAddr, royalty, "Royalty");
         payTo(self.cfg.seller, sellerAmount + COMMITMENT, "Deal completed");
@@ -143,14 +153,18 @@ contract Deal {
     fun closeOut(caller: Address, expired: Bool, queryId: Int) {
         self.closed = true;
         // Even if no deposit was recorded (NFT sent without a notification),
-        // the seller can later pull the NFT back with RetryDelivery.
+        // the NFT can later be pulled back with RetryDelivery: by the seller,
+        // or by whoever sent it if we recorded a failed return.
         self.nftTo = self.cfg.seller;
+        if (!self.sellerDeposited && self.strayFrom != null) {
+            self.nftTo = self.strayFrom;
+        }
         let seller: Address = self.cfg.seller;
         let buyer: Address = self.cfg.buyer;
 
         // 1. Deposits always go back to whoever put them in.
         if (self.sellerDeposited) {
-            sendNft(self.cfg.nft, queryId, seller, NFT_TRANSFER_VALUE, SendPayGasSeparately);
+            sendNft(self.cfg.nft, queryId, seller, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
         }
         let toSeller: Int = 0;
         let toBuyer: Int = self.buyerExtra;
@@ -204,9 +218,28 @@ contract Deal {
         refundRest(seller, "Deal change");
     }
 
+    // A closed contract cannot already hold cfg.nft for someone else when it
+    // receives it (nobody can send an NFT the contract owns), so the sender is
+    // the rightful recipient. Before closing, it is kept apart in strayFrom.
+    fun keepStray(sender: Address) {
+        if (self.closed) {
+            self.nftTo = sender;
+        } else {
+            self.strayFrom = sender;
+        }
+    }
+
     receive(msg: RetryDelivery) {
-        require(self.closed && self.nftTo != null, "Nothing to deliver");
         require(context().value >= RETRY_GAS, "Not enough TON");
+        if (!self.closed && self.strayFrom != null) {
+            // A stray we hold while the trade is open: return it now. Safe while
+            // open because no deposit of cfg.nft can arrive while we hold it.
+            let to: Address = self.strayFrom!!;
+            self.strayFrom = null;
+            sendNftWithValue(self.cfg.nft, msg.queryId, to);
+            return;
+        }
+        require(self.closed && self.nftTo != null, "Nothing to deliver");
         sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
     }
 
@@ -218,7 +251,7 @@ contract Deal {
 
     // Only NFT transfers can bounce (failed delivery, retries, rescues).
     bounced(msg: Slice) {
-        if (self.closed) {
+        if (self.closed && self.nftTo != null) {
             refundRest(self.nftTo!!, "Returned gas");
         }
     }

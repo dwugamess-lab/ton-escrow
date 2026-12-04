@@ -60,6 +60,7 @@ const DEAL_CREATE_GAS: Int = ton("0.1");  // minimum gas (on top of COMMITMENT) 
 const PAY_GAS_REFUND: Int = ton("0.08");  // unused part of the buyer's TRADE_GAS, returned when a deal closes
 const RETRY_GAS: Int = ton("0.07");       // minimum a caller attaches to RetryDelivery / RescueStray
 const COMMIT_GAS: Int = ton("0.02");      // gas kept from a DealCommit
+const RETURN_MIN: Int = ton("0.03");      // below this, a stray cfg.nft is kept and recorded instead of returned
 
 // ---------------------------------------------------------------
 // Config snapshots. Every trade contract stores the terms it was
@@ -147,7 +148,7 @@ fun payTo(to: Address, amount: Int, comment: String) {
         send(SendParameters{
             to: to,
             value: amount,
-            mode: SendPayGasSeparately,
+            mode: SendPayFwdFeesSeparately,
             bounce: false,
             body: comment.asComment()
         });

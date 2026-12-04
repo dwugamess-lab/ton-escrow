@@ -65,6 +65,8 @@ message(0x7a3e1107) ProposeOwner { newOwner: Address; }
 message(0x7a3e1108) AcceptOwner { }
 // Admin asks a closed trade contract to return a stray NFT (see RescueStray).
 message(0x7a3e1109) RescueStrayVia { target: Address; queryId: Int as uint64; nft: Address; to: Address; }
+// Public log (external out message) of every admin rescue, for monitoring.
+message(0x7a3e1110) RescueLogged { target: Address; nft: Address; to: Address; }
 
 contract Marketplace {
     owner: Address;
@@ -234,6 +236,8 @@ contract Marketplace {
     // one it owes to a buyer or seller. The admin's TON pays the gas.
     receive(msg: RescueStrayVia) {
         self.requireOwner();
+        requireBasechain(msg.to);
+        emit(RescueLogged{ target: msg.target, nft: msg.nft, to: msg.to }.toCell());
         send(SendParameters{
             to: msg.target,
             value: 0,
