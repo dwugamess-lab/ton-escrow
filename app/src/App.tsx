@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Address, toNano } from '@ton/core';
+import { Address, toNano, fromNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
 import { RETIRED_REGISTRIES, REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry,
+    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig,
     short, ton, pct,
 } from './chain';
 
@@ -319,26 +319,48 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
     );
 }
 
-// ---------------- owner page: pause retired registries ----------------
-function PauseRetired() {
+// ---------------- owner page (?admin=pause) ----------------
+// Pause retired registries and set the price cap of the current one, from a phone
+// wallet. Every action is enforced on-chain: only the registry owner is accepted.
+function OwnerPage() {
     const [tc] = useTonConnectUI();
     const me = useTonAddress();
     const [status, setStatus] = useState('');
+    const [owner, setOwner] = useState<Address | null>(null);
+    const [cap, setCap] = useState<bigint | null>(null);
+    const [newCap, setNewCap] = useState('4000');
     const list = RETIRED_REGISTRIES.map((a) => Address.parse(a));
-    const go = async () => {
+    const load = async () => { try { const c = await registryConfig(); setOwner(c.owner); setCap(c.maxPrice); } catch { setStatus('Could not read the registry, try again.'); } };
+    useEffect(() => { if (REGISTRY) load(); }, []);
+    const isOwner = !!me && !!owner && Address.parse(me).equals(owner);
+    const send = async (msgs: TxMessage[], done: string) => {
         try {
             await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300,
-                messages: list.map((a) => { const m = txPauseRegistry(a); return { address: m.address, amount: m.amount, payload: m.payload }; }) });
-            setStatus('Sent. Give it about 30 seconds to confirm.');
+                messages: msgs.map((m) => ({ address: m.address, amount: m.amount, payload: m.payload })) });
+            setStatus(done);
         } catch (e: any) { setStatus('Not sent: ' + (e?.message ?? 'cancelled')); }
     };
+    let capNano: bigint | null = null;
+    try { capNano = /^\d+(\.\d+)?$/.test(newCap.trim()) ? toNano(newCap.trim()) : null; } catch { capNano = null; }
     return (
         <div className="app">
-            <header className="row"><b>{APP_NAME} owner: pause retired registries</b><TonConnectButton /></header>
-            <p>Connect the <b>registry owner wallet</b>. One transaction sends a pause to each retired registry below ({list.length} x 0.05 TON). Trades already in them stay safe and can still be finished or refunded. Any other wallet is rejected on-chain.</p>
-            {list.map((a) => <p key={a.toString()}><code className="addr">{a.toString()}</code></p>)}
+            <header className="row"><b>{APP_NAME} owner page</b><TonConnectButton /></header>
+            <p className="muted">Owner wallet: <code className="addr">{owner ? owner.toString({ testOnly: NETWORK === 'testnet' }) : '…'}</code></p>
+            {me && owner && !isOwner && <div className="warn">The connected wallet is not the owner. The contracts will reject anything it sends.</div>}
+
+            <h3>1. Per-trade price cap</h3>
+            <p>Current cap: <b>{cap === null ? '…' : cap === 0n ? 'no cap' : `${ton(cap)} TON`}</b>. A new cap applies to trades created after the change; existing trades keep theirs. 0 means no cap.</p>
+            <div className="row"><input value={newCap} onChange={(e) => setNewCap(e.target.value)} inputMode="decimal" /> TON</div>
+            <button disabled={!isOwner || capNano === null} onClick={() => send([txSetMaxPrice(capNano!)], 'Sent. Tap Reload in about 30 seconds to see the new cap.')}>
+                {capNano === null ? 'Enter a number' : `Set cap to ${capNano === 0n ? 'no cap' : fromNano(capNano) + ' TON'} in wallet`}</button>
+            <button className="link" onClick={load}>Reload</button>
+
+            <h3>2. Pause retired registries</h3>
+            <p>One transaction sends a pause to each ({list.length} x 0.05 TON). Trades already in them stay safe and can still be finished or refunded.</p>
+            {list.map((a) => <p key={a.toString()}><code className="addr">{a.toString({ testOnly: NETWORK === 'testnet' })}</code></p>)}
             {list.length === 0 ? <p className="muted">Nothing to pause on this network.</p>
-                : <button disabled={!me} onClick={go}>{me ? 'Pause all in wallet' : 'Connect wallet first'}</button>}
+                : <button disabled={!isOwner} onClick={() => send(list.map(txPauseRegistry), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>}
+            {!me && <p className="muted">Connect the owner wallet to enable the buttons.</p>}
             {status && <div className="note">{status}</div>}
         </div>
     );
@@ -346,7 +368,7 @@ function PauseRetired() {
 
 // ---------------- app ----------------
 export default function App() {
-    if (new URL(window.location.href).searchParams.get('admin') === 'pause') return <PauseRetired />;
+    if (new URL(window.location.href).searchParams.get('admin') === 'pause') return <OwnerPage />;
     return <Main />;
 }
 
@@ -360,6 +382,8 @@ function Main() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const { request, modal, status } = useSender();
+    const [cap, setCap] = useState<bigint | null>(null);
+    useEffect(() => { if (REGISTRY) registryConfig().then((c) => setCap(c.maxPrice)).catch(() => {}); }, []);
 
     const reload = async () => {
         setLoading(true); setError('');
@@ -412,7 +436,7 @@ function Main() {
             {status && <div className="note">{status}</div>}
             {!loading && <StuckNfts me={me ? Address.parse(me) : null} items={items} send={request} />}
             {loading ? <p className="muted">Loading…</p> : body}
-            <footer className="muted small">Non-custodial: every trade is a smart contract that swaps or refunds. Per-trade limit 500 TON during beta. <button className="link" onClick={reload}>Refresh</button></footer>
+            <footer className="muted small">Non-custodial: every trade is a smart contract that swaps or refunds. {cap !== null && (cap === 0n ? 'No per-trade limit. ' : `Per-trade limit ${ton(cap)} TON during beta. `)} <button className="link" onClick={reload}>Refresh</button></footer>
             {modal}
         </div>
     );
