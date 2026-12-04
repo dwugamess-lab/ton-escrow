@@ -5,7 +5,7 @@ import { throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
-import { storeSetPaused } from './contracts/Marketplace_Marketplace';
+import { storeSetPaused, storeSetMaxPrice } from './contracts/Marketplace_Marketplace';
 import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftTransfer, storeRetryDelivery } from './contracts/Marketplace_Sale';
 import { Offer, OfferState, storeCloseOffer } from './contracts/Marketplace_Offer';
 import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose } from './contracts/Marketplace_Deal';
@@ -269,4 +269,16 @@ export function txRetryDelivery(trade: Address): TxMessage {
 export function txPauseRegistry(registry: Address): TxMessage {
     const body = beginCell().store(storeSetPaused({ $$type: 'SetPaused', paused: true })).endCell();
     return { address: registry.toString(), amount: toNano('0.05').toString(), payload: b64(body), summary: 'Pause retired registry' };
+}
+
+// Registry settings (owner, price cap, paused...), read live from the chain.
+export async function registryConfig() {
+    return client.open(Marketplace.fromAddress(REGISTRY!)).getConfig();
+}
+
+// Owner only: set the per-trade price cap of the CURRENT registry (0 = no cap).
+// Applies to trades created afterwards; existing trades keep the cap they started with.
+export function txSetMaxPrice(maxPrice: bigint): TxMessage {
+    const body = beginCell().store(storeSetMaxPrice({ $$type: 'SetMaxPrice', maxPrice })).endCell();
+    return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body), summary: `Set the per-trade cap to ${fromNano(maxPrice)} TON` };
 }
