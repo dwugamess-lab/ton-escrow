@@ -182,7 +182,7 @@ export async function verifyItem(t: ItemTerms): Promise<Verification> {
 export interface TxMessage { address: string; amount: string; payload?: string; summary: string; }
 const b64 = (c: Cell) => c.toBoc().toString('base64');
 const qid = () => BigInt(Date.now());
-const tonStr = (n: bigint) => `${fromNano(n)} TON`;
+const tonStr = (n: bigint) => `${fromNano(n)} GRAM`;
 
 export function fwdEmpty() {
     return beginCell().storeUint(0, 1).endCell().asSlice();
@@ -206,7 +206,7 @@ export function txNftTo(nft: Address, owner: Address, to: Address, kind: 'sale' 
 
 export function txBuy(sale: Address, price: bigint): TxMessage {
     const body = beginCell().store(storeBuy({ $$type: 'Buy', queryId: qid(), expectedPrice: price })).endCell();
-    return { address: sale.toString(), amount: (price + toNano(GAS.buyExtra)).toString(), payload: b64(body), summary: `Buy for exactly ${tonStr(price)}. If the price changed or someone bought first, your TON comes back automatically.` };
+    return { address: sale.toString(), amount: (price + toNano(GAS.buyExtra)).toString(), payload: b64(body), summary: `Buy for exactly ${tonStr(price)}. If the price changed or someone bought first, your GRAM comes back automatically.` };
 }
 
 export function txCancelSale(sale: Address): TxMessage {
@@ -221,22 +221,22 @@ export function txChangePrice(sale: Address, newPrice: bigint): TxMessage {
 
 export function txCreateOffer(nft: Address, collection: Address, price: bigint, hours: bigint): TxMessage {
     const body = beginCell().store(storeCreateOffer({ $$type: 'CreateOffer', queryId: qid(), nft, collection, price, durationHours: hours })).endCell();
-    return { address: REGISTRY!.toString(), amount: (price + toNano(GAS.offerExtra)).toString(), payload: b64(body), summary: `Offer ${tonStr(price)} for this NFT for ${hours} hours. Your TON is locked in an offer contract; you can withdraw it at any time before the owner accepts.` };
+    return { address: REGISTRY!.toString(), amount: (price + toNano(GAS.offerExtra)).toString(), payload: b64(body), summary: `Offer ${tonStr(price)} for this NFT for ${hours} hours. Your GRAM is locked in an offer contract; you can withdraw it at any time before the owner accepts.` };
 }
 
 export function txCloseOffer(offer: Address): TxMessage {
     const body = beginCell().store(storeCloseOffer({ $$type: 'CloseOffer', queryId: qid() })).endCell();
-    return { address: offer.toString(), amount: toNano(GAS.close).toString(), payload: b64(body), summary: 'Close the offer and refund the TON to the buyer.' };
+    return { address: offer.toString(), amount: toNano(GAS.close).toString(), payload: b64(body), summary: 'Close the offer and refund the GRAM to the buyer.' };
 }
 
 export function txCreateDeal(buyer: Address, nft: Address, collection: Address, price: bigint, hours: bigint): TxMessage {
     const body = beginCell().store(storeCreateDeal({ $$type: 'CreateDeal', queryId: qid(), buyer, nft, collection, price, durationHours: hours })).endCell();
-    return { address: REGISTRY!.toString(), amount: toNano(GAS.createDeal).toString(), payload: b64(body), summary: `Create a private escrow deal: the buyer ${buyer.toString()} (check every character, not just the start and end) pays ${tonStr(price)} within ${hours} hours. Includes your 0.1 TON commitment, which you get back unless you cancel after the buyer has paid.` };
+    return { address: REGISTRY!.toString(), amount: toNano(GAS.createDeal).toString(), payload: b64(body), summary: `Create a private escrow deal: the buyer ${buyer.toString()} (check every character, not just the start and end) pays ${tonStr(price)} within ${hours} hours. Includes your 0.1 GRAM commitment, which you get back unless you cancel after the buyer has paid.` };
 }
 
 export function txDealCommit(deal: Address): TxMessage {
     const body = beginCell().store(storeDealCommit({ $$type: 'DealCommit', queryId: qid() })).endCell();
-    return { address: deal.toString(), amount: toNano(GAS.commit).toString(), payload: b64(body), summary: 'Commit to this deal with a 0.1 TON deposit. You get it back when the deal completes; you lose it to the seller only if they have deposited the NFT and you then cancel or never pay.' };
+    return { address: deal.toString(), amount: toNano(GAS.commit).toString(), payload: b64(body), summary: 'Commit to this deal with a 0.1 GRAM deposit. You get it back when the deal completes; you lose it to the seller only if they have deposited the NFT and you then cancel or never pay.' };
 }
 
 export function txDealPay(deal: Address, price: bigint, committed: boolean): TxMessage {
@@ -261,7 +261,7 @@ export const pct = (bps: bigint) => `${Number(bps) / 100}%`;
 /** Ask a closed trade contract to (re)send its NFT to the recorded recipient. Anyone may do this. */
 export function txRetryDelivery(trade: Address): TxMessage {
     const body = beginCell().store(storeRetryDelivery({ $$type: 'RetryDelivery', queryId: qid() })).endCell();
-    return { address: trade.toString(), amount: toNano('0.1').toString(), payload: b64(body), summary: 'Send the NFT from this finished trade to the wallet it belongs to. If it was already delivered, your TON comes back minus a small fee.' };
+    return { address: trade.toString(), amount: toNano('0.1').toString(), payload: b64(body), summary: 'Send the NFT from this finished trade to the wallet it belongs to. If it was already delivered, your GRAM comes back minus a small fee.' };
 }
 
 // Owner only: pause a retired registry (rejected on-chain for anyone else; the
@@ -280,5 +280,5 @@ export async function registryConfig() {
 // Applies to trades created afterwards; existing trades keep the cap they started with.
 export function txSetMaxPrice(maxPrice: bigint): TxMessage {
     const body = beginCell().store(storeSetMaxPrice({ $$type: 'SetMaxPrice', maxPrice })).endCell();
-    return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body), summary: `Set the per-trade cap to ${fromNano(maxPrice)} TON` };
+    return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body), summary: `Set the per-trade cap to ${fromNano(maxPrice)} GRAM` };
 }
