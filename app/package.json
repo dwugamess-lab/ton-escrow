@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:mainnet": "node scripts/build-mainnet.mjs"
   },
   "dependencies": {
     "@ton/core": "0.63.1",

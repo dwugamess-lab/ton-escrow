@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Address, toNano, fromNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
-import { RETIRED_REGISTRIES, REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
+import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap,
+    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
     short, ton, pct,
 } from './chain';
 
@@ -37,7 +37,7 @@ function useSender() {
         const m = pending;
         setPending(null);
         try {
-            await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload }] });
+            await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload, stateInit: m.stateInit }] });
             setStatus('Sent. It usually confirms in 5 to 15 seconds; refresh to see the change.');
         } catch (e: any) {
             setStatus('Not sent: ' + (e?.message ?? 'cancelled'));
@@ -320,20 +320,44 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
 }
 
 // ---------------- owner page (?admin=pause) ----------------
-// Pause retired registries and set the price cap of the current one, from a phone
-// wallet. Every action is enforced on-chain: only the registry owner is accepted.
+// Owner actions. When the owner is a plain wallet, the connected owner wallet signs
+// here. When the owner is a multisig (mainnet), the page shows the three fields to
+// paste into multisig.ton.org -> "Arbitrary order"; two signers then approve.
+// Every action is enforced on-chain: only the registry owner is accepted.
+function MultisigFields({ m }: { m: TxMessage }) {
+    const [copied, setCopied] = useState('');
+    const copy = async (k: string, v: string) => { try { await navigator.clipboard.writeText(v); setCopied(k); } catch { setCopied(''); } };
+    const row = (k: string, label: string, v: string) => (
+        <div><p className="muted small">{label}</p><p><code className="addr">{v}</code> <button className="link" onClick={() => copy(k, v)}>{copied === k ? 'Copied' : 'Copy'}</button></p></div>
+    );
+    return (
+        <div className="note">
+            <p><b>Multisig order:</b> {m.summary}</p>
+            <p className="muted small">On multisig.ton.org: open your multisig, Create new order, Order Type "Arbitrary order", then paste:</p>
+            {row('to', 'Destination Address', Address.parse(m.address).toString())}
+            {row('amt', 'GRAM Amount', fromNano(BigInt(m.amount)))}
+            {row('boc', 'Order BOC (body cell in Base64)', m.payload ?? '')}
+            <p className="muted small">Check that multisig.ton.org shows the same destination before approving. Then approve with a second signer.</p>
+        </div>
+    );
+}
+
 function OwnerPage() {
     const [tc] = useTonConnectUI();
     const me = useTonAddress();
     const [status, setStatus] = useState('');
-    const [owner, setOwner] = useState<Address | null>(null);
-    const [cap, setCap] = useState<bigint | null>(null);
+    const [cfg, setCfg] = useState<Awaited<ReturnType<typeof registryConfig>> | null>(null);
     const [newCap, setNewCap] = useState('');
+    const [order, setOrder] = useState<TxMessage | null>(null);
     const sender = useSender();
     const list = RETIRED_REGISTRIES.map((a) => Address.parse(a));
-    const load = async () => { try { const c = await registryConfig(); setOwner(c.owner); setCap(c.maxPrice); } catch { setStatus('Could not read the registry, try again.'); } };
+    const load = async () => { try { setCfg(await registryConfig()); } catch { setStatus('Could not read the registry (is it deployed?).'); } };
     useEffect(() => { if (REGISTRY) load(); }, []);
+    const owner = cfg?.owner ?? null;
     const isOwner = !!me && !!owner && Address.parse(me).equals(owner);
+    const multisigOwner = NETWORK === 'mainnet'; // mainnet owner is the 2-of-3 multisig
+    const act = (m: TxMessage) => { if (multisigOwner) setOrder(m); else sender.request(m); };
+    const canAct = multisigOwner || isOwner;
     const send = async (msgs: TxMessage[], done: string) => {
         try {
             await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300,
@@ -343,26 +367,71 @@ function OwnerPage() {
     };
     const parsedCap = parseGram(newCap);
     const capNano: bigint | null = typeof parsedCap === 'string' ? null : parsedCap;
+    const cap = cfg?.maxPrice ?? null;
     return (
         <div className="app">
-            <header className="row"><b>{APP_NAME} owner page</b><TonConnectButton /></header>
-            <p className="muted">Owner wallet: <code className="addr">{owner ? owner.toString({ testOnly: NETWORK === 'testnet' }) : '…'}</code></p>
-            {me && owner && !isOwner && <div className="warn">The connected wallet is not the owner. The contracts will reject anything it sends.</div>}
+            <header className="row"><b>{APP_NAME} owner page</b>{!multisigOwner && <TonConnectButton />}</header>
+            <p className="muted">Registry: <code className="addr">{REGISTRY?.toString({ testOnly: NETWORK === 'testnet' })}</code></p>
+            <p className="muted">Owner: <code className="addr">{owner ? owner.toString({ testOnly: NETWORK === 'testnet' }) : '…'}</code>{multisigOwner ? ' (2-of-3 multisig)' : ''}</p>
+            {cfg && <p className="muted">Fee wallet: <code className="addr">{cfg.feeWallet.toString({ testOnly: NETWORK === 'testnet', bounceable: false })}</code></p>}
+            {cfg && <p>Now: listings/offers fee <b>{pct(cfg.defaultFeeBps)}</b>, deals fee <b>{pct(cfg.otcFeeBps)}</b> (min {ton(cfg.otcMinFee)} GRAM), cap <b>{cap === 0n ? 'none' : `${ton(cap!)} GRAM`}</b>, {cfg.paused ? <b>PAUSED</b> : 'open'}. <button className="link" onClick={load}>Reload</button></p>}
+            {!multisigOwner && me && owner && !isOwner && <div className="warn">The connected wallet is not the owner. The contracts will reject anything it sends.</div>}
 
             <h3>1. Per-trade price cap</h3>
-            <p>Current cap: <b>{cap === null ? '…' : cap === 0n ? 'no cap' : `${ton(cap)} GRAM`}</b>. A new cap applies to trades created after the change; existing trades keep theirs. 0 means no cap.</p>
-            <div className="row"><input placeholder="New cap, e.g. 4000 (0 = no cap)" value={newCap} onChange={(e) => setNewCap(e.target.value)} inputMode="decimal" /> GRAM</div>
-            <button disabled={!isOwner || capNano === null} onClick={() => sender.request(txSetMaxPrice(capNano!, cap))}>
-                {capNano === null ? 'Enter a number' : `Set cap to ${capNano === 0n ? 'no cap' : fromNano(capNano) + ' GRAM'} in wallet`}</button>
-            <button className="link" onClick={load}>Reload</button>
+            <div className="row"><input placeholder="New cap, e.g. 1000 (0 = no cap)" value={newCap} onChange={(e) => setNewCap(e.target.value)} inputMode="decimal" /> GRAM</div>
+            <button disabled={!canAct || capNano === null} onClick={() => act(txSetMaxPrice(capNano!, cap))}>
+                {capNano === null ? 'Enter a number' : `Prepare: cap ${capNano === 0n ? 'none' : fromNano(capNano) + ' GRAM'}`}</button>
 
-            <h3>2. Pause retired registries</h3>
-            <p>One transaction sends a pause to each ({list.length} x 0.05 GRAM). Trades already in them stay safe and can still be finished or refunded.</p>
-            {list.map((a) => <p key={a.toString()}><code className="addr">{a.toString({ testOnly: NETWORK === 'testnet' })}</code></p>)}
-            {list.length === 0 ? <p className="muted">Nothing to pause on this network.</p>
-                : <button disabled={!isOwner} onClick={() => send(list.map(txPauseRegistry), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>}
-            {!me && <p className="muted">Connect the owner wallet to enable the buttons.</p>}
+            <h3>2. Fees (new trades only)</h3>
+            <button disabled={!canAct} onClick={() => act(txSetFees(0n, 0n, 0n))}>Prepare: 0% fees (trial)</button>{' '}
+            <button disabled={!canAct} className="ghost" onClick={() => act(txSetFees(150n, 150n, toNano('0.5')))}>Prepare: standard 1.5% (min 0.5 GRAM on deals)</button>
+
+            <h3>3. Emergency pause</h3>
+            <button disabled={!canAct} className="ghost" onClick={() => act(txSetPausedCurrent(true))}>Prepare: pause new trades</button>{' '}
+            <button disabled={!canAct} className="ghost" onClick={() => act(txSetPausedCurrent(false))}>Prepare: resume</button>
+
+            {order && <MultisigFields m={order} />}
+
+            {list.length > 0 && <>
+                <h3>4. Pause retired registries</h3>
+                {list.map((a) => <p key={a.toString()}><code className="addr">{a.toString({ testOnly: NETWORK === 'testnet' })}</code></p>)}
+                <button disabled={!isOwner} onClick={() => send(list.map(txPauseRegistry), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>
+            </>}
+            {!multisigOwner && !me && <p className="muted">Connect the owner wallet to enable the buttons.</p>}
             {status && <div className="note">{status}</div>}
+            {sender.status && <div className="note">{sender.status}</div>}
+            {sender.modal}
+        </div>
+    );
+}
+
+// ---------------- deploy page (?admin=deploy) ----------------
+// Creates the registry with the owner and fee wallet fixed in this build. Any wallet
+// can pay (about 0.3 GRAM); paying gives it no control.
+function DeployPage() {
+    const me = useTonAddress();
+    const sender = useSender();
+    const [state, setState] = useState<'checking' | 'deployed' | 'ready' | 'error'>('checking');
+    const [err, setErr] = useState('');
+    const check = async () => {
+        setState('checking');
+        try { await deployRegistryMessage(); setState(REGISTRY && await isDeployed(REGISTRY) ? 'deployed' : 'ready'); }
+        catch (e: any) { setErr(e?.message ?? String(e)); setState('error'); }
+    };
+    useEffect(() => { check(); }, []);
+    const go = async () => { try { sender.request(await deployRegistryMessage()); } catch (e: any) { setErr(e?.message ?? String(e)); } };
+    return (
+        <div className="app">
+            <header className="row"><b>{APP_NAME}: deploy the {NETWORK} registry</b><TonConnectButton /></header>
+            <p>Registry: <code className="addr">{REGISTRY?.toString()}</code></p>
+            <p>Owner (2-of-3 multisig): <code className="addr">{DEPLOY_OWNER?.toString() ?? 'not set'}</code></p>
+            <p>Fee wallet: <code className="addr">{DEPLOY_FEE_WALLET?.toString({ bounceable: false }) ?? 'not set'}</code></p>
+            <p className="muted">These are fixed in the contract's address: the page refuses to deploy anything else. Cost about 0.3 GRAM; unused gas stays in the registry.</p>
+            {state === 'checking' && <p className="muted">Checking…</p>}
+            {state === 'deployed' && <div className="note">Already deployed. Nothing to do. <button className="link" onClick={check}>Check again</button></div>}
+            {state === 'error' && <div className="warn">{err}</div>}
+            {state === 'ready' && <button disabled={!me} onClick={go}>{me ? 'Deploy registry in wallet' : 'Connect a wallet first'}</button>}
+            {state === 'ready' && <button className="link" onClick={check}>Check again</button>}
             {sender.status && <div className="note">{sender.status}</div>}
             {sender.modal}
         </div>
@@ -371,7 +440,9 @@ function OwnerPage() {
 
 // ---------------- app ----------------
 export default function App() {
-    if (new URL(window.location.href).searchParams.get('admin') === 'pause') return <OwnerPage />;
+    const admin = new URL(window.location.href).searchParams.get('admin');
+    if (admin === 'pause' || admin === 'owner') return <OwnerPage />;
+    if (admin === 'deploy') return <DeployPage />;
     return <Main />;
 }
 
@@ -385,6 +456,8 @@ function Main() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const { request, modal, status } = useSender();
+    const [ack, setAck] = useState<boolean>(() => { try { return localStorage.getItem('pactly_beta_ack_v1') === '1'; } catch { return false; } });
+    const acknowledge = () => { try { localStorage.setItem('pactly_beta_ack_v1', '1'); } catch { /* storage unavailable */ } setAck(true); };
     const [cap, setCap] = useState<bigint | null>(null);
     useEffect(() => { if (REGISTRY) registryConfig().then((c) => { setCap(c.maxPrice); setLiveCap(c.maxPrice); }).catch(() => {}); }, []);
 
@@ -430,6 +503,7 @@ function Main() {
                 <TonConnectButton />
             </header>
             {!REGISTRY && <div className="warn">Registry address not configured (VITE_REGISTRY).</div>}
+            {NETWORK === 'mainnet' && <div className="warn small"><b>BETA</b>: pending professional audit. Max {BETA_CAP_TEXT} per trade. Only use @{BOT_USERNAME || 'PactlyMarketBot'}; we never DM you first or ask for your recovery words.</div>}
             <nav className="tabs">
                 {(['market', 'sell', 'offers', 'deals'] as Tab[]).map((t) => (
                     <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ market: 'Buy', sell: 'Sell', offers: 'Offers', deals: 'Escrow deals' }[t]}</button>
@@ -441,6 +515,15 @@ function Main() {
             {loading ? <p className="muted">Loading…</p> : body}
             <footer className="muted small">Non-custodial: every trade is a smart contract that swaps or refunds. {cap !== null && (cap === 0n ? 'No per-trade limit. ' : `Per-trade limit ${ton(cap)} GRAM during beta. `)} <button className="link" onClick={reload}>Refresh</button></footer>
             {modal}
+            {NETWORK === 'mainnet' && !ack && (
+                <div className="modal"><div className="sheet">
+                    <h3>Before you trade</h3>
+                    <p>Pactly is a <b>beta</b>, pending a professional security audit. Each trade is capped at {BETA_CAP_TEXT}.</p>
+                    <p>Every trade is its own smart contract: it swaps or refunds. Pactly never holds your NFT or GRAM, but smart contracts can still carry risk.</p>
+                    <p>Always check the item, amount and address in your wallet before you approve. Admins never DM you first.</p>
+                    <div className="row"><button onClick={acknowledge}>I understand</button></div>
+                </div></div>
+            )}
         </div>
     );
 }

@@ -1,11 +1,12 @@
 import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuilder } from '@ton/core';
 import { TonClient } from '@ton/ton';
-import { ENDPOINT, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName } from './config';
+import { ENDPOINT, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
-import { storeSetPaused, storeSetMaxPrice } from './contracts/Marketplace_Marketplace';
+import { storeSetPaused, storeSetMaxPrice, storeSetFees } from './contracts/Marketplace_Marketplace';
+import { storeStateInit } from '@ton/core';
 import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftTransfer, storeRetryDelivery } from './contracts/Marketplace_Sale';
 import { Offer, OfferState, storeCloseOffer } from './contracts/Marketplace_Offer';
 import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose } from './contracts/Marketplace_Deal';
@@ -179,7 +180,7 @@ export async function verifyItem(t: ItemTerms): Promise<Verification> {
 }
 
 // ---------- transaction builders (TON Connect messages) ----------
-export interface TxMessage { address: string; amount: string; payload?: string; summary: string; }
+export interface TxMessage { address: string; amount: string; payload?: string; stateInit?: string; summary: string; }
 const b64 = (c: Cell) => c.toBoc().toString('base64');
 const qid = () => BigInt(Date.now());
 const tonStr = (n: bigint) => `${fromNano(n)} GRAM`;
@@ -311,4 +312,31 @@ export function parsePrice(s: string): bigint | string {
     if (v < MIN_PRICE) return `The minimum price is ${fromNano(MIN_PRICE)} GRAM.`;
     if (liveCap !== null && liveCap > 0n && v > liveCap) return `The per-trade limit is ${fromNano(liveCap)} GRAM during beta.`;
     return v;
+}
+
+// ---------- owner actions (mainnet: sent through the multisig) ----------
+export function txSetFees(defaultFeeBps: bigint, otcFeeBps: bigint, otcMinFee: bigint): TxMessage {
+    const body = beginCell().store(storeSetFees({ $$type: 'SetFees', defaultFeeBps, otcFeeBps, otcMinFee })).endCell();
+    return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body),
+        summary: `Set fees for NEW trades: listings and offers ${Number(defaultFeeBps) / 100}%, private deals ${Number(otcFeeBps) / 100}% (minimum ${fromNano(otcMinFee)} GRAM). Existing trades keep their fees.` };
+}
+export function txSetPausedCurrent(paused: boolean): TxMessage {
+    const body = beginCell().store(storeSetPaused({ $$type: 'SetPaused', paused })).endCell();
+    return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body),
+        summary: paused ? 'PAUSE the marketplace: no new trades. Open trades can still finish or be refunded.' : 'Resume the marketplace: allow new trades again.' };
+}
+
+// ---------- registry deployment (?admin=deploy) ----------
+/** The deployment message for the registry with the owner and fee wallet fixed at build
+ *  time. Refuses unless the computed address equals the configured REGISTRY. */
+export async function deployRegistryMessage(): Promise<TxMessage> {
+    if (!DEPLOY_OWNER || !DEPLOY_FEE_WALLET || !REGISTRY) throw new Error('Deploy settings are not part of this build.');
+    const m = await Marketplace.fromInit(DEPLOY_OWNER, DEPLOY_FEE_WALLET);
+    if (!m.address.equals(REGISTRY)) throw new Error('Computed registry address does not match the configured one. Do not deploy.');
+    const init = beginCell().store(storeStateInit(m.init!)).endCell();
+    return { address: m.address.toString({ bounceable: false }), amount: toNano('0.3').toString(), stateInit: b64(init),
+        summary: `Deploy the Pactly registry. Owner (2-of-3 multisig): ${DEPLOY_OWNER.toString()}. Fee wallet: ${DEPLOY_FEE_WALLET.toString({ bounceable: false })}. The paying wallet gets no control.` };
+}
+export async function isDeployed(a: Address): Promise<boolean> {
+    return client.isContractDeployed(a);
 }
