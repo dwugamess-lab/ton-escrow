@@ -249,4 +249,18 @@ describe('Audit round 4 fixes', () => {
         expect(await env.nft.getOwner()).toEqualAddress(env.seller.address);
         expect((await env.chain.getContract(deal.address)).balance).toBeLessThanOrEqual(toNano('0.01'));
     });
+
+    it('closed Sale: an NFT sent back later by its NEW owner goes back to that owner, not to the earlier buyer', async () => {
+        const price = toNano('10');
+        const { sale } = await createSale(env, price);
+        await transferNft(env.nft, env.seller, sale.address);
+        await sale.send(env.buyer.getSender(), { value: price + toNano('0.2') }, { $$type: 'Buy', queryId: 0n, expectedPrice: price });
+        expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
+        // the buyer sells it on; the new owner sends it to the old listing by mistake, with little value
+        await transferNft(env.nft, env.buyer, env.stranger.address, 0n);
+        await transferNft(env.nft, env.stranger, sale.address, toNano('0.01'));
+        expect(await env.nft.getOwner()).toEqualAddress(sale.address);
+        await retry(sale, env.buyer);   // whoever triggers it, it goes to the current owner's address
+        expect(await env.nft.getOwner()).toEqualAddress(env.stranger.address);
+    });
 });
