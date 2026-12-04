@@ -81,6 +81,9 @@ contract Offer {
         require(sender() == self.cfg.buyer || now() >= self.cfg.expiry, "Only buyer before expiry");
         self.closed = true;
         self.nftTo = self.strayFrom;   // usually null; set only if a returned NFT may still be here
+        if (sender() != self.cfg.buyer) {
+            returnCallerGas(sender());
+        }
         refundRest(self.cfg.buyer, "Offer refunded");
     }
 

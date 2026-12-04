@@ -132,3 +132,16 @@ Gemini read every file directly from the repository at the reviewed commit (veri
 | R5-4 | Info (app) | Some Telegram clients pass the start parameter only in the URL | `tgWebAppStartParam` (query or hash) is also read |
 | R5-5 | Info (CI) | The Telegram-hosting CLI was fetched with `npx --yes` | Locked in `app/package-lock.json` with its integrity hash; no install scripts |
 
+## Red-team brainstorm (Claude + Gemini, Dec 4 2026)
+
+Each side listed attack ideas independently; every idea was checked against the code, and those that could be were reproduced in the Sandbox.
+
+| ID | Severity | Attack | Status |
+|---|---|---|---|
+| RT-1 | **High (platform funds)** | **Keeper drain for profit:** create minimum-size offers (or deals) that expire in 1 hour; the keeper attaches 0.05 TON to close each, and that 0.05 went to the trade's owner. Reproduced: the attacker gained ~0.035 TON per cycle, repeatable until the keeper wallet is empty | Fixed: a third party closing an expired trade gets its attached TON back (minus the compute fee) as the first action. Keeper cost per close is now ~0.0014 TON and the attacker loses ~0.013 TON per cycle (tested) |
+| RT-2 | Low (app) | **Poisoned data layer:** a faulty or malicious RPC could insert an arbitrary address into the market list (the scan trusted the reported destination) | Fixed: a listed address must equal the address of its deployed code+data, and every listed trade must pass the same registry/address recomputation as shared links |
+| RT-3 | Low (app) | **Injected script** via a compromised dependency or page parameter | Content-Security-Policy: only the app's own bundle and Telegram's official script may run (checked in a headless browser: the app and the wallet dialog work) |
+| RT-4 | Info | `zod` (inside `@ton/ton`) has a memory-exhaustion advisory with no fixed 3.x release; worst case a malicious RPC freezes the user's own tab | Accepted; revisit when `@ton/ton` updates |
+| RT-5 | Info (ops) | Lookalike Telegram bots, cloned Mini Apps and fake TON Connect manifests (social engineering) | Not fixable in code. Publish the official bot, app URL and registry address in one place; wallets show the real domain when signing |
+| RT-6..10 | Info | Gemini's remaining ideas (RPC lag hiding listings, cross-contract Offer-vs-Sale races, keeper history starvation under spam, collection getters that stall, environment misconfiguration) | Already handled: fail-closed checks with retry, each trade contract enforces its own state, keeper persists gaps, getters wrapped in try/catch, deploy script refuses mismatched registry/network |
+

@@ -3,7 +3,7 @@ import { Address, toNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
 import { REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
-    scanRegistry, readState, readVerified, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
+    scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
     txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery,
     short, ton, pct,
 } from './chain';
@@ -332,7 +332,12 @@ export default function App() {
         try {
             const children = await scanRegistry();
             const states = await Promise.all(children.map(async (c) => ({ c, st: await readState(c) })));
-            setItems(states.filter((x): x is { c: Child; st: AnyState } => !!x.st));
+            // Show only genuine trades of OUR registry, whose address matches
+            // their (registry, id, cfg): the same check as for shared links.
+            const genuine = await Promise.all(states.map(async (x) =>
+                x.st && x.st.s.deployed && REGISTRY && x.st.s.registry.equals(REGISTRY)
+                    && (await expectedAddress(x.st)).equals(x.c.address) ? x : null));
+            setItems(genuine.filter((x): x is { c: Child; st: AnyState } => !!x));
             const d = startParamDeal();
             const a = d ? parseAddr(d) : null;
             if (d && !a) setError('This deal link is broken (not a valid TON address). Ask the seller to share it again.');

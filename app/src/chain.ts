@@ -54,7 +54,11 @@ export async function scanRegistry(maxPages = 10): Promise<Child[]> {
             for (const m of tx.outMessages.values()) {
                 if (m.info.type !== 'internal' || !m.init?.code) continue;
                 const kind = codes[m.init.code.hash().toString('hex')];
-                if (kind) out.push({ kind, address: m.info.dest });
+                // Bind the address to the deployed code+data, so a faulty or
+                // malicious RPC cannot slip a different address into the market.
+                if (kind && contractAddress(0, { code: m.init.code, data: m.init.data! }).equals(m.info.dest)) {
+                    out.push({ kind, address: m.info.dest });
+                }
             }
         }
         if (txs.length < 50) break;

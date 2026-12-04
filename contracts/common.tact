@@ -133,6 +133,21 @@ fun sendNft(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int
     });
 }
 
+// Give a third party (e.g. the keeper bot) back the TON it attached to close an
+// expired trade, minus this transaction's compute fee. Without this, the
+// closer's gas went to the trade's owner, so anyone could create cheap
+// short-lived offers and profit from the keeper closing them. Must be the
+// first action, so it carries exactly the incoming value.
+fun returnCallerGas(to: Address) {
+    send(SendParameters{
+        to: to,
+        value: 0,
+        mode: SendRemainingValue | SendIgnoreErrors,
+        bounce: false,
+        body: "Closing gas returned".asComment()
+    });
+}
+
 // Send an NFT using only the value of the incoming message (RetryDelivery / RescueStray).
 fun sendNftWithValue(nft: Address, queryId: Int, to: Address) {
     sendNft(nft, queryId, to, 0, SendRemainingValue);

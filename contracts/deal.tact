@@ -170,6 +170,9 @@ contract Deal {
 
     fun closeOut(caller: Address, expired: Bool, queryId: Int) {
         self.closed = true;
+        if (caller != self.cfg.seller && caller != self.cfg.buyer) {
+            returnCallerGas(caller);   // first action: see common.tact
+        }
         // Even if no deposit was recorded (NFT sent without a notification),
         // the NFT can later be pulled back with RetryDelivery: by the seller,
         // or by whoever sent it if we recorded a failed return.

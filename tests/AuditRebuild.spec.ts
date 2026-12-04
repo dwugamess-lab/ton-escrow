@@ -279,4 +279,24 @@ describe('Audit round 4 fixes', () => {
         expect(before - after).toBeLessThan(toNano('0.0005'));   // only storage, at most
         expect((await offer.getState()).closed).toBe(false);
     });
+
+    // Red-team brainstorm (round 5b): before this fix the keeper's 0.05 TON went to
+    // the trade's owner, so creating cheap 1-hour offers made money off the keeper.
+    it('closing an expired trade costs a third party (the keeper) almost nothing, and the owner gains nothing from it', async () => {
+        const ownerBefore = await env.buyer.getBalance();
+        const { offer } = await createOffer(env, toNano('0.1'), 1n);
+        env.chain.now = env.chain.now! + 3601;
+        let kb = await env.stranger.getBalance();
+        await offer.send(env.stranger.getSender(), { value: toNano('0.05') }, { $$type: 'CloseOffer', queryId: 0n });
+        expect(kb - (await env.stranger.getBalance())).toBeLessThan(toNano('0.005'));
+        expect(await env.buyer.getBalance()).toBeLessThan(ownerBefore);   // the attacker's loop loses money
+
+        const { deal } = await createDeal(env, toNano('2'));
+        await transferNft(env.nft, env.seller, deal.address, toNano('0.1'));
+        env.chain.now = env.chain.now! + 24 * 3600;
+        kb = await env.stranger.getBalance();
+        await deal.send(env.stranger.getSender(), { value: toNano('0.05') }, { $$type: 'DealClose', queryId: 0n });
+        expect(kb - (await env.stranger.getBalance())).toBeLessThan(toNano('0.005'));
+        expect(await env.nft.getOwner()).toEqualAddress(env.seller.address);
+    });
 });
