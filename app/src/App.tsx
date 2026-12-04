@@ -4,7 +4,7 @@ import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui
 import { RETIRED_REGISTRIES, REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig,
+    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap,
     short, ton, pct,
 } from './chain';
 
@@ -51,7 +51,7 @@ function useSender() {
                 look-alike addresses that share the first and last characters. */}
             <p className="muted">You will send {ton(BigInt(pending.amount))} GRAM to:</p>
             <p><code className="addr">{Address.parse(pending.address).toString()}</code></p>
-            <p className="muted">Check that your wallet shows exactly this address and amount. Unused gas is refunded. We never ask for your seed phrase.</p>
+            <p className="muted">Check that your wallet shows exactly this address and amount. Amounts are in GRAM, the native coin of the TON network (formerly Toncoin), never a GRAM token or jetton. Unused gas is refunded. We never ask for your seed phrase.</p>
             <div className="row"><button onClick={() => setPending(null)} className="ghost">Back</button><button onClick={confirm}>Continue in wallet</button></div>
         </div></div>
     );
@@ -151,7 +151,7 @@ function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState
         if (!info?.collection) return setErr('This address is not an NFT item.');
         if (!info.owner.equals(meA)) return setErr('This wallet does not own that NFT.');
         let p: bigint;
-        try { p = toNano(price); } catch { return setErr('Enter a price in GRAM.'); }
+        const pp = parsePrice(price); if (typeof pp === 'string') return setErr(pp); p = pp;
         send(txCreateSale(nft, info.collection, p));
     };
 
@@ -194,7 +194,7 @@ function Offers({ me, items, send }: { me: string; items: { c: Child; st: AnySta
         const info = await nftData(nft);
         if (!info?.collection) return setErr('This address is not an NFT item.');
         let p: bigint;
-        try { p = toNano(price); } catch { return setErr('Enter a price in GRAM.'); }
+        const pp = parsePrice(price); if (typeof pp === 'string') return setErr(pp); p = pp;
         send(txCreateOffer(nft, info.collection, p, BigInt(hours)));
     };
 
@@ -254,7 +254,7 @@ function Deals({ me, items, send, linked }: { me: string; items: { c: Child; st:
         if (!info?.collection) return setErr('This address is not an NFT item.');
         if (!info.owner.equals(meA)) return setErr('This wallet does not own that NFT.');
         let p: bigint;
-        try { p = toNano(price); } catch { return setErr('Enter a price in GRAM.'); }
+        const pp = parsePrice(price); if (typeof pp === 'string') return setErr(pp); p = pp;
         send(txCreateDeal(buyer, nft, info.collection, p, BigInt(hours)));
     };
 
@@ -328,7 +328,8 @@ function OwnerPage() {
     const [status, setStatus] = useState('');
     const [owner, setOwner] = useState<Address | null>(null);
     const [cap, setCap] = useState<bigint | null>(null);
-    const [newCap, setNewCap] = useState('4000');
+    const [newCap, setNewCap] = useState('');
+    const sender = useSender();
     const list = RETIRED_REGISTRIES.map((a) => Address.parse(a));
     const load = async () => { try { const c = await registryConfig(); setOwner(c.owner); setCap(c.maxPrice); } catch { setStatus('Could not read the registry, try again.'); } };
     useEffect(() => { if (REGISTRY) load(); }, []);
@@ -340,8 +341,8 @@ function OwnerPage() {
             setStatus(done);
         } catch (e: any) { setStatus('Not sent: ' + (e?.message ?? 'cancelled')); }
     };
-    let capNano: bigint | null = null;
-    try { capNano = /^\d+(\.\d+)?$/.test(newCap.trim()) ? toNano(newCap.trim()) : null; } catch { capNano = null; }
+    const parsedCap = parseGram(newCap);
+    const capNano: bigint | null = typeof parsedCap === 'string' ? null : parsedCap;
     return (
         <div className="app">
             <header className="row"><b>{APP_NAME} owner page</b><TonConnectButton /></header>
@@ -350,8 +351,8 @@ function OwnerPage() {
 
             <h3>1. Per-trade price cap</h3>
             <p>Current cap: <b>{cap === null ? '…' : cap === 0n ? 'no cap' : `${ton(cap)} GRAM`}</b>. A new cap applies to trades created after the change; existing trades keep theirs. 0 means no cap.</p>
-            <div className="row"><input value={newCap} onChange={(e) => setNewCap(e.target.value)} inputMode="decimal" /> GRAM</div>
-            <button disabled={!isOwner || capNano === null} onClick={() => send([txSetMaxPrice(capNano!)], 'Sent. Tap Reload in about 30 seconds to see the new cap.')}>
+            <div className="row"><input placeholder="New cap, e.g. 4000 (0 = no cap)" value={newCap} onChange={(e) => setNewCap(e.target.value)} inputMode="decimal" /> GRAM</div>
+            <button disabled={!isOwner || capNano === null} onClick={() => sender.request(txSetMaxPrice(capNano!, cap))}>
                 {capNano === null ? 'Enter a number' : `Set cap to ${capNano === 0n ? 'no cap' : fromNano(capNano) + ' GRAM'} in wallet`}</button>
             <button className="link" onClick={load}>Reload</button>
 
@@ -362,6 +363,8 @@ function OwnerPage() {
                 : <button disabled={!isOwner} onClick={() => send(list.map(txPauseRegistry), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>}
             {!me && <p className="muted">Connect the owner wallet to enable the buttons.</p>}
             {status && <div className="note">{status}</div>}
+            {sender.status && <div className="note">{sender.status}</div>}
+            {sender.modal}
         </div>
     );
 }
@@ -383,7 +386,7 @@ function Main() {
     const [error, setError] = useState('');
     const { request, modal, status } = useSender();
     const [cap, setCap] = useState<bigint | null>(null);
-    useEffect(() => { if (REGISTRY) registryConfig().then((c) => setCap(c.maxPrice)).catch(() => {}); }, []);
+    useEffect(() => { if (REGISTRY) registryConfig().then((c) => { setCap(c.maxPrice); setLiveCap(c.maxPrice); }).catch(() => {}); }, []);
 
     const reload = async () => {
         setLoading(true); setError('');
