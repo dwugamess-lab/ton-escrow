@@ -44,7 +44,8 @@ describe('Offer', () => {
         const r = await offer.send(env.stranger.getSender(), { value: toNano('0.05') }, { $$type: 'CloseOffer', queryId: 0n });
         expect(r.transactions).toHaveTransaction({ to: offer.address, success: true });
         expect(paid(r, offer.address, env.buyer.address)).toBeGreaterThan(price);
-        expect(paid(r, offer.address, env.stranger.address)).toBe(0n);
+        // the stranger (e.g. the keeper) only gets back part of its own gas, never the buyer's money
+        expect(paid(r, offer.address, env.stranger.address)).toBeLessThanOrEqual(toNano('0.05'));
     });
 
     it('only the buyer can withdraw before expiry; NFT sent after withdrawal is returned', async () => {

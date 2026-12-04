@@ -74,6 +74,13 @@ contract Deal {
     // Seller deposits the NFT (forward amount must cover the later NFT transfer).
     receive(msg: OwnershipAssigned) {
         let ctx: Context = context();
+        // The real NFT contract only sends this after an actual transfer, so it
+        // is safe to let our own balance pay for processing it: otherwise a
+        // tiny forward amount (e.g. 0.001 TON) runs out of gas and leaves the
+        // NFT here with nothing recorded.
+        if (ctx.sender == self.cfg.nft) {
+            setGasLimit(NOTICE_GAS_LIMIT);
+        }
         if (ctx.sender == self.cfg.nft && self.isOpen() && msg.prevOwner == self.cfg.seller
             && !self.sellerDeposited && ctx.value >= NFT_TRANSFER_VALUE) {
             self.sellerDeposited = true;
@@ -101,7 +108,18 @@ contract Deal {
         require(!self.buyerCommitted, "Already committed");
         require(ctx.value >= COMMITMENT + COMMIT_GAS, "Not enough TON");
         self.buyerCommitted = true;
-        self.buyerExtra = self.buyerExtra + (ctx.value - COMMITMENT - COMMIT_GAS);
+        self.addBuyerExtra(ctx.value - COMMITMENT - COMMIT_GAS);
+    }
+
+    // Overpayment is always the buyer's. A sizeable amount (e.g. a typo in the
+    // amount) goes straight back instead of waiting for the deal to end; small
+    // amounts are kept and returned with the buyer's final payout.
+    fun addBuyerExtra(extra: Int) {
+        if (extra > EXTRA_REFUND_NOW) {
+            payTo(self.cfg.buyer, extra, "Overpayment returned");
+        } else {
+            self.buyerExtra = self.buyerExtra + extra;
+        }
     }
 
     receive(msg: DealPay) {
@@ -115,7 +133,7 @@ contract Deal {
             need = need + COMMITMENT;
         }
         require(ctx.value >= need, "Not enough TON");
-        self.buyerExtra = self.buyerExtra + (ctx.value - need);
+        self.addBuyerExtra(ctx.value - need);
         self.buyerPaid = true;
         self.buyerCommitted = true;
         if (self.sellerDeposited) {
@@ -152,6 +170,9 @@ contract Deal {
 
     fun closeOut(caller: Address, expired: Bool, queryId: Int) {
         self.closed = true;
+        if (caller != self.cfg.seller && caller != self.cfg.buyer) {
+            returnCallerGas(caller);   // first action: see common.tact
+        }
         // Even if no deposit was recorded (NFT sent without a notification),
         // the NFT can later be pulled back with RetryDelivery: by the seller,
         // or by whoever sent it if we recorded a failed return.

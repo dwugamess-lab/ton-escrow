@@ -152,10 +152,14 @@ describe('OTC buyer overpayment always goes back to the buyer', () => {
     it('on cancel, including extra sent with the commitment', async () => {
         const price = toNano('10');
         const { deal } = await createDeal(env, price);
-        await deal.send(env.buyer.getSender(), { value: COMMITMENT + toNano('0.02') + toNano('1') }, { $$type: 'DealCommit', queryId: 0n });
-        await deal.send(env.buyer.getSender(), { value: price + TRADE_GAS + toNano('2') }, { $$type: 'DealPay', queryId: 0n, expectedPrice: price });
-        const r = await deal.send(env.seller.getSender(), { value: toNano('0.05') }, { $$type: 'DealClose', queryId: 0n });
-        // price + gas refund + both commitments (seller backed out) + 3 TON extra
-        expect(paid(r, deal.address, env.buyer.address)).toBe(price + toNano('0.08') + 2n * COMMITMENT + toNano('3'));
+        // a sizeable overpayment comes straight back (round 5)...
+        let r = await deal.send(env.buyer.getSender(), { value: COMMITMENT + toNano('0.02') + toNano('1') }, { $$type: 'DealCommit', queryId: 0n });
+        expect(paid(r, deal.address, env.buyer.address)).toBe(toNano('1'));
+        r = await deal.send(env.buyer.getSender(), { value: price + TRADE_GAS + toNano('2') }, { $$type: 'DealPay', queryId: 0n, expectedPrice: price });
+        expect(paid(r, deal.address, env.buyer.address)).toBe(toNano('2'));
+        // ...and small ones come back with the final payout
+        r = await deal.send(env.seller.getSender(), { value: toNano('0.05') }, { $$type: 'DealClose', queryId: 0n });
+        // price + gas refund + both commitments (seller backed out)
+        expect(paid(r, deal.address, env.buyer.address)).toBe(price + toNano('0.08') + 2n * COMMITMENT);
     });
 });

@@ -117,3 +117,60 @@ Checked against the Certora TON audit guide (Nov 2026) and the arXiv TON audit c
 | C4-2 | Info | Fee category still follows the caller-named collection on-chain (R-4) | Accepted: the app refuses any trade whose stored collection differs from the NFT's real one; an on-chain check would add async races and a fake NFT can lie anyway |
 
 Rejected after checking: R4-3 (ChangePrice already returns gas), R4-9 (keeper rescans history on a cache miss, never skips), M4-1/M4-2 (covered by minimum-funding tests and keeper pacing), M4-3 (an Offer now returns or records a late `cfg.nft`; the admin path only remains for an NFT sent with no notification at all).
+
+## Audit round 5 (Claude + Gemini, Dec 4 2026): tiniest possible flaws
+
+Gemini read every file directly from the repository at the reviewed commit (verified by exact quotes).
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| C5-1 | Low | An NFT sent to an open Offer with a tiny forward amount (0.001 TON, reproduced in the Sandbox) ran out of gas (exit -14): the NFT stayed in the offer with nothing recorded | Fixed: once a notification is confirmed to come from the trade's own NFT contract, the contract's balance pays its gas (`setGasLimit`); acceptance now works down to 0.0003 TON. Strangers cannot trigger this (tested) |
+| C5-2 | Low (app) | Deal transaction texts still described the old cancel rule | Fixed wording: you lose your commitment only if the other side already deposited |
+| R5-1 | Low (app) | A listing whose check failed once (network error) stayed unbuyable until a full page reload | Failed checks are re-run on every refresh |
+| R5-2 | Low | A large Deal overpayment (e.g. a typo) waited until the deal ended | Overpayment above 0.1 TON is returned at once; smaller amounts with the final payout. (Gemini's proposed overflow cap was not needed: all the TON in existence fits in the field) |
+| R5-3 | Low | Keeper marked a trade done right after sending a close, so a dropped close was never retried | A trade is marked done only after the next sweep reads it as closed on-chain |
+| R5-4 | Info (app) | Some Telegram clients pass the start parameter only in the URL | `tgWebAppStartParam` (query or hash) is also read |
+| R5-5 | Info (CI) | The Telegram-hosting CLI was fetched with `npx --yes` | Locked in `app/package-lock.json` with its integrity hash; no install scripts |
+
+## Red-team brainstorm (Claude + Gemini, Dec 4 2026)
+
+Each side listed attack ideas independently; every idea was checked against the code, and those that could be were reproduced in the Sandbox.
+
+| ID | Severity | Attack | Status |
+|---|---|---|---|
+| RT-1 | **High (platform funds)** | **Keeper drain for profit:** create minimum-size offers (or deals) that expire in 1 hour; the keeper attaches 0.05 TON to close each, and that 0.05 went to the trade's owner. Reproduced: the attacker gained ~0.035 TON per cycle, repeatable until the keeper wallet is empty | Fixed: a third party closing an expired trade gets its attached TON back (minus the compute fee) as the first action. Keeper cost per close is now ~0.0014 TON and the attacker loses ~0.013 TON per cycle (tested) |
+| RT-2 | Low (app) | **Poisoned data layer:** a faulty or malicious RPC could insert an arbitrary address into the market list (the scan trusted the reported destination) | Fixed: a listed address must equal the address of its deployed code+data, and every listed trade must pass the same registry/address recomputation as shared links |
+| RT-3 | Low (app) | **Injected script** via a compromised dependency or page parameter | Content-Security-Policy: only the app's own bundle and Telegram's official script may run (checked in a headless browser: the app and the wallet dialog work) |
+| RT-4 | Info | `zod` (inside `@ton/ton`) has a memory-exhaustion advisory with no fixed 3.x release; worst case a malicious RPC freezes the user's own tab | Accepted; revisit when `@ton/ton` updates |
+| RT-5 | Info (ops) | Lookalike Telegram bots, cloned Mini Apps and fake TON Connect manifests (social engineering) | Not fixable in code. Publish the official bot, app URL and registry address in one place; wallets show the real domain when signing |
+| RT-6..10 | Info | Gemini's remaining ideas (RPC lag hiding listings, cross-contract Offer-vs-Sale races, keeper history starvation under spam, collection getters that stall, environment misconfiguration) | Already handled: fail-closed checks with retry, each trade contract enforces its own state, keeper persists gaps, getters wrapped in try/catch, deploy script refuses mismatched registry/network |
+
+## Exploit history replay (2016-2026)
+
+Rule set by the developer: **an attack method that has already been used elsewhere must not work on Pactly.** Claude and Gemini each built an independent catalogue of exploit classes from the last ten years (Gemini: 22 classes), merged them, and every class that can apply to a TON NFT escrow is replayed as an attack test in `tests/ExploitHistory.spec.ts` (plus the existing recovery and fuzz suites). All attacks fail.
+
+| Class (real incidents) | Applies? | How Pactly is tested / protected |
+|---|---|---|
+| Re-entrancy / double spend (The DAO 2016, Curve-Vyper 2023) | Yes (async form) | Two buyers racing one listing: one wins, the other is refunded; a deal can't be paid twice. State is closed before any payout |
+| Missing access control (Parity 2017, Poly Network 2021, Gondi 2026) | Yes | Every state-changing message from a stranger is refused (cancel, reprice, close early, retry, rescue, DeployChild, all admin messages) |
+| Ownership takeover / re-initialisation (Parity 2017, Nomad 2022) | Yes | Two-step owner transfer only; replayed DeployChild refused; attacker-deployed copies are not ours (app recomputes address + registry) |
+| Counterfeit contract with genuine code (TAC TON bridge 2026, fake TON deposits 2023) | Yes | Counterfeit NFT with the real NFT code cannot fake a deposit or acceptance (contracts check the exact NFT address, not its code); hand-made notifications ignored |
+| Zero / edge inputs (Treasure 2022) | Yes | Zero and below-minimum prices, zero/oversized durations, `expectedPrice 0`, underpayment: all refused |
+| Integer overflow / truncation (BEC 2018, Cetus 2025) | Yes | Fee + royalty + seller share never exceed the price at any price (rounding loses at most a few nanoton); absurd prices cannot overflow |
+| Stale orders after price change (Treasure/OpenSea 2022) | Yes | A buy at the old price is refused and refunded |
+| Old contracts still live after migration (OpenSea 2022, Magic Eden 2026) | Yes | A paused registry takes no new trades while its existing trades stay safe and cancellable. **Action: pause retired registries** with `scripts/pauseRegistry.ts` (owner wallet) |
+| Gas/refund extraction (Pactly RT-1) | Yes | Third-party closer gets only its own gas back; the trade owner gains nothing |
+| Failed transfers stranding assets (async bounces) | Yes | Recovery suite: retry delivery to the recorded recipient only |
+| Spoofed bounces / external-message replay (Wormhole 2022, TON 2023) | Yes | A message that only looks like a bounce changes nothing; no external messages are accepted at all |
+| Donation attacks (ERC4626 inflation 2022-23) | Yes | Unsolicited TON changes no payout |
+| Storage-rent freeze (TON) | Yes | A listing left open 5 years can still be bought |
+| Admin-key abuse (Beanstalk 2022, Bybit 2025, Drift/Kelp 2026) | Yes | Owner cannot exceed hard caps, cannot move escrowed NFTs, and fee changes never touch existing trades. **Before mainnet: multisig owner** |
+| Address poisoning (2023-2025) | Yes (app) | Fixed: the confirmation screen and the deal-creation text show the **full** address, never the shortened first/last characters that look-alike addresses imitate |
+| RPC/indexer poisoning | Yes (app) | Listings bound to their deployed code+data and recomputed address; checks fail closed |
+| Front-end / npm supply chain (BadgerDAO 2021, Ledger Connect Kit 2023, Bybit UI 2025) | Yes (app/CI) | Lockfiles with integrity hashes, actions pinned to SHAs, CSP; `npm audit`: one advisory in `zod` (no fix available, accepted) |
+| Phishing clones / lookalike bots (Getgems drainers 2024-2026) | Yes (ops) | Not fixable in code: publish the official bot, app URL and registry address; keep the bot token and GitHub account behind 2FA |
+| Compiler bugs (Vyper 2023) | Watch | Tact 1.6.13 is the latest release; re-check advisories before mainnet |
+| Editable NFT content bait-and-switch (mutable-metadata swaps 2021-2023; editable TON items) | Yes, by policy (found by Gemini) | Escrow trades the NFT's address, not its content: an item whose editor can change its content during a trade is a bait-and-switch risk. **Policy: only collections whose items cannot be edited may be added to the vetted list** (`KNOWN_COLLECTIONS`); check each collection's item code before adding it |
+| Shared web origin (Telegram Mini App WebView storage on a shared origin) | Yes (ops, found by Gemini) | The app is served from `dwugamess-lab.github.io`, an origin shared by every GitHub Pages site on that account, so any other page published there could read the TON Connect session stored by the app. **Before mainnet: serve the Mini App from a dedicated origin** (a custom domain, or the dedicated tgcloud subdomain from the deploy-app workflow) and publish nothing else on it |
+| Oracle/flash-loan manipulation, bridges, signature replay, upgradeable proxies, weak entropy, governance votes, unbounded loops | No | Pactly has no oracle, pool, loan, bridge, signatures, upgrade path, randomness, voting or loops over user data |
+

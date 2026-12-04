@@ -12,12 +12,13 @@
     "@ton/core": "0.63.1",
     "@ton/ton": "16.3.0",
     "@tonconnect/ui-react": "6.1.2",
+    "axios": "1.22.0",
     "buffer": "^6.0.3",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "axios": "1.22.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@tgcloud/cli": "0.2.0",
     "@types/node": "^22.20.7",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",

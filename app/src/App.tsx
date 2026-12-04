@@ -3,7 +3,7 @@ import { Address, toNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
 import { REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
-    scanRegistry, readState, readVerified, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
+    scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
     txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery,
     short, ton, pct,
 } from './chain';
@@ -18,7 +18,11 @@ function startParamDeal(): string | null {
     const url = new URL(window.location.href);
     const q = url.searchParams.get('deal');
     if (q) return q;
-    const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param;
+    // Telegram passes the start parameter in initData, and some clients also in the
+    // URL (query or hash) as tgWebAppStartParam, possibly before initData is ready.
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param
+        || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
     return sp?.startsWith('deal_') ? sp.slice(5) : null;
 }
 
@@ -43,7 +47,11 @@ function useSender() {
         <div className="modal"><div className="sheet">
             <h3>Check before you sign</h3>
             <p>{pending.summary}</p>
-            <p className="muted">You will send {ton(BigInt(pending.amount))} TON to {short(Address.parse(pending.address))}. Unused gas is refunded. We never ask for your seed phrase.</p>
+            {/* Full address, never shortened: address-poisoning scams (2023-2025) rely on
+                look-alike addresses that share the first and last characters. */}
+            <p className="muted">You will send {ton(BigInt(pending.amount))} TON to:</p>
+            <p><code className="addr">{Address.parse(pending.address).toString()}</code></p>
+            <p className="muted">Check that your wallet shows exactly this address and amount. Unused gas is refunded. We never ask for your seed phrase.</p>
             <div className="row"><button onClick={() => setPending(null)} className="ghost">Back</button><button onClick={confirm}>Continue in wallet</button></div>
         </div></div>
     );
@@ -66,7 +74,7 @@ function Market({ items, me, send, reload }: { items: { c: Child; st: AnyState }
         sales.forEach(async (i) => {
             if (i.st.kind !== 'sale') return;
             const k = i.c.address.toString();
-            if (checks[k]) return;
+            if (checks[k]?.ok) return;   // re-check failed or errored items on every reload
             const c = i.st.s.cfg;
             const v = await verifyItem({ nft: c.nft, collection: c.collection, feeBps: c.feeBps, royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr });
             setChecks((p) => ({ ...p, [k]: v }));
@@ -328,7 +336,12 @@ export default function App() {
         try {
             const children = await scanRegistry();
             const states = await Promise.all(children.map(async (c) => ({ c, st: await readState(c) })));
-            setItems(states.filter((x): x is { c: Child; st: AnyState } => !!x.st));
+            // Show only genuine trades of OUR registry, whose address matches
+            // their (registry, id, cfg): the same check as for shared links.
+            const genuine = await Promise.all(states.map(async (x) =>
+                x.st && x.st.s.deployed && REGISTRY && x.st.s.registry.equals(REGISTRY)
+                    && (await expectedAddress(x.st)).equals(x.c.address) ? x : null));
+            setItems(genuine.filter((x): x is { c: Child; st: AnyState } => !!x));
             const d = startParamDeal();
             const a = d ? parseAddr(d) : null;
             if (d && !a) setError('This deal link is broken (not a valid TON address). Ask the seller to share it again.');
