@@ -278,7 +278,37 @@ export async function registryConfig() {
 
 // Owner only: set the per-trade price cap of the CURRENT registry (0 = no cap).
 // Applies to trades created afterwards; existing trades keep the cap they started with.
-export function txSetMaxPrice(maxPrice: bigint): TxMessage {
+export function txSetMaxPrice(maxPrice: bigint, current: bigint | null): TxMessage {
     const body = beginCell().store(storeSetMaxPrice({ $$type: 'SetMaxPrice', maxPrice })).endCell();
-    return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body), summary: `Set the per-trade cap to ${fromNano(maxPrice)} GRAM` };
+    const summary = maxPrice === 0n
+        ? 'WARNING: this REMOVES the per-trade price cap. Trades of ANY size will be allowed. Only do this after a professional audit.'
+        : `Change the per-trade price cap${current !== null ? ` from ${current === 0n ? 'no cap' : fromNano(current) + ' GRAM'}` : ''} to ${fromNano(maxPrice)} GRAM.`
+          + (current !== null && current > 0n && maxPrice > current * 10n ? ' WARNING: this is more than 10 times the current cap.' : '');
+    return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body), summary };
+}
+
+// ---------- amount input (round 6) ----------
+// Live per-trade cap of the current registry (set once read from the chain).
+let liveCap: bigint | null = null;
+export const setLiveCap = (c: bigint) => { liveCap = c; };
+export const MIN_PRICE = toNano('0.1'); // same as MIN_PRICE in contracts/common.tact
+const COINS_MAX = (1n << 120n) - 1n;   // largest amount a contract field can hold
+
+/** Parse an amount typed by the user. Plain digits and a dot only (no minus,
+ *  exponent or locale comma), at most 9 decimals, within the coins range. */
+export function parseGram(s: string): bigint | string {
+    const t = s.trim();
+    if (/,/.test(t)) return 'Use a dot for decimals, e.g. 1.5';
+    if (!/^\d{1,15}(\.\d{1,9})?$/.test(t)) return 'Enter an amount in GRAM, e.g. 12.5';
+    const v = toNano(t);
+    return v > COINS_MAX ? 'That amount is too large.' : v;
+}
+
+/** A trade price: as parseGram, plus the contract's minimum and the live cap. */
+export function parsePrice(s: string): bigint | string {
+    const v = parseGram(s);
+    if (typeof v === 'string') return v;
+    if (v < MIN_PRICE) return `The minimum price is ${fromNano(MIN_PRICE)} GRAM.`;
+    if (liveCap !== null && liveCap > 0n && v > liveCap) return `The per-trade limit is ${fromNano(liveCap)} GRAM during beta.`;
+    return v;
 }

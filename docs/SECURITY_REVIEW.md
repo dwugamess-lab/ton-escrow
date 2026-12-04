@@ -174,3 +174,18 @@ Rule set by the developer: **an attack method that has already been used elsewhe
 | Shared web origin (Telegram Mini App WebView storage on a shared origin) | Yes (ops, found by Gemini) | The app is served from `dwugamess-lab.github.io`, an origin shared by every GitHub Pages site on that account, so any other page published there could read the TON Connect session stored by the app. **Before mainnet: serve the Mini App from a dedicated origin** (a custom domain, or the dedicated tgcloud subdomain from the deploy-app workflow) and publish nothing else on it |
 | Oracle/flash-loan manipulation, bridges, signature replay, upgradeable proxies, weak entropy, governance votes, unbounded loops | No | Pactly has no oracle, pool, loan, bridge, signatures, upgrade path, randomness, voting or loops over user data |
 
+
+
+## Audit round 6 (app and settings changes after round 5)
+
+Scope: the owner page (`?admin=pause`), GRAM wording, the live price cap, the redeployed testnet registry with owner and fee wallet `0QBWgd…7hrS`, and a wider pass over the app. Contracts are unchanged. Reviewed by Claude and Gemini.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| R6-1 | Medium | The price cap can be set to any value, including 0 (no cap), with no warning; a social-engineered owner could sign it without noticing. The owner page also sent this action without the full-address confirmation screen (Gemini wrongly assumed it used one) | Fixed: the change goes through the confirmation screen, showing the old and new cap. There is a loud warning when removing the cap or raising it more than 10 times. The cap box starts empty instead of pre-filled. The contract still accepts any value: raising the cap cannot move anyone's funds, so a contract change and new deploy was not worth it. The real protection is a multisig owner on mainnet |
+| R6-2 | Low | Price inputs accepted negative numbers and values below the minimum or above the cap; the wallet signed and the contract refused | Fixed: `parsePrice` accepts digits and a dot only, up to 9 decimals, within the contract's amount range, no less than the 0.1 minimum and no more than the live cap. A comma gets a clear message |
+| R6-3 | Low | Name confusion: GRAM (the native coin, formerly Toncoin) versus an unrelated GRAM jetton | Fixed: the confirmation screen says amounts are the native coin of the TON network, never a GRAM token or jetton. Contracts only ever take the native coin |
+| R6-4 | Low (ops) | Owner = fee wallet = everyday hot wallet on testnet | Accepted for testnet. **Before mainnet: multisig owner, separate fee wallet** |
+| R6-5 | Info | Old testnet registries (owner `…ha_a`) are unpaused | Checked on-chain: all five have `nextId 0` (no trades ever), hold only test coins, and the app ignores them. Links to them show "not genuine" (fails closed) |
+| R6-6 | Info | Keeper after the registry change | Checked in the run log: no `REGISTRY` repository variable is set, so the keeper follows `config/registry.testnet.json` (the new registry). GitHub's scheduled runs can lag by an hour or more; anyone can still close an expired trade themselves |
+| R6-7 | Info | Oversized cap input (beyond the contract's amount range) threw an error in the page | Fixed by `parseGram` |
