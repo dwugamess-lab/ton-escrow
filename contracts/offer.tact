@@ -23,7 +23,8 @@ contract Offer {
     deployed: Bool = false;
     closed: Bool = false;
     nftTo: Address? = null;  // the buyer, once the offer is accepted
-    strayFrom: Address? = null;  // sender of cfg.nft whose return may have failed
+    strayFrom: Address? = null;
+    returningTo: Address? = null;   // sender of cfg.nft we are returning (recorded if the return bounces)  // sender of cfg.nft whose return may have failed
 
     init(registry: Address, id: Int, cfg: OfferConfig) {
         self.registry = registry;
@@ -68,6 +69,13 @@ contract Offer {
         // RetryDelivery can only ever return it to them.
         if (ctx.sender == self.cfg.nft && ctx.value < RETURN_MIN) {
             self.keepStray(msg.prevOwner);
+            return;
+        }
+        if (ctx.sender == self.cfg.nft) {
+            // Remember who sent it: if the NFT refuses this return and it bounces,
+            // the bounce handler records them, so RetryDelivery returns it to them.
+            self.returningTo = msg.prevOwner;
+            returnNft(ctx.sender, RETURN_QUERY_ID, msg.prevOwner);
             return;
         }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
@@ -122,6 +130,13 @@ contract Offer {
 
     // Only NFT transfers can bounce (failed delivery, retries, rescues).
     bounced(msg: Slice) {
+        // Our return of an unexpected cfg.nft was refused: we still hold it, so
+        // record its sender (the only one RetryDelivery may then send it to).
+        if (sender() == self.cfg.nft && self.returningTo != null && isMarkedReturn(msg)) {
+            self.keepStray(self.returningTo!!);
+            self.returningTo = null;
+            return;
+        }
         if (self.closed) {
             refundRest(self.cfg.buyer, "Returned gas");
         }

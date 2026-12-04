@@ -62,7 +62,10 @@ const RETRY_GAS: Int = ton("0.07");       // minimum a caller attaches to RetryD
 const COMMIT_GAS: Int = ton("0.02");      // gas kept from a DealCommit
 const RETURN_MIN: Int = ton("0.03");      // below this, a stray cfg.nft is kept and recorded instead of returned
 const EXTRA_REFUND_NOW: Int = ton("0.1");  // a Deal overpayment above this is returned at once
-const NOTICE_GAS_LIMIT: Int = 100000;     // gas units our balance may pay for one NFT notification (about 0.04 TON at testnet prices)
+const NOTICE_GAS_LIMIT: Int = 100000;
+// queryId that marks our own return of an unexpected cfg.nft, so a bounce of that
+// return can be recognised and its sender recorded (round 7, ChatGPT H-01).
+const RETURN_QUERY_ID: Int = 0x7265746e;     // gas units our balance may pay for one NFT notification (about 0.04 TON at testnet prices)
 
 // ---------------------------------------------------------------
 // Config snapshots. Every trade contract stores the terms it was
@@ -157,6 +160,16 @@ fun sendNftWithValue(nft: Address, queryId: Int, to: Address) {
 // value that came with it, so strangers cannot drain the balance.
 fun returnNft(nft: Address, queryId: Int, to: Address) {
     sendNft(nft, queryId, to, 0, SendRemainingValue | SendIgnoreErrors);
+}
+
+// True if a bounced body is our marked return of an NFT (NftTransfer, RETURN_QUERY_ID).
+fun isMarkedReturn(body: Slice): Bool {
+    if (body.bits() < 96) {
+        return false;
+    }
+    let op: Int = body.loadUint(32);
+    let q: Int = body.loadUint(64);
+    return op == 0x5fcc3d14 && q == RETURN_QUERY_ID;
 }
 
 // Payouts never bounce back: a bounce would strand funds in a closed contract.

@@ -37,7 +37,8 @@ contract Sale {
     active: Bool = false;    // the NFT has arrived and the listing is live
     closed: Bool = false;    // sold or cancelled; final
     nftTo: Address? = null;  // who the NFT was sent to on closing (buyer or seller)
-    strayFrom: Address? = null;  // sender of cfg.nft whose return may have failed (never the active deposit)
+    strayFrom: Address? = null;
+    returningTo: Address? = null;   // sender of cfg.nft we are returning (recorded if the return bounces)  // sender of cfg.nft whose return may have failed (never the active deposit)
     // Current price. cfg (including cfg.price, the price at creation) never
     // changes, so the app can recompute this contract's address from
     // (registry, id, cfg) and reject look-alike copies.
@@ -76,6 +77,13 @@ contract Sale {
         // RetryDelivery can only ever return it to them.
         if (ctx.sender == self.cfg.nft && ctx.value < RETURN_MIN) {
             self.keepStray(msg.prevOwner);
+            return;
+        }
+        if (ctx.sender == self.cfg.nft) {
+            // Remember who sent it: if the NFT refuses this return and it bounces,
+            // the bounce handler records them, so RetryDelivery returns it to them.
+            self.returningTo = msg.prevOwner;
+            returnNft(ctx.sender, RETURN_QUERY_ID, msg.prevOwner);
             return;
         }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
@@ -167,6 +175,13 @@ contract Sale {
     // delivery, or a retry when the NFT was already delivered. The NFT (if
     // still here) stays claimable through RetryDelivery; pass the gas on.
     bounced(msg: Slice) {
+        // Our return of an unexpected cfg.nft was refused: we still hold it, so
+        // record its sender (the only one RetryDelivery may then send it to).
+        if (sender() == self.cfg.nft && self.returningTo != null && isMarkedReturn(msg)) {
+            self.keepStray(self.returningTo!!);
+            self.returningTo = null;
+            return;
+        }
         if (self.closed && self.nftTo != null) {
             refundRest(self.nftTo!!, "Returned gas");
         }

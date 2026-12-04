@@ -390,13 +390,14 @@ function OwnerPage() {
             <button disabled={!canAct} className="ghost" onClick={() => act(txSetPausedCurrent(true))}>Prepare: pause new trades</button>{' '}
             <button disabled={!canAct} className="ghost" onClick={() => act(txSetPausedCurrent(false))}>Prepare: resume</button>
 
-            {order && <MultisigFields m={order} />}
-
             {list.length > 0 && <>
                 <h3>4. Pause retired registries</h3>
                 {list.map((a) => <p key={a.toString()}><code className="addr">{a.toString({ testOnly: NETWORK === 'testnet' })}</code></p>)}
-                <button disabled={!isOwner} onClick={() => send(list.map(txPauseRegistry), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>
+                {multisigOwner
+                    ? list.map((a) => <button key={'p' + a.toString()} className="ghost" onClick={() => setOrder({ ...txPauseRegistry(a), summary: `PAUSE the retired registry ${a.toString()}: it takes no new trades.` })}>Prepare: pause {a.toString().slice(0, 8)}…</button>)
+                    : <button disabled={!isOwner} onClick={() => send(list.map(txPauseRegistry), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>}
             </>}
+            {order && <MultisigFields m={order} />}
             {!multisigOwner && !me && <p className="muted">Connect the owner wallet to enable the buttons.</p>}
             {status && <div className="note">{status}</div>}
             {sender.status && <div className="note">{sender.status}</div>}
