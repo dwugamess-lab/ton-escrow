@@ -62,10 +62,11 @@ const RETRY_GAS: Int = ton("0.07");       // minimum a caller attaches to RetryD
 const COMMIT_GAS: Int = ton("0.02");      // gas kept from a DealCommit
 const RETURN_MIN: Int = ton("0.03");      // below this, a stray cfg.nft is kept and recorded instead of returned
 const EXTRA_REFUND_NOW: Int = ton("0.1");  // a Deal overpayment above this is returned at once
-const NOTICE_GAS_LIMIT: Int = 100000;
+const NOTICE_GAS_LIMIT: Int = 100000;     // gas units our balance may pay for one NFT notification (about 0.04 TON at testnet prices)
 // queryId that marks our own return of an unexpected cfg.nft, so a bounce of that
 // return can be recognised and its sender recorded (round 7, ChatGPT H-01).
-const RETURN_QUERY_ID: Int = 0x7265746e;     // gas units our balance may pay for one NFT notification (about 0.04 TON at testnet prices)
+// No other NFT transfer ever uses it: sendNft() remaps a user-chosen queryId equal to it.
+const RETURN_QUERY_ID: Int = 0x7265746e;
 
 // ---------------------------------------------------------------
 // Config snapshots. Every trade contract stores the terms it was
@@ -120,6 +121,19 @@ fun emptyForwardPayload(): Slice {
 }
 
 fun sendNft(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int) {
+    let q: Int = queryId;
+    if (q == RETURN_QUERY_ID) {
+        q = 0;   // reserved for sendMarkedReturn()
+    }
+    sendNftRaw(nft, q, newOwner, value, mode);
+}
+
+// Our return of an unexpected cfg.nft, tagged with RETURN_QUERY_ID.
+fun sendMarkedReturn(nft: Address, to: Address) {
+    sendNftRaw(nft, RETURN_QUERY_ID, to, 0, SendRemainingValue | SendIgnoreErrors);
+}
+
+fun sendNftRaw(nft: Address, queryId: Int, newOwner: Address, value: Int, mode: Int) {
     send(SendParameters{
         to: nft,
         value: value,

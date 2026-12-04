@@ -52,8 +52,8 @@ contract Deal {
     buyerPaid: Bool = false;
     closed: Bool = false;
     nftTo: Address? = null;          // who the NFT goes to on closing
-    strayFrom: Address? = null;
-    returningTo: Address? = null;   // sender of cfg.nft we are returning (recorded if the return bounces)      // sender of cfg.nft whose return may have failed (never the seller's deposit)
+    strayFrom: Address? = null;      // sender of cfg.nft whose return may have failed (never the seller's deposit)
+    returningTo: Address? = null;    // sender of cfg.nft whose return is in flight (recorded only if it bounces)
     buyerExtra: Int as coins = 0;    // buyer's TON above what was required; always returned to the buyer
 
     init(registry: Address, id: Int, cfg: DealConfig) {
@@ -86,6 +86,7 @@ contract Deal {
             && !self.sellerDeposited && ctx.value >= NFT_TRANSFER_VALUE) {
             self.sellerDeposited = true;
             self.strayFrom = null;
+            self.returningTo = null;
             if (self.buyerPaid) {
                 self.settle(msg.queryId);
             }
@@ -103,7 +104,7 @@ contract Deal {
             // Remember who sent it: if the NFT refuses this return and it bounces,
             // the bounce handler records them, so RetryDelivery returns it to them.
             self.returningTo = msg.prevOwner;
-            returnNft(ctx.sender, RETURN_QUERY_ID, msg.prevOwner);
+            sendMarkedReturn(ctx.sender, msg.prevOwner);
             return;
         }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
@@ -168,6 +169,7 @@ contract Deal {
         let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
         let sellerAmount: Int = price - self.cfg.fee - royalty;
 
+        self.returningTo = null;   // cfg.nft is leaving by another route
         sendNft(self.cfg.nft, queryId, self.cfg.buyer, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
         payTo(self.cfg.feeWallet, self.cfg.fee, "Marketplace fee");
         payTo(self.cfg.royaltyAddr, royalty, "Royalty");
@@ -193,6 +195,7 @@ contract Deal {
 
         // 1. Deposits always go back to whoever put them in.
         if (self.sellerDeposited) {
+            self.returningTo = null;   // cfg.nft is leaving by another route
             sendNft(self.cfg.nft, queryId, seller, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
         }
         let toSeller: Int = 0;
@@ -265,10 +268,12 @@ contract Deal {
             // open because no deposit of cfg.nft can arrive while we hold it.
             let to: Address = self.strayFrom!!;
             self.strayFrom = null;
+            self.returningTo = null;
             sendNftWithValue(self.cfg.nft, msg.queryId, to);
             return;
         }
         require(self.closed && self.nftTo != null, "Nothing to deliver");
+        self.returningTo = null;   // cfg.nft is leaving by another route
         sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
     }
 

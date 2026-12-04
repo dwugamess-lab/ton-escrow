@@ -23,8 +23,8 @@ contract Offer {
     deployed: Bool = false;
     closed: Bool = false;
     nftTo: Address? = null;  // the buyer, once the offer is accepted
-    strayFrom: Address? = null;
-    returningTo: Address? = null;   // sender of cfg.nft we are returning (recorded if the return bounces)  // sender of cfg.nft whose return may have failed
+    strayFrom: Address? = null;      // sender of cfg.nft whose return may have failed
+    returningTo: Address? = null;    // sender of cfg.nft whose return is in flight (recorded only if it bounces)
 
     init(registry: Address, id: Int, cfg: OfferConfig) {
         self.registry = registry;
@@ -56,6 +56,7 @@ contract Offer {
             let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
             let sellerAmount: Int = price - fee - royalty;
 
+            self.returningTo = null;   // cfg.nft is leaving by another route
             sendNft(self.cfg.nft, msg.queryId, self.cfg.buyer, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
             payTo(self.cfg.feeWallet, fee, "Marketplace fee");
             payTo(self.cfg.royaltyAddr, royalty, "Royalty");
@@ -75,7 +76,7 @@ contract Offer {
             // Remember who sent it: if the NFT refuses this return and it bounces,
             // the bounce handler records them, so RetryDelivery returns it to them.
             self.returningTo = msg.prevOwner;
-            returnNft(ctx.sender, RETURN_QUERY_ID, msg.prevOwner);
+            sendMarkedReturn(ctx.sender, msg.prevOwner);
             return;
         }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
@@ -113,10 +114,12 @@ contract Offer {
             // open because no deposit of cfg.nft can arrive while we hold it.
             let to: Address = self.strayFrom!!;
             self.strayFrom = null;
+            self.returningTo = null;
             sendNftWithValue(self.cfg.nft, msg.queryId, to);
             return;
         }
         require(self.closed && self.nftTo != null, "Nothing to deliver");
+        self.returningTo = null;   // cfg.nft is leaving by another route
         sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
     }
 

@@ -127,3 +127,22 @@ describe('Round 7: H-01 fix also covers Sale and Offer, and normal returns are u
         expect((await deal.getState()).nftTo).toEqualAddress(env.seller.address);
     });
 });
+
+describe('Round 7: the return marker cannot be forged by a user queryId', () => {
+    let env: Env;
+    beforeEach(async () => {
+        env = await setup();
+    });
+    it('a buyer choosing the marker as queryId cannot redirect a bounced delivery', async () => {
+        const price = toNano('10');
+        const { sale } = await createSale(env, price);
+        await transferNft(env.nft, env.seller, sale.address);
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: true });
+        await sale.send(env.buyer.getSender(), { value: price + toNano('0.2') }, { $$type: 'Buy', queryId: 0x7265746en, expectedPrice: price });
+        expect(await env.nft.getOwner()).toEqualAddress(sale.address);   // delivery bounced
+        expect((await sale.getState()).nftTo).toEqualAddress(env.buyer.address);
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: false });
+        await sale.send(env.stranger.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n });
+        expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
+    });
+});

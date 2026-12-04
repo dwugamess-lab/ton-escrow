@@ -37,8 +37,8 @@ contract Sale {
     active: Bool = false;    // the NFT has arrived and the listing is live
     closed: Bool = false;    // sold or cancelled; final
     nftTo: Address? = null;  // who the NFT was sent to on closing (buyer or seller)
-    strayFrom: Address? = null;
-    returningTo: Address? = null;   // sender of cfg.nft we are returning (recorded if the return bounces)  // sender of cfg.nft whose return may have failed (never the active deposit)
+    strayFrom: Address? = null;      // sender of cfg.nft whose return may have failed (never the active deposit)
+    returningTo: Address? = null;    // sender of cfg.nft whose return is in flight (recorded only if it bounces)
     // Current price. cfg (including cfg.price, the price at creation) never
     // changes, so the app can recompute this contract's address from
     // (registry, id, cfg) and reject look-alike copies.
@@ -69,6 +69,7 @@ contract Sale {
         if (ctx.sender == self.cfg.nft && self.deployed && !self.active && !self.closed && msg.prevOwner == self.cfg.seller) {
             self.active = true;
             self.strayFrom = null;
+            self.returningTo = null;
             return;
         }
         // Anything else: give it back. Our own NFT (cfg.nft) sent with too
@@ -83,7 +84,7 @@ contract Sale {
             // Remember who sent it: if the NFT refuses this return and it bounces,
             // the bounce handler records them, so RetryDelivery returns it to them.
             self.returningTo = msg.prevOwner;
-            returnNft(ctx.sender, RETURN_QUERY_ID, msg.prevOwner);
+            sendMarkedReturn(ctx.sender, msg.prevOwner);
             return;
         }
         returnNft(ctx.sender, msg.queryId, msg.prevOwner);
@@ -104,6 +105,7 @@ contract Sale {
         let royalty: Int = bpsOf(price, self.cfg.royaltyBps);
         let sellerAmount: Int = price - fee - royalty;
 
+        self.returningTo = null;   // cfg.nft is leaving by another route
         sendNft(self.cfg.nft, msg.queryId, ctx.sender, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
         payTo(self.cfg.feeWallet, fee, "Marketplace fee");
         payTo(self.cfg.royaltyAddr, royalty, "Royalty");
@@ -126,6 +128,7 @@ contract Sale {
         self.closed = true;
         self.active = false;
         self.nftTo = to;
+        self.returningTo = null;   // cfg.nft is leaving by another route
         sendNft(self.cfg.nft, msg.queryId, to, NFT_TRANSFER_VALUE, SendPayFwdFeesSeparately);
         refundRest(self.cfg.seller, "Listing cancelled");
     }
@@ -158,10 +161,12 @@ contract Sale {
             // open because no deposit of cfg.nft can arrive while we hold it.
             let to: Address = self.strayFrom!!;
             self.strayFrom = null;
+            self.returningTo = null;
             sendNftWithValue(self.cfg.nft, msg.queryId, to);
             return;
         }
         require(self.closed && self.nftTo != null, "Nothing to deliver");
+        self.returningTo = null;   // cfg.nft is leaving by another route
         sendNftWithValue(self.cfg.nft, msg.queryId, self.nftTo!!);
     }
 
