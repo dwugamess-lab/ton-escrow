@@ -65,7 +65,8 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p .tgcloud
-          CLI="npx --yes @tgcloud/cli@0.2.0"
+          # Locked in app/package-lock.json (exact version + integrity hash), installed by npm ci.
+          CLI="npx --no-install tgcloud"
           # Known address (saved after the first deploy): write the wallet
           # manifest before publishing, so one push is enough.
           KNOWN=""

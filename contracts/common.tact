@@ -61,6 +61,8 @@ const PAY_GAS_REFUND: Int = ton("0.08");  // unused part of the buyer's TRADE_GA
 const RETRY_GAS: Int = ton("0.07");       // minimum a caller attaches to RetryDelivery / RescueStray
 const COMMIT_GAS: Int = ton("0.02");      // gas kept from a DealCommit
 const RETURN_MIN: Int = ton("0.03");      // below this, a stray cfg.nft is kept and recorded instead of returned
+const EXTRA_REFUND_NOW: Int = ton("0.1");  // a Deal overpayment above this is returned at once
+const NOTICE_GAS_LIMIT: Int = 100000;     // gas units our balance may pay for one NFT notification (about 0.04 TON at testnet prices)
 
 // ---------------------------------------------------------------
 // Config snapshots. Every trade contract stores the terms it was

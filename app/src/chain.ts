@@ -226,12 +226,12 @@ export function txCloseOffer(offer: Address): TxMessage {
 
 export function txCreateDeal(buyer: Address, nft: Address, collection: Address, price: bigint, hours: bigint): TxMessage {
     const body = beginCell().store(storeCreateDeal({ $$type: 'CreateDeal', queryId: qid(), buyer, nft, collection, price, durationHours: hours })).endCell();
-    return { address: REGISTRY!.toString(), amount: toNano(GAS.createDeal).toString(), payload: b64(body), summary: `Create a private escrow deal: ${short(buyer)} pays ${tonStr(price)} within ${hours} hours. Includes your 0.1 TON commitment, which you get back unless you back out after the buyer commits.` };
+    return { address: REGISTRY!.toString(), amount: toNano(GAS.createDeal).toString(), payload: b64(body), summary: `Create a private escrow deal: ${short(buyer)} pays ${tonStr(price)} within ${hours} hours. Includes your 0.1 TON commitment, which you get back unless you cancel after the buyer has paid.` };
 }
 
 export function txDealCommit(deal: Address): TxMessage {
     const body = beginCell().store(storeDealCommit({ $$type: 'DealCommit', queryId: qid() })).endCell();
-    return { address: deal.toString(), amount: toNano(GAS.commit).toString(), payload: b64(body), summary: 'Commit to this deal with a 0.1 TON deposit. You get it back when the deal completes; you lose it to the seller only if they deposit and you never pay or you back out.' };
+    return { address: deal.toString(), amount: toNano(GAS.commit).toString(), payload: b64(body), summary: 'Commit to this deal with a 0.1 TON deposit. You get it back when the deal completes; you lose it to the seller only if they have deposited the NFT and you then cancel or never pay.' };
 }
 
 export function txDealPay(deal: Address, price: bigint, committed: boolean): TxMessage {
@@ -242,7 +242,7 @@ export function txDealPay(deal: Address, price: bigint, committed: boolean): TxM
 
 export function txDealClose(deal: Address, expired: boolean): TxMessage {
     const body = beginCell().store(storeDealClose({ $$type: 'DealClose', queryId: qid() })).endCell();
-    return { address: deal.toString(), amount: toNano(GAS.close).toString(), payload: b64(body), summary: expired ? 'Deadline passed: return every deposit to its owner.' : 'Cancel the deal. Deposits are returned; if the other side already committed, your commitment goes to them.' };
+    return { address: deal.toString(), amount: toNano(GAS.close).toString(), payload: b64(body), summary: expired ? 'Deadline passed: return every deposit to its owner.' : 'Cancel the deal. Deposits are returned; if the other side has already deposited (NFT or payment), your commitment goes to them.' };
 }
 
 // ---------- formatting ----------

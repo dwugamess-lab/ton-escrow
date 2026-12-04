@@ -1,4 +1,4 @@
-import { Address, toNano } from '@ton/core';
+import { Address, beginCell, toNano } from '@ton/core';
 import '@ton/test-utils';
 import { Sale } from '../build/Marketplace/Marketplace_Sale';
 import { Offer } from '../build/Marketplace/Marketplace_Offer';
@@ -262,5 +262,21 @@ describe('Audit round 4 fixes', () => {
         expect(await env.nft.getOwner()).toEqualAddress(sale.address);
         await retry(sale, env.buyer);   // whoever triggers it, it goes to the current owner's address
         expect(await env.nft.getOwner()).toEqualAddress(env.stranger.address);
+    });
+
+    it.each(['0.0003', '0.001'])('an offer accepted with a tiny %s TON forward still settles (the contract pays the gas)', async (f) => {
+        const { offer } = await createOffer(env, toNano('5'));
+        const r = await transferNft(env.nft, env.seller, offer.address, toNano(f));
+        expect(r.transactions).toHaveTransaction({ to: offer.address, success: true });
+        expect(await env.nft.getOwner()).toEqualAddress(env.buyer.address);
+    });
+
+    it('a stranger cannot make a trade contract pay gas for a fake notification', async () => {
+        const { offer } = await createOffer(env, toNano('5'));
+        const before = (await env.chain.getContract(offer.address)).balance;
+        const r = await offer.send(env.stranger.getSender(), { value: toNano('0.0005') }, { $$type: 'OwnershipAssigned', queryId: 0n, prevOwner: env.stranger.address, forwardPayload: beginCell().storeUint(0, 1).endCell().asSlice() });
+        const after = (await env.chain.getContract(offer.address)).balance;
+        expect(before - after).toBeLessThan(toNano('0.0005'));   // only storage, at most
+        expect((await offer.getState()).closed).toBe(false);
     });
 });

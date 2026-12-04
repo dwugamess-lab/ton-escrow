@@ -40,6 +40,13 @@ contract Offer {
     // Accepting the offer = sending the NFT here.
     receive(msg: OwnershipAssigned) {
         let ctx: Context = context();
+        // The real NFT contract only sends this after an actual transfer, so it
+        // is safe to let our own balance pay for processing it: otherwise a
+        // tiny forward amount (e.g. 0.001 TON) runs out of gas and leaves the
+        // NFT here with nothing recorded.
+        if (ctx.sender == self.cfg.nft) {
+            setGasLimit(NOTICE_GAS_LIMIT);
+        }
         if (ctx.sender == self.cfg.nft && self.deployed && !self.closed && now() < self.cfg.expiry) {
             self.closed = true;
             self.nftTo = self.cfg.buyer;

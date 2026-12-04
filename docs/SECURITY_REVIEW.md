@@ -117,3 +117,18 @@ Checked against the Certora TON audit guide (Nov 2026) and the arXiv TON audit c
 | C4-2 | Info | Fee category still follows the caller-named collection on-chain (R-4) | Accepted: the app refuses any trade whose stored collection differs from the NFT's real one; an on-chain check would add async races and a fake NFT can lie anyway |
 
 Rejected after checking: R4-3 (ChangePrice already returns gas), R4-9 (keeper rescans history on a cache miss, never skips), M4-1/M4-2 (covered by minimum-funding tests and keeper pacing), M4-3 (an Offer now returns or records a late `cfg.nft`; the admin path only remains for an NFT sent with no notification at all).
+
+## Audit round 5 (Claude + Gemini, Dec 4 2026): tiniest possible flaws
+
+Gemini read every file directly from the repository at the reviewed commit (verified by exact quotes).
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| C5-1 | Low | An NFT sent to an open Offer with a tiny forward amount (0.001 TON, reproduced in the Sandbox) ran out of gas (exit -14): the NFT stayed in the offer with nothing recorded | Fixed: once a notification is confirmed to come from the trade's own NFT contract, the contract's balance pays its gas (`setGasLimit`); acceptance now works down to 0.0003 TON. Strangers cannot trigger this (tested) |
+| C5-2 | Low (app) | Deal transaction texts still described the old cancel rule | Fixed wording: you lose your commitment only if the other side already deposited |
+| R5-1 | Low (app) | A listing whose check failed once (network error) stayed unbuyable until a full page reload | Failed checks are re-run on every refresh |
+| R5-2 | Low | A large Deal overpayment (e.g. a typo) waited until the deal ended | Overpayment above 0.1 TON is returned at once; smaller amounts with the final payout. (Gemini's proposed overflow cap was not needed: all the TON in existence fits in the field) |
+| R5-3 | Low | Keeper marked a trade done right after sending a close, so a dropped close was never retried | A trade is marked done only after the next sweep reads it as closed on-chain |
+| R5-4 | Info (app) | Some Telegram clients pass the start parameter only in the URL | `tgWebAppStartParam` (query or hash) is also read |
+| R5-5 | Info (CI) | The Telegram-hosting CLI was fetched with `npx --yes` | Locked in `app/package-lock.json` with its integrity hash; no install scripts |
+

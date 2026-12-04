@@ -121,8 +121,10 @@ async function main() {
                     : beginCell().store(storeDealClose({ $$type: 'DealClose', queryId: 0n })).endCell();
                 const seqno = await rpc(() => bot.getSeqno());
                 await rpc(() => bot.send(seqno, [internal({ to: addr, value: toNano('0.05'), bounce: true, body })]));
-                console.log(`${new Date().toISOString()} closed expired ${kind} ${addrS}`);
-                done.add(addrS);
+                // Not marked done here: the close could still fail or be dropped.
+                // The next sweep reads the contract and marks it done only once
+                // it is really closed (a duplicate close just bounces back).
+                console.log(`${new Date().toISOString()} sent close for expired ${kind} ${addrS}`);
                 await sleep(15000); // wait for seqno to advance
             }
         } catch (e) {

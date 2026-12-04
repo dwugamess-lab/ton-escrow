@@ -18,7 +18,11 @@ function startParamDeal(): string | null {
     const url = new URL(window.location.href);
     const q = url.searchParams.get('deal');
     if (q) return q;
-    const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param;
+    // Telegram passes the start parameter in initData, and some clients also in the
+    // URL (query or hash) as tgWebAppStartParam, possibly before initData is ready.
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param
+        || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
     return sp?.startsWith('deal_') ? sp.slice(5) : null;
 }
 
@@ -66,7 +70,7 @@ function Market({ items, me, send, reload }: { items: { c: Child; st: AnyState }
         sales.forEach(async (i) => {
             if (i.st.kind !== 'sale') return;
             const k = i.c.address.toString();
-            if (checks[k]) return;
+            if (checks[k]?.ok) return;   // re-check failed or errored items on every reload
             const c = i.st.s.cfg;
             const v = await verifyItem({ nft: c.nft, collection: c.collection, feeBps: c.feeBps, royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr });
             setChecks((p) => ({ ...p, [k]: v }));
