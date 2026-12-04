@@ -15,6 +15,9 @@ export const ENDPOINT =
     NETWORK === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
 export const EXPLORER = NETWORK === 'mainnet' ? 'https://tonviewer.com' : 'https://testnet.tonviewer.com';
 
+// POLICY: only add collections whose items CANNOT be edited (no editor that can
+// change an item's content): escrow trades an NFT's address, so an editable item
+// could be swapped for something worth less in the middle of a trade.
 // Vetted collections, per network. ONLY these can be bought or paid for in the
 // app: any other collection, even one that confirms its own items on-chain,
 // may be a lookalike made by a scammer. Fee terms always come from the registry.
