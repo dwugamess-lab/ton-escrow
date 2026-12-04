@@ -25,7 +25,6 @@ contract Offer {
     nftTo: Address? = null;  // the buyer, once the offer is accepted
     strayFrom: Address? = null;      // sender of cfg.nft whose return may have failed
     returningTo: Address? = null;    // sender of cfg.nft whose return is in flight (recorded only if it bounces)
-    returningUntil: Int as uint32 = 0; // end of the window in which that return may still bounce
     returnSeq: Int as uint32 = 0;      // sequence number of the latest marked return
 
     init(registry: Address, id: Int, cfg: OfferConfig) {
@@ -78,7 +77,6 @@ contract Offer {
             // Remember who sent it: if the NFT refuses this return and it bounces,
             // the bounce handler records them, so RetryDelivery returns it to them.
             self.returningTo = msg.prevOwner;
-            self.returningUntil = now() + RETURN_WINDOW;
             self.returnSeq = (self.returnSeq + 1) % 4294967296;
             sendMarkedReturn(ctx.sender, msg.prevOwner, self.returnSeq);
             return;
@@ -100,16 +98,17 @@ contract Offer {
         refundRest(self.cfg.buyer, "Offer refunded");
     }
 
+    // A marked return of an unexpected cfg.nft is unresolved until its Excesses
+    // receipt (delivered) or its bounce (refused, sender recorded) arrives. Until
+    // then nobody may move cfg.nft, so it can only ever go back to its sender
+    // (ChatGPT, round 7). No record is guessed (audit round 4); no timeout.
+    fun returnPending(): Bool {
+        return self.returningTo != null;
+    }
+
     // A closed contract cannot already hold cfg.nft for someone else when it
     // receives it (nobody can send an NFT the contract owns), so the sender is
     // the rightful recipient. Before closing, it is kept apart in strayFrom.
-    // A marked return of an unexpected cfg.nft may still bounce back: until it does
-    // (or the window passes) nobody may move cfg.nft, so it cannot go to anyone but
-    // its sender (ChatGPT, round 7). No record is guessed (audit round 4).
-    fun returnPending(): Bool {
-        return self.returningTo != null && now() < self.returningUntil;
-    }
-
     fun keepStray(sender: Address) {
         if (self.closed) {
             self.nftTo = sender;
@@ -123,6 +122,9 @@ contract Offer {
     // and only for a transfer that succeeded, so clearing on it is always correct.
     receive(msg: Excesses) {
         if (sender() == self.cfg.nft && msg.queryId == markedQueryId(self.returnSeq) && self.returningTo != null) {
+            // Only the real NFT can confirm our own transfer: our balance may pay
+            // for clearing the lock even if the receipt carries almost no value.
+            setGasLimit(NOTICE_GAS_LIMIT);
             let to: Address = self.returningTo!!;
             self.returningTo = null;
             send(SendParameters{ to: to, value: 0, mode: SendRemainingValue | SendIgnoreErrors, bounce: false, body: "Returned NFT: gas change".asComment() });
@@ -148,6 +150,7 @@ contract Offer {
     // only be here if its owner sent it without a notification.
     receive(msg: RescueStray) {
         require(sender() == self.registry, "Only registry");
+        require(!self.returnPending(), "Return in progress");   // ChatGPT A-02 / DeepSeek C
         require(self.closed && (msg.nft != self.cfg.nft || self.nftTo == null), "Not a stray");
         sendNftWithValue(msg.nft, msg.queryId, msg.to);
     }

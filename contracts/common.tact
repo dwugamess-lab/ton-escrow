@@ -76,9 +76,9 @@ const NOTICE_GAS_LIMIT: Int = 100000;     // gas units our balance may pay for o
 // earlier return can never be taken for the current one. No other NFT transfer uses
 // the tag: sendNft() remaps a user-chosen queryId carrying it.
 const RETURN_TAG: Int = 0x7265746e;
-// While a marked return may still bounce, nothing may move cfg.nft (ChatGPT round 7).
-// Bounces arrive within seconds; after this window the return is assumed delivered.
-const RETURN_WINDOW: Int = 3600;
+// While a marked return is unresolved (neither its Excesses receipt nor its bounce
+// has arrived), nothing may move cfg.nft. There is no timeout: TON gives no upper
+// bound on message delivery, so elapsed time is never taken as proof (round 7).
 
 // ---------------------------------------------------------------
 // Config snapshots. Every trade contract stores the terms it was

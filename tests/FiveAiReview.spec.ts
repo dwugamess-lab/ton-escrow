@@ -274,6 +274,7 @@ describe('Round 7: DeepSeek B1 (low-value bounce still recorded)', () => {
 import { internal, Blockchain } from '@ton/sandbox';
 import { TestNft } from '../build/TestNft/TestNft_TestNft';
 import { Sale } from '../build/Marketplace/Marketplace_Sale';
+import { Marketplace } from '../build/Marketplace/Marketplace_Marketplace';
 import { Offer } from '../build/Marketplace/Marketplace_Offer';
 import { Deal } from '../build/Marketplace/Marketplace_Deal';
 import { storeNftTransfer } from '../build/TestNft/TestNft_TestNft';
@@ -333,7 +334,8 @@ describe('Round 7: pending-return race (cancel/close/retry before the bounce)', 
         const sale2 = env.chain.openContract(Sale.fromAddress(sale.address));
         await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: false });
         const cr = await sale2.send(env.seller.getSender(), { value: toNano('0.2') }, { $$type: 'CancelSale', queryId: 0n });
-        expect(cr.transactions).toHaveTransaction({ to: sale.address, success: false });   // refused while the return may bounce
+        expect(cr.transactions).toHaveTransaction({ to: sale.address, success: true });    // listing closes, seller refunded...
+        expect(await env.nft.getOwner()).toEqualAddress(sale.address);                      // ...but the NFT is not touched
         await deliverBounce();
         expect(await env.nft.getOwner()).not.toEqualAddress(env.seller.address);
         if (!(await env.nft.getOwner()).equals(env.stranger.address)) {
@@ -350,6 +352,7 @@ describe('Round 7: pending-return race (cancel/close/retry before the bounce)', 
         const deal2 = env.chain.openContract(Deal.fromAddress(deal.address));
         await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: false });
         await deal2.send(env.seller.getSender(), { value: toNano('0.05') }, { $$type: 'DealClose', queryId: 0n });
+        env.chain.now = env.chain.now! + 7 * 24 * 3600;   // no timeout: a week later the lock still holds
         const rr = await deal2.send(env.seller.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n });
         expect(rr.transactions).toHaveTransaction({ to: deal.address, success: false });   // refused while the return may bounce
         await deliverBounce();
@@ -374,6 +377,23 @@ describe('Round 7: pending-return race (cancel/close/retry before the bounce)', 
         if (!(await env.nft.getOwner()).equals(env.stranger.address)) {
             await offer2.send(env.buyer.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n });
         }
+        expect(await env.nft.getOwner()).toEqualAddress(env.stranger.address);
+    });
+
+    it('Offer: owner rescue of the NFT is refused while a return is unresolved (ChatGPT A-02)', async () => {
+        const { offer } = await createOffer(env, toNano('5'), 1n);
+        env.chain.now = env.chain.now! + 2 * 3600;
+        await toStranger();
+        const owner = env.owner;
+        const deliverBounce = await sendAndStopBeforeBounce(offer.address);
+        const offer2 = env.chain.openContract(Offer.fromAddress(offer.address));
+        const market2 = env.chain.openContract(Marketplace.fromAddress(env.market.address));
+        await offer2.send(env.buyer.getSender(), { value: toNano('0.1') }, { $$type: 'CloseOffer', queryId: 0n });
+        await market2.send(env.owner.getSender(), { value: toNano('0.1') }, { $$type: 'RescueStrayVia', target: offer.address, queryId: 0n, nft: env.nft.address, to: env.owner.address });
+        expect(await env.nft.getOwner()).toEqualAddress(offer.address);   // refused: not moved
+        await env.nft.send(env.stranger.getSender(), { value: toNano('0.02') }, { $$type: 'SetLocked', locked: false });
+        await deliverBounce();
+        await offer2.send(env.buyer.getSender(), { value: toNano('0.1') }, { $$type: 'RetryDelivery', queryId: 0n });
         expect(await env.nft.getOwner()).toEqualAddress(env.stranger.address);
     });
 });
