@@ -47,7 +47,11 @@ function useSender() {
         <div className="modal"><div className="sheet">
             <h3>Check before you sign</h3>
             <p>{pending.summary}</p>
-            <p className="muted">You will send {ton(BigInt(pending.amount))} TON to {short(Address.parse(pending.address))}. Unused gas is refunded. We never ask for your seed phrase.</p>
+            {/* Full address, never shortened: address-poisoning scams (2023-2025) rely on
+                look-alike addresses that share the first and last characters. */}
+            <p className="muted">You will send {ton(BigInt(pending.amount))} TON to:</p>
+            <p><code className="addr">{Address.parse(pending.address).toString()}</code></p>
+            <p className="muted">Check that your wallet shows exactly this address and amount. Unused gas is refunded. We never ask for your seed phrase.</p>
             <div className="row"><button onClick={() => setPending(null)} className="ghost">Back</button><button onClick={confirm}>Continue in wallet</button></div>
         </div></div>
     );

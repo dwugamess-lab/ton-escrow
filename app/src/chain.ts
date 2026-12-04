@@ -230,7 +230,7 @@ export function txCloseOffer(offer: Address): TxMessage {
 
 export function txCreateDeal(buyer: Address, nft: Address, collection: Address, price: bigint, hours: bigint): TxMessage {
     const body = beginCell().store(storeCreateDeal({ $$type: 'CreateDeal', queryId: qid(), buyer, nft, collection, price, durationHours: hours })).endCell();
-    return { address: REGISTRY!.toString(), amount: toNano(GAS.createDeal).toString(), payload: b64(body), summary: `Create a private escrow deal: ${short(buyer)} pays ${tonStr(price)} within ${hours} hours. Includes your 0.1 TON commitment, which you get back unless you cancel after the buyer has paid.` };
+    return { address: REGISTRY!.toString(), amount: toNano(GAS.createDeal).toString(), payload: b64(body), summary: `Create a private escrow deal: the buyer ${buyer.toString()} (check every character, not just the start and end) pays ${tonStr(price)} within ${hours} hours. Includes your 0.1 TON commitment, which you get back unless you cancel after the buyer has paid.` };
 }
 
 export function txDealCommit(deal: Address): TxMessage {

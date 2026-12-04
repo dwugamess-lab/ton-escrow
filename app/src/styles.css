@@ -45,3 +45,4 @@ a { color: var(--accent); }
 .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: flex-end; justify-content: center; }
 .sheet { background: var(--bg); width: 100%; max-width: 560px; border-radius: 16px 16px 0 0; padding: 16px; }
 footer { margin-top: 24px; }
+.addr { word-break: break-all; font-size: 0.85em; }

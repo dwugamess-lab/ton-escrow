@@ -145,3 +145,30 @@ Each side listed attack ideas independently; every idea was checked against the 
 | RT-5 | Info (ops) | Lookalike Telegram bots, cloned Mini Apps and fake TON Connect manifests (social engineering) | Not fixable in code. Publish the official bot, app URL and registry address in one place; wallets show the real domain when signing |
 | RT-6..10 | Info | Gemini's remaining ideas (RPC lag hiding listings, cross-contract Offer-vs-Sale races, keeper history starvation under spam, collection getters that stall, environment misconfiguration) | Already handled: fail-closed checks with retry, each trade contract enforces its own state, keeper persists gaps, getters wrapped in try/catch, deploy script refuses mismatched registry/network |
 
+## Exploit history replay (2016-2026)
+
+Rule set by the developer: **an attack method that has already been used elsewhere must not work on Pactly.** Claude and Gemini each built an independent catalogue of exploit classes from the last ten years (Gemini: 22 classes), merged them, and every class that can apply to a TON NFT escrow is replayed as an attack test in `tests/ExploitHistory.spec.ts` (plus the existing recovery and fuzz suites). All attacks fail.
+
+| Class (real incidents) | Applies? | How Pactly is tested / protected |
+|---|---|---|
+| Re-entrancy / double spend (The DAO 2016, Curve-Vyper 2023) | Yes (async form) | Two buyers racing one listing: one wins, the other is refunded; a deal can't be paid twice. State is closed before any payout |
+| Missing access control (Parity 2017, Poly Network 2021, Gondi 2026) | Yes | Every state-changing message from a stranger is refused (cancel, reprice, close early, retry, rescue, DeployChild, all admin messages) |
+| Ownership takeover / re-initialisation (Parity 2017, Nomad 2022) | Yes | Two-step owner transfer only; replayed DeployChild refused; attacker-deployed copies are not ours (app recomputes address + registry) |
+| Counterfeit contract with genuine code (TAC TON bridge 2026, fake TON deposits 2023) | Yes | Counterfeit NFT with the real NFT code cannot fake a deposit or acceptance (contracts check the exact NFT address, not its code); hand-made notifications ignored |
+| Zero / edge inputs (Treasure 2022) | Yes | Zero and below-minimum prices, zero/oversized durations, `expectedPrice 0`, underpayment: all refused |
+| Integer overflow / truncation (BEC 2018, Cetus 2025) | Yes | Fee + royalty + seller share never exceed the price at any price (rounding loses at most a few nanoton); absurd prices cannot overflow |
+| Stale orders after price change (Treasure/OpenSea 2022) | Yes | A buy at the old price is refused and refunded |
+| Old contracts still live after migration (OpenSea 2022, Magic Eden 2026) | Yes | A paused registry takes no new trades while its existing trades stay safe and cancellable. **Action: pause retired registries** with `scripts/pauseRegistry.ts` (owner wallet) |
+| Gas/refund extraction (Pactly RT-1) | Yes | Third-party closer gets only its own gas back; the trade owner gains nothing |
+| Failed transfers stranding assets (async bounces) | Yes | Recovery suite: retry delivery to the recorded recipient only |
+| Spoofed bounces / external-message replay (Wormhole 2022, TON 2023) | Yes | A message that only looks like a bounce changes nothing; no external messages are accepted at all |
+| Donation attacks (ERC4626 inflation 2022-23) | Yes | Unsolicited TON changes no payout |
+| Storage-rent freeze (TON) | Yes | A listing left open 5 years can still be bought |
+| Admin-key abuse (Beanstalk 2022, Bybit 2025, Drift/Kelp 2026) | Yes | Owner cannot exceed hard caps, cannot move escrowed NFTs, and fee changes never touch existing trades. **Before mainnet: multisig owner** |
+| Address poisoning (2023-2025) | Yes (app) | Fixed: the confirmation screen and the deal-creation text show the **full** address, never the shortened first/last characters that look-alike addresses imitate |
+| RPC/indexer poisoning | Yes (app) | Listings bound to their deployed code+data and recomputed address; checks fail closed |
+| Front-end / npm supply chain (BadgerDAO 2021, Ledger Connect Kit 2023, Bybit UI 2025) | Yes (app/CI) | Lockfiles with integrity hashes, actions pinned to SHAs, CSP; `npm audit`: one advisory in `zod` (no fix available, accepted) |
+| Phishing clones / lookalike bots (Getgems drainers 2024-2026) | Yes (ops) | Not fixable in code: publish the official bot, app URL and registry address; keep the bot token and GitHub account behind 2FA |
+| Compiler bugs (Vyper 2023) | Watch | Tact 1.6.13 is the latest release; re-check advisories before mainnet |
+| Oracle/flash-loan manipulation, bridges, signature replay, upgradeable proxies, weak entropy, governance votes, unbounded loops | No | Pactly has no oracle, pool, loan, bridge, signatures, upgrade path, randomness, voting or loops over user data |
+
