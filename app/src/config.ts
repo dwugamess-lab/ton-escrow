@@ -62,9 +62,7 @@ export const GAS = {
 // Retired registries (older contract versions). The owner pauses them from the
 // "?admin=pause" page so they take no new trades (OpenSea 2022 / Magic Eden 2026).
 // Pausing is enforced on-chain: only the registry owner's message is accepted.
-export const RETIRED_REGISTRIES: string[] = NETWORK === 'testnet' ? [
-    'kQDvvVFLZviLxQ6GVPPmues06AFaBmQKsiKC5ReW3iHW2UEW',
-    'kQDfaHwu2W0XLoN8ugKi6q2NmMfK5IR6FC2CSX-MA6snMbgj',
-    'kQDaHgPVQC7rSLoj6g50fDzhCOTaqBGAlCvfYAQCZpp8tNBF',
-    'kQCzcrpQZnCfM09KYe6w_f3PnWHeNhbLEZdl8togCG4Fsy2P',
-] : [];
+// Testnet: none. The earlier testnet registries (up to kQCrjuiO...JF) belong to the
+// old owner wallet 0QCXmj...ha_a, which the new owner cannot pause; they hold only
+// test coins. Mainnet starts with a fresh registry.
+export const RETIRED_REGISTRIES: string[] = [];
