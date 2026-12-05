@@ -4,8 +4,9 @@ import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui
 import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
+    txCreateSale, txNftToChecked, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
     short, ton, pct,
+    ownedNfts, OwnedNft, describeNft,
 } from './chain';
 
 type Tab = 'market' | 'sell' | 'offers' | 'deals';
@@ -30,8 +31,9 @@ function startParamDeal(): string | null {
 function useSender() {
     const [tc] = useTonConnectUI();
     const [pending, setPending] = useState<TxMessage | null>(null);
+    const [itemOk, setItemOk] = useState(false);
     const [status, setStatus] = useState<string>('');
-    const request = (m: TxMessage) => { setStatus(''); setPending(m); };
+    const request = (m: TxMessage) => { setStatus(''); setItemOk(false); setPending(m); };
     const confirm = async () => {
         if (!pending) return;
         const m = pending;
@@ -46,13 +48,25 @@ function useSender() {
     const modal = pending && (
         <div className="modal"><div className="sheet">
             <h3>Check before you sign</h3>
+            {pending.item && (
+                <div className="note itemcheck">
+                    <div className="small muted">Is this the right item?</div>
+                    <div className="itemname">{pending.item.name}</div>
+                    <div className="small">{pending.item.collection}</div>
+                    <code className="addr">{pending.item.address}</code>
+                    <label className="row small" style={{ justifyContent: 'flex-start' }}>
+                        <input type="checkbox" style={{ width: 'auto' }} checked={itemOk} onChange={(e) => setItemOk(e.target.checked)} />
+                        Yes, this is the item I mean
+                    </label>
+                </div>
+            )}
             <p>{pending.summary}</p>
             {/* Full address, never shortened: address-poisoning scams (2023-2025) rely on
                 look-alike addresses that share the first and last characters. */}
             <p className="muted">You will send {ton(BigInt(pending.amount))} GRAM to:</p>
             <p><code className="addr">{Address.parse(pending.address).toString()}</code></p>
             <p className="muted">Check that your wallet shows exactly this address and amount. Amounts are in GRAM, the native coin of the TON network (formerly Toncoin), never a GRAM token or jetton. Unused gas is refunded. We never ask for your seed phrase.</p>
-            <div className="row"><button onClick={() => setPending(null)} className="ghost">Back</button><button onClick={confirm}>Continue in wallet</button></div>
+            <div className="row"><button onClick={() => setPending(null)} className="ghost">Back</button><button disabled={!!pending.item && !itemOk} onClick={confirm}>Continue in wallet</button></div>
         </div></div>
     );
     return { request, modal, status };
@@ -134,6 +148,90 @@ function StuckNfts({ me, items, send }: { me: Address | null; items: { c: Child;
     );
 }
 
+// ---------------- pick one of my NFTs ----------------
+/** Lists the connected wallet's NFTs so the seller taps one instead of pasting an
+ *  address. Only vetted collections are shown by default, since buyers in Pactly can
+ *  only buy those; the address box below stays for anything else. */
+function NftPicker({ me, value, onPick }: { me: string; value: string; onPick: (addr: string) => void }) {
+    const [list, setList] = useState<OwnedNft[] | null>(null);
+    const [failed, setFailed] = useState(false);
+    const [q, setQ] = useState('');
+    const [showMore, setShowMore] = useState(false);
+    // View settings are a per-device convenience: kept in localStorage when it works.
+    const saved = (() => { try { return JSON.parse(localStorage.getItem('pactly.picker') || '{}'); } catch { return {}; } })();
+    const [view, setView] = useState<'list' | 'tiles'>(saved.view === 'tiles' ? 'tiles' : 'list');
+    const [desc, setDesc] = useState<boolean>(saved.desc === true);
+    const [grp, setGrp] = useState<string>('all');   // 'all' or a collection key
+    useEffect(() => { try { localStorage.setItem('pactly.picker', JSON.stringify({ view, desc })); } catch { /* not available */ } }, [view, desc]);
+    useEffect(() => {
+        setList(null); setFailed(false);
+        if (!me) return;
+        let live = true;
+        ownedNfts(Address.parse(me)).then((l) => { if (live) setList(l); }).catch(() => { if (live) setFailed(true); });
+        return () => { live = false; };
+    }, [me]);
+    if (!me) return <p className="muted small">Connect your wallet to pick one of your items.</p>;
+    if (failed) return <p className="muted small">Could not load your items right now. Paste the NFT address below instead.</p>;
+    if (!list) return <p className="muted small">Loading your items…</p>;
+    const sel = (() => { try { return value ? Address.parse(value) : null; } catch { return null; } })();
+    const needle = q.trim().toLowerCase().replace(/^[@+]/, '');
+    const match = (n: OwnedNft) => !needle || n.name.toLowerCase().includes(needle) || n.group.label.toLowerCase().includes(needle);
+    const order = (a: OwnedNft, b: OwnedNft) => (desc ? -1 : 1) * a.name.localeCompare(b.name, undefined, { numeric: true });
+    // One group per collection: vetted ones first (tradeable), then the rest, largest first.
+    const groups = Array.from(list.reduce((m, n) => {
+        const g = m.get(n.group.key) ?? { ...n.group, count: 0 };
+        g.count++; m.set(n.group.key, g); return m;
+    }, new Map<string, { key: string; label: string; vetted: boolean; count: number }>()).values())
+        .sort((a, b) => Number(b.vetted) - Number(a.vetted) || b.count - a.count || a.label.localeCompare(b.label));
+    const vettedGroups = groups.filter((g) => g.vetted);
+    const otherGroups = groups.filter((g) => !g.vetted);
+    const visibleGroups = grp === 'all' ? groups.filter((g) => g.vetted || showMore) : groups.filter((g) => g.key === grp);
+    const item = (n: OwnedNft) => {
+        const on = !!sel && sel.equals(n.address);
+        return (
+            <button key={n.address.toString()} className={(view === 'tiles' ? 'tile' : 'pick') + (on ? ' on' : '')} onClick={() => onPick(n.address.toString())}>
+                <span className="pname">{n.name}</span>
+                <span className="small muted">{n.group.label}{n.group.vetted ? '' : ' · unverified'}</span>
+            </button>
+        );
+    };
+    const chip = (key: string, label: string, k: number, vetted = true) =>
+        <button key={key} className={'chip' + (grp === key ? ' on' : '') + (vetted ? '' : ' unv')} onClick={() => setGrp(key)}>{label} ({k})</button>;
+    const selected = list.find((n) => sel && sel.equals(n.address));
+    return (
+        <div className="picker">
+            <div className="small muted">Your items, by collection. Tap one:</div>
+            <div className="row wrap">
+                {chip('all', 'All', list.filter((n) => n.group.vetted || showMore).length)}
+                {vettedGroups.map((g) => chip(g.key, g.label, g.count))}
+                {otherGroups.length > 0 && <button className="link small" onClick={() => setShowMore(!showMore)}>{showMore ? 'Fewer' : `+ ${otherGroups.length} more collections`}</button>}
+            </div>
+            {showMore && otherGroups.length > 0 && (
+                <div className="row wrap">{otherGroups.map((g) => chip(g.key, g.label, g.count, false))}</div>
+            )}
+            <div className="row">
+                {list.length > 8 ? <input placeholder="Search, e.g. @name" value={q} onChange={(e) => setQ(e.target.value)} /> : <span />}
+                <button className="ghost small" title="Sort order" onClick={() => setDesc(!desc)}>{desc ? 'Z→A' : 'A→Z'}</button>
+                <button className="ghost small" title="Layout" onClick={() => setView(view === 'list' ? 'tiles' : 'list')}>{view === 'list' ? 'Tiles' : 'List'}</button>
+            </div>
+            <div className="pickscroll">
+                {visibleGroups.map((g) => {
+                    const items = list.filter((n) => n.group.key === g.key && match(n)).sort(order);
+                    if (!items.length) return null;
+                    return (
+                        <div key={g.key}>
+                            <div className="grouphead">{g.label} <span className="muted small">({items.length}){g.vetted ? '' : ' · unverified, buyers in Pactly cannot buy these yet'}</span></div>
+                            <div className={'picklist' + (view === 'tiles' ? ' tiles' : '')}>{items.map(item)}</div>
+                        </div>
+                    );
+                })}
+                {visibleGroups.every((g) => !list.some((n) => n.group.key === g.key && match(n))) && <p className="muted small">Nothing matches.</p>}
+            </div>
+            {selected && !selected.group.vetted && <div className="warn small">This item is from an unverified collection. You can list it, but buyers in Pactly cannot buy it yet.</div>}
+        </div>
+    );
+}
+
 // ---------------- sell ----------------
 function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState }[]; send: (m: TxMessage) => void }) {
     const [nftS, setNft] = useState('');
@@ -152,14 +250,15 @@ function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState
         if (!info.owner.equals(meA)) return setErr('This wallet does not own that NFT.');
         let p: bigint;
         const pp = parsePrice(price); if (typeof pp === 'string') return setErr(pp); p = pp;
-        send(txCreateSale(nft, info.collection, p));
+        send({ ...txCreateSale(nft, info.collection, p), item: await describeNft(nft) });
     };
 
     return (
         <div>
             <h3>List an item for sale</h3>
             <p className="muted">Step 1 creates your listing contract. Step 2 locks your NFT in it; the listing goes live once it arrives. Cancel at any time before a sale.</p>
-            <input placeholder="NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
+            <NftPicker me={me} value={nftS} onPick={setNft} />
+            <input placeholder="or paste an NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
             <input placeholder="Price in GRAM" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
             <button disabled={!me} onClick={step1}>Step 1: create listing</button>
             {err && <div className="warn">{err}</div>}
@@ -168,7 +267,7 @@ function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState
                 <div className="card" key={i.c.address.toString()}>
                     <div>{ton(i.st.s.price)} GRAM · item {short(i.st.s.cfg.nft)}</div>
                     <div className="row">
-                        <button onClick={() => send(txNftTo(i.st.s.cfg.nft, meA!, i.c.address, 'sale'))}>Lock NFT and go live</button>
+                        <button onClick={async () => send(await txNftToChecked(i.st.s.cfg.nft, meA!, i.c.address, 'sale'))}>Lock NFT and go live</button>
                         <button className="ghost" onClick={() => send(txCancelSale(i.c.address))}>Cancel</button>
                     </div>
                 </div>
@@ -232,7 +331,7 @@ function AcceptOffer({ nft, me, offer, send }: { nft: Address; me: Address; offe
     const [owns, setOwns] = useState(false);
     useEffect(() => { nftData(nft).then((d) => setOwns(!!d && d.owner.equals(me))); }, [nft.toString(), me.toString()]);
     if (!owns) return null;
-    return <button onClick={() => send({ ...txNftTo(nft, me, offer, 'sale'), summary: 'Accept this offer: your NFT goes to the buyer and you are paid in the same transaction. If the offer was withdrawn or expired, the NFT comes straight back.' })}>Accept offer</button>;
+    return <button onClick={async () => send({ ...(await txNftToChecked(nft, me, offer, 'sale')), summary: 'Accept this offer: your NFT goes to the buyer and you are paid in the same transaction. If the offer was withdrawn or expired, the NFT comes straight back.' })}>Accept offer</button>;
 }
 
 // ---------------- OTC deals ----------------
@@ -255,7 +354,7 @@ function Deals({ me, items, send, linked }: { me: string; items: { c: Child; st:
         if (!info.owner.equals(meA)) return setErr('This wallet does not own that NFT.');
         let p: bigint;
         const pp = parsePrice(price); if (typeof pp === 'string') return setErr(pp); p = pp;
-        send(txCreateDeal(buyer, nft, info.collection, p, BigInt(hours)));
+        send({ ...txCreateDeal(buyer, nft, info.collection, p, BigInt(hours)), item: await describeNft(nft) });
     };
 
     return (
@@ -263,7 +362,8 @@ function Deals({ me, items, send, linked }: { me: string; items: { c: Child; st:
             <h3>Private escrow deal</h3>
             <p className="muted">For a price you agreed in chat. Both sides deposit; the swap happens automatically when both are in. After the deadline every deposit goes back to its owner. Fee 1.5% (min 0.5 GRAM), only if the deal completes.</p>
             <input placeholder="Buyer's wallet address" value={buyerS} onChange={(e) => setBuyer(e.target.value)} />
-            <input placeholder="NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
+            <NftPicker me={me} value={nftS} onPick={setNft} />
+            <input placeholder="or paste an NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
             <input placeholder="Price in GRAM" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
             <select value={hours} onChange={(e) => setHours(e.target.value)}>
                 <option value="24">Deadline 24 hours</option><option value="48">Deadline 48 hours</option><option value="72">Deadline 72 hours</option>
@@ -307,7 +407,7 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
             {!s.closed && isBuyer && !expired && !s.buyerPaid && !payReady && <div className="small muted">{!v ? 'Checking the item…' : !v.ok ? 'Paying is disabled: this item could not be verified.' : 'You can pay once the seller has locked the NFT in this contract.'}</div>}
             {!s.closed && (
                 <div className="row wrap">
-                    {isSeller && !expired && !s.sellerDeposited && <button onClick={() => send(txNftTo(s.cfg.nft, me!, addr, 'deal'))}>Deposit NFT</button>}
+                    {isSeller && !expired && !s.sellerDeposited && <button onClick={async () => send(await txNftToChecked(s.cfg.nft, me!, addr, 'deal'))}>Deposit NFT</button>}
                     {isBuyer && !expired && !s.buyerCommitted && <button className="ghost" onClick={() => send(txDealCommit(addr))}>Commit (0.1 GRAM)</button>}
                     {isBuyer && !expired && !s.buyerPaid && <button disabled={!payReady} onClick={() => send(txDealPay(addr, s.cfg.price, s.buyerCommitted))}>Pay {ton(s.cfg.price)} GRAM</button>}
                     {(isSeller || isBuyer) && !expired && <button className="ghost" onClick={() => send(txDealClose(addr, false))}>Cancel deal</button>}

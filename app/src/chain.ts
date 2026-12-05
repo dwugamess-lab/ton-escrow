@@ -1,6 +1,6 @@
 import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuilder } from '@ton/core';
 import { TonClient } from '@ton/ton';
-import { ENDPOINT, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
+import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
@@ -122,6 +122,69 @@ export async function nftData(nft: Address): Promise<NftInfo | null> {
     }
 }
 
+// ---------- the connected wallet's NFTs (for the Sell / Deal pickers) ----------
+/** group: one per collection. key is the collection address (or 'none'); label is our
+ *  vetted name, else the collection's own name marked unverified (metadata is untrusted). */
+export type OwnedNft = { address: Address; collection: Address | null; name: string; collectionName: string | null; group: { key: string; label: string; vetted: boolean } };
+
+/** A display name for an item. Names in metadata are written by whoever made the
+ *  collection, so they are shown only as a label: what is traded is always the
+ *  item's address, and the collection's vetted status comes from our own list. */
+function nftLabel(n: any, meta: any): string {
+    const uri: string = n?.content?.uri ?? '';
+    const u = uri.match(/\/username\/([a-z0-9_]{1,64})\.json$/i);
+    if (u) return '@' + u[1];
+    const num = uri.match(/\/number\/(\d{4,20})\.json$/);
+    if (num) return '+' + num[1];
+    const name = meta?.token_info?.[0]?.name ?? n?.content?.name;
+    if (typeof name === 'string' && name.trim()) return name.trim().slice(0, 60);
+    return 'Item #' + String(n?.index ?? '?');
+}
+
+/** NFTs the wallet owns right now, from toncenter's indexer, vetted collections first.
+ *  Read-only and best effort: a failed lookup just leaves the address box. */
+export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> {
+    const out: OwnedNft[] = [];
+    const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
+    for (let offset = 0; offset < max; offset += 100) {
+        const url = `${INDEX_API}/nft/items?owner_address=${encodeURIComponent(owner.toRawString())}&limit=100&offset=${offset}`;
+        const r = await fetch(url, { headers });
+        if (!r.ok) throw new Error('lookup failed');
+        const j = await r.json();
+        const items: any[] = j.nft_items ?? [];
+        for (const n of items) {
+            try {
+                const address = Address.parse(n.address);
+                const collection = n.collection_address ? Address.parse(n.collection_address) : null;
+                const collectionName = collection ? knownCollectionName(collection) : null;
+                const name = nftLabel(n, j.metadata?.[n.address]);
+                const own = collection ? j.metadata?.[n.collection_address]?.token_info?.[0]?.name : null;
+                const ownName = typeof own === 'string' && own.trim() ? own.trim().slice(0, 40) : (collection ? 'Collection ' + collection.toString().slice(-6) : 'No collection');
+                const group = { key: collection ? collection.toRawString() : 'none', label: collectionName ?? ownName, vetted: !!collectionName };
+                out.push({ address, collection, name, collectionName, group });
+            } catch { /* skip malformed entries */ }
+        }
+        if (items.length < 100) break;
+        if (!TONCENTER_KEY) await new Promise((z) => setTimeout(z, 1100));   // free tier: 1 request per second
+    }
+    out.sort((a, b) => Number(!!b.collectionName) - Number(!!a.collectionName) || a.name.localeCompare(b.name));
+    return out;
+}
+
+/** Display details of one NFT for the confirmation screen (best effort). */
+export async function describeNft(nft: Address): Promise<TxItem> {
+    let name = 'NFT';
+    try {
+        const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
+        const j = await (await fetch(`${INDEX_API}/nft/items?address=${encodeURIComponent(nft.toRawString())}&limit=1`, { headers })).json();
+        const n = j.nft_items?.[0];
+        if (n) name = nftLabel(n, j.metadata?.[n.address]);
+    } catch { /* keep the generic name */ }
+    const info = await nftData(nft);
+    const collection = info?.collection ? (knownCollectionName(info.collection) ?? 'Unverified collection') : 'Unknown collection';
+    return { name, collection, address: nft.toString() };
+}
+
 /** True if the collection itself confirms this NFT is one of its items. */
 export async function nftBelongsTo(nft: Address, info: NftInfo): Promise<boolean> {
     if (!info.collection) return false;
@@ -180,7 +243,10 @@ export async function verifyItem(t: ItemTerms): Promise<Verification> {
 }
 
 // ---------- transaction builders (TON Connect messages) ----------
-export interface TxMessage { address: string; amount: string; payload?: string; stateInit?: string; summary: string; }
+/** item: the NFT this action concerns. The confirmation screen shows it and asks the
+ *  user to tick that it is the right one before the wallet opens. */
+export interface TxItem { name: string; collection: string; address: string }
+export interface TxMessage { address: string; amount: string; payload?: string; stateInit?: string; summary: string; item?: TxItem }
 const b64 = (c: Cell) => c.toBoc().toString('base64');
 const qid = () => BigInt(Date.now());
 const tonStr = (n: bigint) => `${fromNano(n)} GRAM`;
@@ -203,6 +269,33 @@ export function txNftTo(nft: Address, owner: Address, to: Address, kind: 'sale' 
         address: nft.toString(), amount: toNano(kind === 'sale' ? GAS.nftIntoSale : GAS.nftIntoDeal).toString(), payload: b64(body),
         summary: `Lock your NFT in the ${kind === 'sale' ? 'listing' : 'escrow'} contract ${short(to)}. Only you can cancel and get it back${kind === 'deal' ? ' (or it returns automatically after the deadline)' : ''}.`,
     };
+}
+
+/** Telegram's username/number NFTs (Telemint) refuse any transfer that would leave
+ *  the item holding less than 1 GRAM (error 206, "not enough funds"). Items minted
+ *  with less, or worn down by storage fees, need a top-up sent with the transfer;
+ *  it stays inside the NFT and moves with it to the next owner. Detected by the
+ *  Telemint-only getter, capped at 1 GRAM, and shown on the confirmation screen. */
+export const TELEMINT_MIN_BALANCE = toNano('1');
+export async function telemintTopUp(nft: Address): Promise<bigint> {
+    try {
+        await client.runMethod(nft, 'get_telemint_token_name');
+    } catch {
+        return 0n;   // not a Telemint item: standard NFTs need no top-up
+    }
+    const bal = await client.getBalance(nft);
+    if (bal >= TELEMINT_MIN_BALANCE + toNano('0.01')) return 0n;
+    const need = TELEMINT_MIN_BALANCE - bal + toNano('0.02');   // margin for fees between now and delivery
+    return need > TELEMINT_MIN_BALANCE ? TELEMINT_MIN_BALANCE : need;
+}
+
+/** txNftTo plus any Telemint top-up the item needs. Use this for every deposit. */
+export async function txNftToChecked(nft: Address, owner: Address, to: Address, kind: 'sale' | 'deal'): Promise<TxMessage> {
+    const [extra, item] = await Promise.all([telemintTopUp(nft), describeNft(nft)]);
+    const m = { ...txNftTo(nft, owner, to, kind), item };
+    if (extra === 0n) return m;
+    return { ...m, amount: (BigInt(m.amount) + extra).toString(),
+        summary: m.summary + ` Includes ${tonStr(extra)} that Telegram requires this username/number NFT to hold (at least 1 GRAM); it stays inside the NFT and goes with it to the new owner.` };
 }
 
 export function txBuy(sale: Address, price: bigint): TxMessage {
@@ -298,8 +391,9 @@ const COINS_MAX = (1n << 120n) - 1n;   // largest amount a contract field can ho
 /** Parse an amount typed by the user. Plain digits and a dot only (no minus,
  *  exponent or locale comma), at most 9 decimals, within the coins range. */
 export function parseGram(s: string): bigint | string {
-    const t = s.trim();
+    let t = s.trim();
     if (/,/.test(t)) return 'Use a dot for decimals, e.g. 1.5';
+    if (/^\.\d/.test(t)) t = '0' + t;   // accept ".2" as 0.2
     if (!/^\d{1,15}(\.\d{1,9})?$/.test(t)) return 'Enter an amount in GRAM, e.g. 12.5';
     const v = toNano(t);
     return v > COINS_MAX ? 'That amount is too large.' : v;
