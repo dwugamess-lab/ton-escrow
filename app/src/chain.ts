@@ -164,6 +164,20 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
     return out;
 }
 
+/** Display details of one NFT for the confirmation screen (best effort). */
+export async function describeNft(nft: Address): Promise<TxItem> {
+    let name = 'NFT';
+    try {
+        const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
+        const j = await (await fetch(`${INDEX_API}/nft/items?address=${encodeURIComponent(nft.toRawString())}&limit=1`, { headers })).json();
+        const n = j.nft_items?.[0];
+        if (n) name = nftLabel(n, j.metadata?.[n.address]);
+    } catch { /* keep the generic name */ }
+    const info = await nftData(nft);
+    const collection = info?.collection ? (knownCollectionName(info.collection) ?? 'Unverified collection') : 'Unknown collection';
+    return { name, collection, address: nft.toString() };
+}
+
 /** True if the collection itself confirms this NFT is one of its items. */
 export async function nftBelongsTo(nft: Address, info: NftInfo): Promise<boolean> {
     if (!info.collection) return false;
@@ -222,7 +236,10 @@ export async function verifyItem(t: ItemTerms): Promise<Verification> {
 }
 
 // ---------- transaction builders (TON Connect messages) ----------
-export interface TxMessage { address: string; amount: string; payload?: string; stateInit?: string; summary: string; }
+/** item: the NFT this action concerns. The confirmation screen shows it and asks the
+ *  user to tick that it is the right one before the wallet opens. */
+export interface TxItem { name: string; collection: string; address: string }
+export interface TxMessage { address: string; amount: string; payload?: string; stateInit?: string; summary: string; item?: TxItem }
 const b64 = (c: Cell) => c.toBoc().toString('base64');
 const qid = () => BigInt(Date.now());
 const tonStr = (n: bigint) => `${fromNano(n)} GRAM`;
@@ -267,8 +284,8 @@ export async function telemintTopUp(nft: Address): Promise<bigint> {
 
 /** txNftTo plus any Telemint top-up the item needs. Use this for every deposit. */
 export async function txNftToChecked(nft: Address, owner: Address, to: Address, kind: 'sale' | 'deal'): Promise<TxMessage> {
-    const m = txNftTo(nft, owner, to, kind);
-    const extra = await telemintTopUp(nft);
+    const [extra, item] = await Promise.all([telemintTopUp(nft), describeNft(nft)]);
+    const m = { ...txNftTo(nft, owner, to, kind), item };
     if (extra === 0n) return m;
     return { ...m, amount: (BigInt(m.amount) + extra).toString(),
         summary: m.summary + ` Includes ${tonStr(extra)} that Telegram requires this username/number NFT to hold (at least 1 GRAM); it stays inside the NFT and goes with it to the new owner.` };

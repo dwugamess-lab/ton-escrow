@@ -6,7 +6,7 @@ import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
     txCreateSale, txNftToChecked, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
     short, ton, pct,
-    ownedNfts, OwnedNft,
+    ownedNfts, OwnedNft, describeNft,
 } from './chain';
 
 type Tab = 'market' | 'sell' | 'offers' | 'deals';
@@ -31,8 +31,9 @@ function startParamDeal(): string | null {
 function useSender() {
     const [tc] = useTonConnectUI();
     const [pending, setPending] = useState<TxMessage | null>(null);
+    const [itemOk, setItemOk] = useState(false);
     const [status, setStatus] = useState<string>('');
-    const request = (m: TxMessage) => { setStatus(''); setPending(m); };
+    const request = (m: TxMessage) => { setStatus(''); setItemOk(false); setPending(m); };
     const confirm = async () => {
         if (!pending) return;
         const m = pending;
@@ -47,13 +48,25 @@ function useSender() {
     const modal = pending && (
         <div className="modal"><div className="sheet">
             <h3>Check before you sign</h3>
+            {pending.item && (
+                <div className="note itemcheck">
+                    <div className="small muted">Is this the right item?</div>
+                    <div className="itemname">{pending.item.name}</div>
+                    <div className="small">{pending.item.collection}</div>
+                    <code className="addr">{pending.item.address}</code>
+                    <label className="row small" style={{ justifyContent: 'flex-start' }}>
+                        <input type="checkbox" style={{ width: 'auto' }} checked={itemOk} onChange={(e) => setItemOk(e.target.checked)} />
+                        Yes, this is the item I mean
+                    </label>
+                </div>
+            )}
             <p>{pending.summary}</p>
             {/* Full address, never shortened: address-poisoning scams (2023-2025) rely on
                 look-alike addresses that share the first and last characters. */}
             <p className="muted">You will send {ton(BigInt(pending.amount))} GRAM to:</p>
             <p><code className="addr">{Address.parse(pending.address).toString()}</code></p>
             <p className="muted">Check that your wallet shows exactly this address and amount. Amounts are in GRAM, the native coin of the TON network (formerly Toncoin), never a GRAM token or jetton. Unused gas is refunded. We never ask for your seed phrase.</p>
-            <div className="row"><button onClick={() => setPending(null)} className="ghost">Back</button><button onClick={confirm}>Continue in wallet</button></div>
+            <div className="row"><button onClick={() => setPending(null)} className="ghost">Back</button><button disabled={!!pending.item && !itemOk} onClick={confirm}>Continue in wallet</button></div>
         </div></div>
     );
     return { request, modal, status };
@@ -199,7 +212,7 @@ function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState
         if (!info.owner.equals(meA)) return setErr('This wallet does not own that NFT.');
         let p: bigint;
         const pp = parsePrice(price); if (typeof pp === 'string') return setErr(pp); p = pp;
-        send(txCreateSale(nft, info.collection, p));
+        send({ ...txCreateSale(nft, info.collection, p), item: await describeNft(nft) });
     };
 
     return (
@@ -303,7 +316,7 @@ function Deals({ me, items, send, linked }: { me: string; items: { c: Child; st:
         if (!info.owner.equals(meA)) return setErr('This wallet does not own that NFT.');
         let p: bigint;
         const pp = parsePrice(price); if (typeof pp === 'string') return setErr(pp); p = pp;
-        send(txCreateDeal(buyer, nft, info.collection, p, BigInt(hours)));
+        send({ ...txCreateDeal(buyer, nft, info.collection, p, BigInt(hours)), item: await describeNft(nft) });
     };
 
     return (
