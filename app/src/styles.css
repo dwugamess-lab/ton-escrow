@@ -47,7 +47,10 @@ a { color: var(--accent); }
 footer { margin-top: 24px; }
 .addr { word-break: break-all; font-size: 0.85em; }
 .picker { margin: 6px 0; }
-.picklist { max-height: 260px; overflow-y: auto; margin: 4px 0; }
+.picklist { margin: 4px 0; }
+.pickscroll { max-height: 340px; overflow-y: auto; margin: 4px 0; }
+.grouphead { font-weight: 700; margin: 10px 0 2px; }
+button.chip.unv { border: 1px dashed var(--muted); }
 button.pick { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; background: var(--card); color: var(--text); font-weight: 500; text-align: left; margin: 3px 0; }
 button.pick.on { outline: 2px solid var(--accent); }
 .itemcheck { border: 1px solid var(--warn); }
