@@ -4,7 +4,7 @@ import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui
 import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, EXPLORER, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
-    txCreateSale, txNftTo, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
+    txCreateSale, txNftToChecked, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
     short, ton, pct,
 } from './chain';
 
@@ -168,7 +168,7 @@ function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState
                 <div className="card" key={i.c.address.toString()}>
                     <div>{ton(i.st.s.price)} GRAM · item {short(i.st.s.cfg.nft)}</div>
                     <div className="row">
-                        <button onClick={() => send(txNftTo(i.st.s.cfg.nft, meA!, i.c.address, 'sale'))}>Lock NFT and go live</button>
+                        <button onClick={async () => send(await txNftToChecked(i.st.s.cfg.nft, meA!, i.c.address, 'sale'))}>Lock NFT and go live</button>
                         <button className="ghost" onClick={() => send(txCancelSale(i.c.address))}>Cancel</button>
                     </div>
                 </div>
@@ -232,7 +232,7 @@ function AcceptOffer({ nft, me, offer, send }: { nft: Address; me: Address; offe
     const [owns, setOwns] = useState(false);
     useEffect(() => { nftData(nft).then((d) => setOwns(!!d && d.owner.equals(me))); }, [nft.toString(), me.toString()]);
     if (!owns) return null;
-    return <button onClick={() => send({ ...txNftTo(nft, me, offer, 'sale'), summary: 'Accept this offer: your NFT goes to the buyer and you are paid in the same transaction. If the offer was withdrawn or expired, the NFT comes straight back.' })}>Accept offer</button>;
+    return <button onClick={async () => send({ ...(await txNftToChecked(nft, me, offer, 'sale')), summary: 'Accept this offer: your NFT goes to the buyer and you are paid in the same transaction. If the offer was withdrawn or expired, the NFT comes straight back.' })}>Accept offer</button>;
 }
 
 // ---------------- OTC deals ----------------
@@ -307,7 +307,7 @@ function DealCard({ addr, s, me, send }: { addr: Address; s: any; me: Address | 
             {!s.closed && isBuyer && !expired && !s.buyerPaid && !payReady && <div className="small muted">{!v ? 'Checking the item…' : !v.ok ? 'Paying is disabled: this item could not be verified.' : 'You can pay once the seller has locked the NFT in this contract.'}</div>}
             {!s.closed && (
                 <div className="row wrap">
-                    {isSeller && !expired && !s.sellerDeposited && <button onClick={() => send(txNftTo(s.cfg.nft, me!, addr, 'deal'))}>Deposit NFT</button>}
+                    {isSeller && !expired && !s.sellerDeposited && <button onClick={async () => send(await txNftToChecked(s.cfg.nft, me!, addr, 'deal'))}>Deposit NFT</button>}
                     {isBuyer && !expired && !s.buyerCommitted && <button className="ghost" onClick={() => send(txDealCommit(addr))}>Commit (0.1 GRAM)</button>}
                     {isBuyer && !expired && !s.buyerPaid && <button disabled={!payReady} onClick={() => send(txDealPay(addr, s.cfg.price, s.buyerCommitted))}>Pay {ton(s.cfg.price)} GRAM</button>}
                     {(isSeller || isBuyer) && !expired && <button className="ghost" onClick={() => send(txDealClose(addr, false))}>Cancel deal</button>}

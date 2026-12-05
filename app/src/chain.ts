@@ -205,6 +205,33 @@ export function txNftTo(nft: Address, owner: Address, to: Address, kind: 'sale' 
     };
 }
 
+/** Telegram's username/number NFTs (Telemint) refuse any transfer that would leave
+ *  the item holding less than 1 GRAM (error 206, "not enough funds"). Items minted
+ *  with less, or worn down by storage fees, need a top-up sent with the transfer;
+ *  it stays inside the NFT and moves with it to the next owner. Detected by the
+ *  Telemint-only getter, capped at 1 GRAM, and shown on the confirmation screen. */
+export const TELEMINT_MIN_BALANCE = toNano('1');
+export async function telemintTopUp(nft: Address): Promise<bigint> {
+    try {
+        await client.runMethod(nft, 'get_telemint_token_name');
+    } catch {
+        return 0n;   // not a Telemint item: standard NFTs need no top-up
+    }
+    const bal = await client.getBalance(nft);
+    if (bal >= TELEMINT_MIN_BALANCE + toNano('0.01')) return 0n;
+    const need = TELEMINT_MIN_BALANCE - bal + toNano('0.02');   // margin for fees between now and delivery
+    return need > TELEMINT_MIN_BALANCE ? TELEMINT_MIN_BALANCE : need;
+}
+
+/** txNftTo plus any Telemint top-up the item needs. Use this for every deposit. */
+export async function txNftToChecked(nft: Address, owner: Address, to: Address, kind: 'sale' | 'deal'): Promise<TxMessage> {
+    const m = txNftTo(nft, owner, to, kind);
+    const extra = await telemintTopUp(nft);
+    if (extra === 0n) return m;
+    return { ...m, amount: (BigInt(m.amount) + extra).toString(),
+        summary: m.summary + ` Includes ${tonStr(extra)} that Telegram requires this username/number NFT to hold (at least 1 GRAM); it stays inside the NFT and goes with it to the new owner.` };
+}
+
 export function txBuy(sale: Address, price: bigint): TxMessage {
     const body = beginCell().store(storeBuy({ $$type: 'Buy', queryId: qid(), expectedPrice: price })).endCell();
     return { address: sale.toString(), amount: (price + toNano(GAS.buyExtra)).toString(), payload: b64(body), summary: `Buy for exactly ${tonStr(price)}. If the price changed or someone bought first, your GRAM comes back automatically.` };
@@ -298,8 +325,9 @@ const COINS_MAX = (1n << 120n) - 1n;   // largest amount a contract field can ho
 /** Parse an amount typed by the user. Plain digits and a dot only (no minus,
  *  exponent or locale comma), at most 9 decimals, within the coins range. */
 export function parseGram(s: string): bigint | string {
-    const t = s.trim();
+    let t = s.trim();
     if (/,/.test(t)) return 'Use a dot for decimals, e.g. 1.5';
+    if (/^\.\d/.test(t)) t = '0' + t;   // accept ".2" as 0.2
     if (!/^\d{1,15}(\.\d{1,9})?$/.test(t)) return 'Enter an amount in GRAM, e.g. 12.5';
     const v = toNano(t);
     return v > COINS_MAX ? 'That amount is too large.' : v;
