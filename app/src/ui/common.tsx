@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react';
+import { Address } from '@ton/core';
+import { useTonConnectUI } from '@tonconnect/ui-react';
+import { CHAIN_ID } from '../config';
+import { AnyState, Child, TxMessage, Verification, checkDelivery, nftNames, short, ton } from '../chain';
+import { classifySendError } from '../errors';
+import { haptic } from '../tg';
+
+export type Item = { c: Child; st: AnyState };
+export type Send = (m: TxMessage) => void;
+
+// ---------- names ----------
+/** Display names (@name, +888…) for a set of NFT addresses, loaded in the background. */
+export function useNames(addrs: Address[]): Map<string, string> {
+    const [names, setNames] = useState<Map<string, string>>(new Map());
+    const key = addrs.map((a) => a.toRawString()).sort().join(',');
+    useEffect(() => {
+        if (!addrs.length) return;
+        let live = true;
+        nftNames(addrs).then((m) => { if (live) setNames(m); });
+        return () => { live = false; };
+    }, [key]);
+    return names;
+}
+export const nameOf = (names: Map<string, string>, nft: Address) => names.get(nft.toRawString()) ?? `Item ${short(nft)}`;
+
+export function Monogram({ name, size = 40 }: { name: string; size?: number }) {
+    const ch = name.startsWith('@') ? '@' : name.startsWith('+') ? '+' : (name.replace(/^Item /, '')[0] ?? '?').toUpperCase();
+    const cls = ch === '+' ? 'mono num' : 'mono';
+    return <span className={cls} style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">{ch}</span>;
+}
+
+export function TrustLabel({ v }: { v: Verification | null | undefined }) {
+    if (!v) return <span className="small muted">checking…</span>;
+    if (v.ok) return <span className="small ok">✓ Pactly-verified · {v.label}</span>;
+    return <span className="small warnc">Unverified · {v.label}</span>;
+}
+
+export function ago(sec?: number): string {
+    if (!sec) return '';
+    const d = Math.max(0, Math.floor(Date.now() / 1000) - sec);
+    if (d < 60) return 'just now';
+    if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+    if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+    const days = Math.floor(d / 86400);
+    return days === 1 ? '1 day ago' : `${days} days ago`;
+}
+
+// ---------- the pre-sign sheet ----------
+function AddrBlock({ title, explain, tag, addr }: { title: string; explain: string; tag: string; addr: string }) {
+    return (
+        <div className="addrblock">
+            <div className="row"><b className="small">{title}</b><span className="tag">{tag}</span></div>
+            <div className="small muted2">{explain}</div>
+            {/* Full address, never shortened: look-alike address scams match only the ends. */}
+            <code className="addr">{addr}</code>
+        </div>
+    );
+}
+
+export function ConfirmSheet({ m, onBack, onGo }: { m: TxMessage; onBack: () => void; onGo: () => void }) {
+    const [ack, setAck] = useState(false);
+    const unverified = !!m.item && /unverified|unknown/i.test(m.item.collection);
+    const [ack2, setAck2] = useState(false);
+    const needAck = !!m.ack;
+    const ready = (!needAck || ack) && (!unverified || ack2);
+    const dest = Address.parse(m.address).toString();
+    const lines = m.lines ?? [];
+    return (
+        <div className="modal" role="dialog" aria-modal="true" aria-label="Check before you sign">
+            <div className="sheet">
+                <div className="grab" />
+                <h2 className="h2">{m.plain ? 'Confirm' : 'Check before you sign'}</h2>
+                {m.item && (
+                    <div className={'card itemcard' + (m.itemRole?.tag === 'Your item' ? ' warnring' : '')}>
+                        <Monogram name={m.item.name} size={52} />
+                        <div><div className="itemname">{m.item.name}</div><div className={'small ' + (unverified ? 'warnc' : 'ok')}>{unverified ? 'Unverified collection' : `✓ Pactly-verified · ${m.item.collection}`}</div></div>
+                    </div>
+                )}
+                <p className="small muted2">{m.summary}</p>
+                <div className="card table">
+                    {lines.map(([k, v]) => <div className="trow" key={k}><span>{k}</span><span>{v}</span></div>)}
+                    <div className="trow total"><b>You send now</b><b>{ton(BigInt(m.amount))} GRAM</b></div>
+                </div>
+                {!m.plain && <AddrBlock title={m.dest?.title ?? 'Sent to this address'} explain={m.dest?.explain ?? 'Your wallet shows this address. It must match every character.'} tag={m.dest?.tag ?? 'Goes to'} addr={dest} />}
+                {m.extra && <AddrBlock title={m.extra.title} explain={m.extra.explain} tag={m.extra.tag} addr={m.extra.addr} />}
+                {m.item && !m.plain && <AddrBlock title={m.itemRole?.title ?? m.item.name} explain={m.itemRole?.explain ?? 'The item itself (its ID on the TON network).'} tag={m.itemRole?.tag ?? 'Item'} addr={m.item.address} />}
+                {unverified && (
+                    <label className="ackrow"><input type="checkbox" checked={ack2} onChange={(e) => setAck2(e.target.checked)} />I understand Pactly has not checked this collection</label>
+                )}
+                {needAck && (
+                    <div className="warnbox">
+                        <div className="small">Scammers send look-alike addresses that match only the first and last characters. Compare every character.</div>
+                        <label className="ackrow"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />{m.ack}</label>
+                    </div>
+                )}
+                <button className="btn" disabled={!ready} onClick={onGo}>{m.action ?? 'Continue in wallet'}</button>
+                <button className="ghost" onClick={onBack}>Back</button>
+            </div>
+        </div>
+    );
+}
+
+// ---------- sending, with honest status ----------
+export type Status =
+    | { state: 'sent' | 'confirmed' | 'failed' | 'slow' | 'not_sent' | 'unknown'; title: string; text: string }
+    | null;
+
+/** request(m) opens the pre-sign sheet; after the wallet answers, the status card says
+ *  only what we know: not sent / sent and waiting / confirmed / refused / not sure. */
+export function useSend(me: string, onSettled: () => void) {
+    const [tc] = useTonConnectUI();
+    const [pending, setPending] = useState<TxMessage | null>(null);
+    const [status, setStatus] = useState<Status>(null);
+    const poll = useRef(0);
+    const request = (m: TxMessage) => { setStatus(null); setPending(m); haptic('light'); };
+    const go = async () => {
+        if (!pending) return;
+        const m = pending; setPending(null);
+        const sentAt = Math.floor(Date.now() / 1000);
+        try {
+            await tc.sendTransaction({ network: CHAIN_ID, validUntil: sentAt + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload, stateInit: m.stateInit }] });
+        } catch (e) {
+            const o = classifySendError(e);
+            setStatus(o); haptic(o.state === 'not_sent' ? 'warning' : 'error');
+            return;
+        }
+        setStatus({ state: 'sent', title: 'Sent. Waiting for the network to confirm…', text: 'Usually 5 to 15 seconds. You can leave this screen.' });
+        const id = ++poll.current;
+        let from: Address | null = null;
+        try { from = Address.parse(me); } catch { /* not connected? */ }
+        const dest = Address.parse(m.address);
+        for (let i = 0; i < 24 && id === poll.current; i++) {
+            await new Promise((z) => setTimeout(z, 4000));
+            if (!from) break;
+            const r = await checkDelivery(dest, from, sentAt);
+            if (r === 'ok') {
+                setStatus({ state: 'confirmed', title: m.done ?? 'Done', text: 'Confirmed on the network.' });
+                haptic('success'); onSettled(); return;
+            }
+            if (r === 'failed') {
+                setStatus({ state: 'failed', title: 'The contract refused this', text: 'It arrived but was not accepted, so your GRAM bounced back minus a small network fee. Nothing else changed. Check the details and try again.' });
+                haptic('error'); onSettled(); return;
+            }
+        }
+        if (id === poll.current) {
+            setStatus({ state: 'slow', title: 'Still waiting for the network', text: 'It was sent, but confirmation is taking longer than usual. Check My trades in a minute before trying again.' });
+            onSettled();
+        }
+    };
+    const sheet = pending && <ConfirmSheet m={pending} onBack={() => setPending(null)} onGo={go} />;
+    return { request, sheet, status, clearStatus: () => { poll.current++; setStatus(null); } };
+}
+
+export function StatusCard({ status, onClose, onMyTrades }: { status: Status; onClose: () => void; onMyTrades: () => void }) {
+    if (!status) return null;
+    const cls = { sent: 'st-blue', confirmed: 'st-green', failed: 'st-amber', slow: 'st-amber', not_sent: 'st-grey', unknown: 'st-amber' }[status.state];
+    return (
+        <div className={'status ' + cls} role="status" aria-live="polite">
+            <div className="row"><b>{status.title}</b><button className="x" aria-label="Close" onClick={onClose}>×</button></div>
+            <div className="small">{status.text}</div>
+            {(status.state === 'unknown' || status.state === 'slow') && <button className="ghost sm" onClick={onMyTrades}>Check My trades</button>}
+        </div>
+    );
+}
