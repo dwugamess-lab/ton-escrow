@@ -1,6 +1,6 @@
 import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuilder } from '@ton/core';
 import { TonClient } from '@ton/ton';
-import { ENDPOINT, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
+import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
@@ -120,6 +120,48 @@ export async function nftData(nft: Address): Promise<NftInfo | null> {
     } catch {
         return null;
     }
+}
+
+// ---------- the connected wallet's NFTs (for the Sell / Deal pickers) ----------
+export type OwnedNft = { address: Address; collection: Address | null; name: string; collectionName: string | null };
+
+/** A display name for an item. Names in metadata are written by whoever made the
+ *  collection, so they are shown only as a label: what is traded is always the
+ *  item's address, and the collection's vetted status comes from our own list. */
+function nftLabel(n: any, meta: any): string {
+    const uri: string = n?.content?.uri ?? '';
+    const u = uri.match(/\/username\/([a-z0-9_]{1,64})\.json$/i);
+    if (u) return '@' + u[1];
+    const num = uri.match(/\/number\/(\d{4,20})\.json$/);
+    if (num) return '+' + num[1];
+    const name = meta?.token_info?.[0]?.name ?? n?.content?.name;
+    if (typeof name === 'string' && name.trim()) return name.trim().slice(0, 60);
+    return 'Item #' + String(n?.index ?? '?');
+}
+
+/** NFTs the wallet owns right now, from toncenter's indexer, vetted collections first.
+ *  Read-only and best effort: a failed lookup just leaves the address box. */
+export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> {
+    const out: OwnedNft[] = [];
+    const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
+    for (let offset = 0; offset < max; offset += 100) {
+        const url = `${INDEX_API}/nft/items?owner_address=${encodeURIComponent(owner.toRawString())}&limit=100&offset=${offset}`;
+        const r = await fetch(url, { headers });
+        if (!r.ok) throw new Error('lookup failed');
+        const j = await r.json();
+        const items: any[] = j.nft_items ?? [];
+        for (const n of items) {
+            try {
+                const address = Address.parse(n.address);
+                const collection = n.collection_address ? Address.parse(n.collection_address) : null;
+                out.push({ address, collection, name: nftLabel(n, j.metadata?.[n.address]), collectionName: collection ? knownCollectionName(collection) : null });
+            } catch { /* skip malformed entries */ }
+        }
+        if (items.length < 100) break;
+        if (!TONCENTER_KEY) await new Promise((z) => setTimeout(z, 1100));   // free tier: 1 request per second
+    }
+    out.sort((a, b) => Number(!!b.collectionName) - Number(!!a.collectionName) || a.name.localeCompare(b.name));
+    return out;
 }
 
 /** True if the collection itself confirms this NFT is one of its items. */

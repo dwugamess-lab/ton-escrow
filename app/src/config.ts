@@ -17,6 +17,8 @@ export const MANIFEST_URL =
     (import.meta.env.VITE_MANIFEST_URL as string | undefined) ?? `${window.location.origin}${window.location.pathname}tonconnect-manifest.json`;
 export const ENDPOINT =
     NETWORK === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
+/** toncenter's indexer (v3): used only to list the NFTs a connected wallet owns. */
+export const INDEX_API = NETWORK === 'mainnet' ? 'https://toncenter.com/api/v3' : 'https://testnet.toncenter.com/api/v3';
 export const EXPLORER = NETWORK === 'mainnet' ? 'https://tonviewer.com' : 'https://testnet.tonviewer.com';
 
 // POLICY: only add collections whose items CANNOT be edited (no editor that can

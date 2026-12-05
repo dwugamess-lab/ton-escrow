@@ -6,6 +6,7 @@ import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
     txCreateSale, txNftToChecked, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
     short, ton, pct,
+    ownedNfts, OwnedNft,
 } from './chain';
 
 type Tab = 'market' | 'sell' | 'offers' | 'deals';
@@ -134,6 +135,52 @@ function StuckNfts({ me, items, send }: { me: Address | null; items: { c: Child;
     );
 }
 
+// ---------------- pick one of my NFTs ----------------
+/** Lists the connected wallet's NFTs so the seller taps one instead of pasting an
+ *  address. Only vetted collections are shown by default, since buyers in Pactly can
+ *  only buy those; the address box below stays for anything else. */
+function NftPicker({ me, value, onPick }: { me: string; value: string; onPick: (addr: string) => void }) {
+    const [list, setList] = useState<OwnedNft[] | null>(null);
+    const [failed, setFailed] = useState(false);
+    const [q, setQ] = useState('');
+    const [showOther, setShowOther] = useState(false);
+    useEffect(() => {
+        setList(null); setFailed(false);
+        if (!me) return;
+        let live = true;
+        ownedNfts(Address.parse(me)).then((l) => { if (live) setList(l); }).catch(() => { if (live) setFailed(true); });
+        return () => { live = false; };
+    }, [me]);
+    if (!me) return <p className="muted small">Connect your wallet to pick one of your items.</p>;
+    if (failed) return <p className="muted small">Could not load your items right now. Paste the NFT address below instead.</p>;
+    if (!list) return <p className="muted small">Loading your items…</p>;
+    const sel = (() => { try { return value ? Address.parse(value) : null; } catch { return null; } })();
+    const match = (n: OwnedNft) => !q || n.name.toLowerCase().includes(q.trim().toLowerCase().replace(/^@/, ''));
+    const vetted = list.filter((n) => n.collectionName && match(n));
+    const other = list.filter((n) => !n.collectionName && match(n));
+    const row = (n: OwnedNft) => {
+        const on = !!sel && sel.equals(n.address);
+        return (
+            <button key={n.address.toString()} className={'pick' + (on ? ' on' : '')} onClick={() => onPick(n.address.toString())}>
+                <span>{n.name}</span>
+                <span className="small muted">{n.collectionName ?? 'Unverified collection'}</span>
+            </button>
+        );
+    };
+    return (
+        <div className="picker">
+            <div className="small muted">Your items ({list.filter((n) => n.collectionName).length} tradeable in Pactly). Tap one:</div>
+            {list.length > 8 && <input placeholder="Search, e.g. @name" value={q} onChange={(e) => setQ(e.target.value)} />}
+            <div className="picklist">
+                {vetted.map(row)}
+                {!vetted.length && <p className="muted small">No items from collections Pactly supports{q ? ' match this search' : ''}.</p>}
+                {other.length > 0 && <button className="link small" onClick={() => setShowOther(!showOther)}>{showOther ? 'Hide' : 'Show'} {other.length} other items (buyers in Pactly cannot buy these)</button>}
+                {showOther && other.map(row)}
+            </div>
+        </div>
+    );
+}
+
 // ---------------- sell ----------------
 function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState }[]; send: (m: TxMessage) => void }) {
     const [nftS, setNft] = useState('');
@@ -159,7 +206,8 @@ function Sell({ me, items, send }: { me: string; items: { c: Child; st: AnyState
         <div>
             <h3>List an item for sale</h3>
             <p className="muted">Step 1 creates your listing contract. Step 2 locks your NFT in it; the listing goes live once it arrives. Cancel at any time before a sale.</p>
-            <input placeholder="NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
+            <NftPicker me={me} value={nftS} onPick={setNft} />
+            <input placeholder="or paste an NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
             <input placeholder="Price in GRAM" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
             <button disabled={!me} onClick={step1}>Step 1: create listing</button>
             {err && <div className="warn">{err}</div>}
@@ -263,7 +311,8 @@ function Deals({ me, items, send, linked }: { me: string; items: { c: Child; st:
             <h3>Private escrow deal</h3>
             <p className="muted">For a price you agreed in chat. Both sides deposit; the swap happens automatically when both are in. After the deadline every deposit goes back to its owner. Fee 1.5% (min 0.5 GRAM), only if the deal completes.</p>
             <input placeholder="Buyer's wallet address" value={buyerS} onChange={(e) => setBuyer(e.target.value)} />
-            <input placeholder="NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
+            <NftPicker me={me} value={nftS} onPick={setNft} />
+            <input placeholder="or paste an NFT item address" value={nftS} onChange={(e) => setNft(e.target.value)} />
             <input placeholder="Price in GRAM" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
             <select value={hours} onChange={(e) => setHours(e.target.value)}>
                 <option value="24">Deadline 24 hours</option><option value="48">Deadline 48 hours</option><option value="72">Deadline 72 hours</option>
