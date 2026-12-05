@@ -123,7 +123,8 @@ export async function nftData(nft: Address): Promise<NftInfo | null> {
 }
 
 // ---------- the connected wallet's NFTs (for the Sell / Deal pickers) ----------
-export type OwnedNft = { address: Address; collection: Address | null; name: string; collectionName: string | null };
+export type NftCategory = 'username' | 'number' | 'other';
+export type OwnedNft = { address: Address; collection: Address | null; name: string; collectionName: string | null; category: NftCategory };
 
 /** A display name for an item. Names in metadata are written by whoever made the
  *  collection, so they are shown only as a label: what is traded is always the
@@ -154,7 +155,11 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
             try {
                 const address = Address.parse(n.address);
                 const collection = n.collection_address ? Address.parse(n.collection_address) : null;
-                out.push({ address, collection, name: nftLabel(n, j.metadata?.[n.address]), collectionName: collection ? knownCollectionName(collection) : null });
+                const collectionName = collection ? knownCollectionName(collection) : null;
+                const name = nftLabel(n, j.metadata?.[n.address]);
+                // Category only for vetted collections: a scam collection can name its items "@something".
+                const category: NftCategory = collectionName && name.startsWith('@') ? 'username' : collectionName && name.startsWith('+') ? 'number' : 'other';
+                out.push({ address, collection, name, collectionName, category });
             } catch { /* skip malformed entries */ }
         }
         if (items.length < 100) break;

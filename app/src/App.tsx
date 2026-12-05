@@ -6,7 +6,7 @@ import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, verifyItem, AnyState, Child, TxMessage, Verification,
     txCreateSale, txNftToChecked, txBuy, txCancelSale, txCreateOffer, txCloseOffer, txCreateDeal, txDealCommit, txDealPay, txDealClose, txRetryDelivery, txPauseRegistry, txSetMaxPrice, registryConfig, parsePrice, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
     short, ton, pct,
-    ownedNfts, OwnedNft, describeNft,
+    ownedNfts, OwnedNft, NftCategory, describeNft,
 } from './chain';
 
 type Tab = 'market' | 'sell' | 'offers' | 'deals';
@@ -157,6 +157,12 @@ function NftPicker({ me, value, onPick }: { me: string; value: string; onPick: (
     const [failed, setFailed] = useState(false);
     const [q, setQ] = useState('');
     const [showOther, setShowOther] = useState(false);
+    // View settings are a per-device convenience: kept in localStorage when it works.
+    const saved = (() => { try { return JSON.parse(localStorage.getItem('pactly.picker') || '{}'); } catch { return {}; } })();
+    const [view, setView] = useState<'list' | 'tiles'>(saved.view === 'tiles' ? 'tiles' : 'list');
+    const [desc, setDesc] = useState<boolean>(saved.desc === true);
+    const [cat, setCat] = useState<'all' | NftCategory>('all');
+    useEffect(() => { try { localStorage.setItem('pactly.picker', JSON.stringify({ view, desc })); } catch { /* not available */ } }, [view, desc]);
     useEffect(() => {
         setList(null); setFailed(false);
         if (!me) return;
@@ -168,28 +174,43 @@ function NftPicker({ me, value, onPick }: { me: string; value: string; onPick: (
     if (failed) return <p className="muted small">Could not load your items right now. Paste the NFT address below instead.</p>;
     if (!list) return <p className="muted small">Loading your items…</p>;
     const sel = (() => { try { return value ? Address.parse(value) : null; } catch { return null; } })();
-    const match = (n: OwnedNft) => !q || n.name.toLowerCase().includes(q.trim().toLowerCase().replace(/^@/, ''));
-    const vetted = list.filter((n) => n.collectionName && match(n));
-    const other = list.filter((n) => !n.collectionName && match(n));
-    const row = (n: OwnedNft) => {
+    const needle = q.trim().toLowerCase().replace(/^[@+]/, '');
+    const match = (n: OwnedNft) => !needle || n.name.toLowerCase().includes(needle);
+    const order = (a: OwnedNft, b: OwnedNft) => (desc ? -1 : 1) * a.name.localeCompare(b.name, undefined, { numeric: true });
+    const tradeable = list.filter((n) => n.collectionName);
+    const count = (c: NftCategory) => tradeable.filter((n) => n.category === c).length;
+    const shown = tradeable.filter((n) => (cat === 'all' || n.category === cat) && match(n)).sort(order);
+    const other = list.filter((n) => !n.collectionName && match(n)).sort(order);
+    const catLabel: Record<NftCategory, string> = { username: 'Usernames', number: 'Numbers', other: 'Other' };
+    const item = (n: OwnedNft) => {
         const on = !!sel && sel.equals(n.address);
         return (
-            <button key={n.address.toString()} className={'pick' + (on ? ' on' : '')} onClick={() => onPick(n.address.toString())}>
-                <span>{n.name}</span>
+            <button key={n.address.toString()} className={(view === 'tiles' ? 'tile' : 'pick') + (on ? ' on' : '')} onClick={() => onPick(n.address.toString())}>
+                <span className="pname">{n.name}</span>
                 <span className="small muted">{n.collectionName ?? 'Unverified collection'}</span>
             </button>
         );
     };
+    const chip = (c: 'all' | NftCategory, label: string, k: number) =>
+        k > 0 || c === 'all' ? <button key={c} className={'chip' + (cat === c ? ' on' : '')} onClick={() => setCat(c)}>{label} ({k})</button> : null;
     return (
         <div className="picker">
-            <div className="small muted">Your items ({list.filter((n) => n.collectionName).length} tradeable in Pactly). Tap one:</div>
-            {list.length > 8 && <input placeholder="Search, e.g. @name" value={q} onChange={(e) => setQ(e.target.value)} />}
-            <div className="picklist">
-                {vetted.map(row)}
-                {!vetted.length && <p className="muted small">No items from collections Pactly supports{q ? ' match this search' : ''}.</p>}
-                {other.length > 0 && <button className="link small" onClick={() => setShowOther(!showOther)}>{showOther ? 'Hide' : 'Show'} {other.length} other items (buyers in Pactly cannot buy these)</button>}
-                {showOther && other.map(row)}
+            <div className="small muted">Your items ({tradeable.length} tradeable in Pactly). Tap one:</div>
+            <div className="row wrap">
+                {chip('all', 'All', tradeable.length)}
+                {(['username', 'number', 'other'] as NftCategory[]).map((c) => chip(c, catLabel[c], count(c)))}
             </div>
+            <div className="row">
+                {list.length > 8 ? <input placeholder="Search, e.g. @name" value={q} onChange={(e) => setQ(e.target.value)} /> : <span />}
+                <button className="ghost small" title="Sort order" onClick={() => setDesc(!desc)}>{desc ? 'Z→A' : 'A→Z'}</button>
+                <button className="ghost small" title="Layout" onClick={() => setView(view === 'list' ? 'tiles' : 'list')}>{view === 'list' ? 'Tiles' : 'List'}</button>
+            </div>
+            <div className={'picklist' + (view === 'tiles' ? ' tiles' : '')}>
+                {shown.map(item)}
+                {!shown.length && <p className="muted small">No items from collections Pactly supports{q || cat !== 'all' ? ' match this filter' : ''}.</p>}
+            </div>
+            {other.length > 0 && <button className="link small" onClick={() => setShowOther(!showOther)}>{showOther ? 'Hide' : 'Show'} {other.length} other items (buyers in Pactly cannot buy these)</button>}
+            {showOther && <div className={'picklist' + (view === 'tiles' ? ' tiles' : '')}>{other.map(item)}</div>}
         </div>
     );
 }
