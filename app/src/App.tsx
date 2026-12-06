@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Address, toNano, fromNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
 import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
@@ -273,7 +273,12 @@ function Main() {
     const closeTrust = () => { try { localStorage.setItem('pactly_beta_ack_v2', '1'); } catch { /* storage unavailable */ } setAck(true); setOverlay(null); };
     useEffect(() => { if (REGISTRY) registryConfig().then((c) => setLiveCap(c.maxPrice)).catch(() => {}); }, []);
 
+    const [updated, setUpdated] = useState(0);
+    const [refreshing, setRefreshing] = useState(false);
+    const busy = useRef(false);
     const reload = useCallback(async () => {
+        if (busy.current) return;
+        busy.current = true; setRefreshing(true);
         setError('');
         try {
             const children = await scanRegistry();
@@ -283,6 +288,7 @@ function Main() {
                 x.st && x.st.s.deployed && REGISTRY && x.st.s.registry.equals(REGISTRY)
                     && (await expectedAddress(x.st)).equals(x.c.address) ? x : null));
             setItems(genuine.filter((x): x is Item => !!x));
+            setUpdated(Date.now());
             const d = startParamDeal();
             const a = d ? parseAddr(d) : null;
             if (d && !a) setError('This deal link is broken. Ask the seller to send it again.');
@@ -294,11 +300,19 @@ function Main() {
             }
         } catch (e) {
             setError(loadErrorText(e));
-        } finally { setLoading(false); }
+        } finally { setLoading(false); setRefreshing(false); busy.current = false; }
     }, []);
     useEffect(() => { reload(); }, [reload]);
+    // Keep the Market current: every 30 s while the app is on screen, and at once when it comes back into view.
+    useEffect(() => {
+        const t = setInterval(() => { if (document.visibilityState === 'visible') reload(); }, 30000);
+        const onVis = () => { if (document.visibilityState === 'visible') reload(); };
+        document.addEventListener('visibilitychange', onVis);
+        return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
+    }, [reload]);
 
-    const { request: send, sheet, status, clearStatus } = useSend(me, () => { setTimeout(reload, 3000); });
+    // After a trade settles, read the chain again twice: the indexer can lag a few seconds behind.
+    const { request: send, sheet, status, clearStatus } = useSend(me, () => { setTimeout(reload, 3000); setTimeout(reload, 12000); });
     const nfts = useMemo(() => items.map((i) => i.st.s.cfg.nft).concat(linked ? [linked.st.s.cfg.nft] : []), [items, linked]);
     const names = useNames(nfts);
     const sales = useMemo(() => items.filter((i) => i.st.kind === 'sale' && i.st.s.active && !i.st.s.closed), [items]);
@@ -338,7 +352,7 @@ function Main() {
                         </div>
                     );
                 })}
-                <Market sales={sales} names={names} checks={checks} onOpen={(item) => setOverlay({ kind: 'item', item })} />
+                <Market sales={sales} names={names} checks={checks} onOpen={(item) => setOverlay({ kind: 'item', item })} updated={updated} refreshing={refreshing} onRefresh={reload} />
             </div>
         );
     }

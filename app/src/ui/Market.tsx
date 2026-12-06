@@ -23,7 +23,9 @@ export function useChecks(sales: Item[]) {
     return checks;
 }
 
-export function Market({ sales, names, checks, onOpen }: { sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void }) {
+export function Market({ sales, names, checks, onOpen, updated, refreshing, onRefresh }: { sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void; updated: number; refreshing: boolean; onRefresh: () => void }) {
+    const [, tick] = useState(0);
+    useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 15000); return () => clearInterval(t); }, []);
     const [cat, setCat] = useState<Cat>('all');
     const [sort, setSort] = useState<Sort>('new');
     const [q, setQ] = useState('');
@@ -63,6 +65,10 @@ export function Market({ sales, names, checks, onOpen }: { sales: Item[]; names:
                     <option value="new">Newest</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option>
                 </select>
             </div>
+            <div className="row small muted refreshrow">
+                <span className="grow">{refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
+                <button className="link" disabled={refreshing} onClick={onRefresh}>Refresh</button>
+            </div>
             {!shown.length && <p className="muted">{sales.length ? 'Nothing matches this search.' : 'No listings yet. Be the first: tap Sell below.'}</p>}
             {shown.map((i) => {
                 if (i.st.kind !== 'sale') return null;
@@ -89,6 +95,13 @@ export function ItemPage({ item, me, names, v, send, onBack }: { item: Item; me:
     const s = item.st.s; const n = nameOf(names, s.cfg.nft);
     const mine = !!me && s.cfg.seller.equals(Address.parse(me));
     const total = s.price + toNano(GAS.buyExtra);
+    const ended = !s.active || s.closed;
+    const boughtByMe = !!me && !!s.nftTo && s.nftTo.equals(Address.parse(me)) && !s.nftTo.equals(s.cfg.seller);
+    const endText = !s.closed
+        ? { t: 'Not for sale right now', d: 'The seller has not finished listing this item.' }
+        : s.nftTo && !s.nftTo.equals(s.cfg.seller)
+            ? { t: boughtByMe ? 'Sold to you' : 'Sold', d: boughtByMe ? `${n} has been sent to your wallet.` : `This item was bought by ${short(s.nftTo)}.` }
+            : { t: 'Listing cancelled', d: `The seller cancelled this listing and ${n} went back to them.` };
     const buy = () => send({
         ...txBuy(item.c.address, s.price),
         item: { name: n, collection: v?.ok ? v.label : 'Unverified collection', address: s.cfg.nft.toString() },
@@ -110,7 +123,7 @@ export function ItemPage({ item, me, names, v, send, onBack }: { item: Item; me:
                 <Monogram name={n} size={88} />
                 <h1 className="h1">{n}</h1>
                 <TrustLabel v={v} />
-                <div className="price">{ton(s.price)} GRAM</div>
+                <div className="price">{ended && s.closed && s.nftTo && !s.nftTo.equals(s.cfg.seller) ? 'Sold for ' : ''}{ton(s.price)} GRAM</div>
                 <div className="small muted">Pactly fee {Number(s.cfg.feeBps) / 100}%{s.cfg.royaltyBps > 0n ? ` · royalty ${Number(s.cfg.royaltyBps) / 100}%` : ''}</div>
             </div>
             <div className="card table">
@@ -120,7 +133,9 @@ export function ItemPage({ item, me, names, v, send, onBack }: { item: Item; me:
             </div>
             <div><div className="lbl">Item address (full)</div><code className="addr">{s.cfg.nft.toString()}</code></div>
             <a href={`${EXPLORER}/${s.cfg.nft.toString()}`} target="_blank" rel="noreferrer">View on Tonviewer</a>
-            {mine ? (
+            {ended ? (
+                <div className="card ended"><b>{endText.t}</b><div className="small muted">{endText.d}</div></div>
+            ) : mine ? (
                 <div className="stack">
                     <div className="row"><input inputMode="decimal" placeholder="New price in GRAM" value={newPrice} onChange={(e) => setNewPrice(e.target.value)} /><button className="ghost" onClick={change}>Change price</button></div>
                     {err && <div className="warnc small">{err}</div>}

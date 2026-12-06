@@ -131,3 +131,8 @@ header.top { position: sticky; top: 0; z-index: 5; background: var(--bg); paddin
 header { justify-content: space-between; margin-bottom: 8px; }
 .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--muted); }
 .app > button:not(.link), .note button:not(.link) { border: 0; border-radius: 10px; padding: 10px 14px; background: var(--accent); color: var(--accent-text); font-weight: 600; margin: 4px 0; }
+
+/* Market refresh line and ended-listing card */
+.refreshrow { align-items: center; min-height: 24px; }
+.refreshrow .link { min-height: 32px; }
+.card.ended { display: flex; flex-direction: column; gap: 4px; padding: 14px; text-align: center; }
