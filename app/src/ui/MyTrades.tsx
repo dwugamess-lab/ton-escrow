@@ -5,7 +5,9 @@ import { Verification, nftData, ton, short, txCloseOffer, txDealClose, txDealCom
 import { Item, Monogram, Send, ago, nameOf } from './common';
 import { cancelListingMsg, lockMsg } from './Sell';
 
-type Row = { key: string; seg: 'listings' | 'offers' | 'deals'; item: Item; title: string; badge: string; tone: 'amber' | 'green' | 'blue' | 'grey'; text: string; actions: JSX.Element[]; action: boolean };
+type Row = { key: string; seg: 'listings' | 'offers' | 'deals' | 'history'; item: Item; title: string; badge: string; tone: 'amber' | 'green' | 'blue' | 'grey'; text: string; actions: JSX.Element[]; action: boolean;
+    /** History only: which way the GRAM went in a completed trade. */
+    flow?: 'bought' | 'sold' };
 
 /** Everything the connected wallet is part of, with the one next action per row. */
 export function useMyTrades(me: string, items: Item[], linked: Item | null, names: Map<string, string>, send: Send) {
@@ -26,6 +28,7 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
 
     const rows: Row[] = [];
     if (!meA) return { rows, needs: 0 };
+    const when = (i: Item) => (i.c.createdAt ? ` · started ${ago(i.c.createdAt)}` : '');
     const all = linked && !items.find((i) => i.c.address.equals(linked.c.address)) ? [linked, ...items] : items;
     for (const i of all) {
         const k = i.c.address.toString();
@@ -37,7 +40,11 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
         }
         if (i.st.kind === 'sale') {
             const s = i.st.s;
-            if (!s.cfg.seller.equals(meA)) continue;
+            if (!s.cfg.seller.equals(meA)) {
+                if (s.closed && s.nftTo && s.nftTo.equals(meA)) rows.push({ key: k, seg: 'history', item: i, title: n, badge: 'Bought', tone: 'grey', action: false, flow: 'bought',
+                    text: `You paid ${ton(s.price)} GRAM · from ${short(s.cfg.seller)}${when(i)}`, actions: [] });
+                continue;
+            }
             if (!s.closed && !s.active) rows.push({ key: k, seg: 'listings', item: i, title: n, badge: 'Half done', tone: 'amber', action: true,
                 text: `Listing created at ${ton(s.price)} GRAM. Lock the item to go live.`,
                 actions: [<button key="f" className="btn sm" onClick={async () => send(await lockMsg({ address: s.cfg.nft, name: n }, meA, i.c.address))}>Finish</button>,
@@ -45,11 +52,19 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
             else if (!s.closed) rows.push({ key: k, seg: 'listings', item: i, title: n, badge: 'Live', tone: 'green', action: false,
                 text: `${ton(s.price)} GRAM${i.c.createdAt ? ` · listed ${ago(i.c.createdAt)}` : ''}`,
                 actions: [<button key="c" className="ghost sm" onClick={() => send(cancelListingMsg(i.c.address, n))}>Cancel listing</button>] });
-            else rows.push({ key: k, seg: 'listings', item: i, title: n, badge: s.nftTo && !s.nftTo.equals(meA) ? 'Sold' : 'Closed', tone: 'grey', action: false, text: `${ton(s.price)} GRAM`, actions: [] });
+            else {
+                const sold = !!s.nftTo && !s.nftTo.equals(meA);
+                rows.push({ key: k, seg: 'history', item: i, title: n, badge: sold ? 'Sold' : 'Cancelled', tone: 'grey', action: false, flow: sold ? 'sold' : undefined,
+                    text: sold ? `You received ${ton(s.price)} GRAM · to ${short(s.nftTo!)}${when(i)}` : `Listing cancelled, item returned to you${when(i)}`, actions: [] });
+            }
         } else if (i.st.kind === 'offer') {
             const s = i.st.s; const expired = now >= Number(s.cfg.expiry);
             if (s.cfg.buyer.equals(meA)) {
-                if (s.closed) rows.push({ key: k, seg: 'offers', item: i, title: `Your offer on ${n}`, badge: 'Closed', tone: 'grey', action: false, text: `${ton(s.cfg.price)} GRAM`, actions: [] });
+                if (s.closed) {
+                    const got = !!s.nftTo && s.nftTo.equals(meA);
+                    rows.push({ key: k, seg: 'history', item: i, title: got ? n : `Your offer on ${n}`, badge: got ? 'Bought' : 'Refunded', tone: 'grey', action: false, flow: got ? 'bought' : undefined,
+                        text: got ? `Offer accepted · you paid ${ton(s.cfg.price)} GRAM${when(i)}` : `Offer of ${ton(s.cfg.price)} GRAM closed, GRAM returned to you${when(i)}`, actions: [] });
+                }
                 else if (expired) rows.push({ key: k, seg: 'offers', item: i, title: `Your offer on ${n}`, badge: 'Expired', tone: 'amber', action: true, text: `${ton(s.cfg.price)} GRAM is waiting to come back to you.`,
                     actions: [<button key="r" className="btn sm" onClick={() => send({ ...txCloseOffer(i.c.address), plain: true, action: 'Yes, refund my offer', done: 'Offer closed. Your GRAM is on its way back.' })}>Get my GRAM back</button>] });
                 else rows.push({ key: k, seg: 'offers', item: i, title: `Your offer on ${n}`, badge: 'Waiting', tone: 'blue', action: false,
@@ -70,6 +85,14 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
             const isSeller = s.cfg.seller.equals(meA), isBuyer = s.cfg.buyer.equals(meA);
             if (!isSeller && !isBuyer && !(linked && linked.c.address.equals(i.c.address))) continue;
             const expired = now >= Number(s.cfg.expiry);
+            if (s.closed) {
+                const done = !!s.nftTo && s.nftTo.equals(s.cfg.buyer);
+                rows.push({ key: k, seg: 'history', item: i, title: `Private deal: ${n}`, badge: done ? (isSeller ? 'Sold' : 'Bought') : 'Cancelled', tone: 'grey', action: false,
+                    flow: done ? (isSeller ? 'sold' : 'bought') : undefined,
+                    text: done ? `${isSeller ? 'You received' : 'You paid'} ${ton(s.cfg.price)} GRAM · ${isSeller ? 'to' : 'from'} ${short(isSeller ? s.cfg.buyer : s.cfg.seller)}${when(i)}`
+                        : `Deal closed without a sale; item and GRAM went back${when(i)}`, actions: [] });
+                continue;
+            }
             const needs = !s.closed && ((expired) || (isSeller && !s.sellerDeposited) || (isBuyer && s.sellerDeposited && !s.buyerPaid));
             rows.push({ key: k, seg: 'deals', item: i, title: `${isSeller ? 'Selling' : 'Buying'} ${n}`, badge: s.closed ? 'Closed' : expired ? 'Deadline passed' : needs ? 'Your turn' : 'Waiting', tone: s.closed ? 'grey' : needs ? 'amber' : 'blue', action: needs,
                 text: `${ton(s.cfg.price)} GRAM · deadline ${new Date(Number(s.cfg.expiry) * 1000).toLocaleString()}`,
@@ -123,14 +146,18 @@ function DealActions({ addr, s, me, name, send }: { addr: Address; s: any; me: A
     );
 }
 
-type Seg = 'action' | 'listings' | 'offers' | 'deals';
+type Seg = 'action' | 'listings' | 'offers' | 'deals' | 'history';
 export function MyTrades({ me, rows, names, onNewOffer }: { me: string; rows: Row[]; names: Map<string, string>; onNewOffer: () => void }) {
     const [seg, setSeg] = useState<Seg>(() => (rows.some((r) => r.action) ? 'action' : 'listings'));
     if (!me) return <p className="muted">Connect your wallet to see your trades.</p>;
     const shown = seg === 'action' ? rows.filter((r) => r.action) : rows.filter((r) => r.seg === seg);
     const active = shown.filter((r) => r.tone !== 'grey');
     const finished = shown.filter((r) => r.tone === 'grey');
-    const count = (s: Seg) => (s === 'action' ? rows.filter((r) => r.action).length : rows.filter((r) => r.seg === s && r.tone !== 'grey').length);
+    const count = (s: Seg) => (s === 'action' ? rows.filter((r) => r.action).length : rows.filter((r) => r.seg === s && (s === 'history' || r.tone !== 'grey')).length);
+    const hist = rows.filter((r) => r.seg === 'history').sort((a, b) => (b.item.c.createdAt ?? 0) - (a.item.c.createdAt ?? 0));
+    const sumOf = (f: 'bought' | 'sold') => hist.filter((r) => r.flow === f).reduce((t, r) => {
+        const st = r.item.st; return t + (st.kind === 'sale' ? st.s.price : st.s.cfg.price);
+    }, 0n);
     const card = (r: Row) => (
         <div key={r.key} className={'card trade ' + r.tone}>
             <div className="row"><span className="row"><Monogram name={nameOf(names, r.item.st.s.cfg.nft)} size={32} /><b>{r.title}</b></span><span className={'pill ' + r.tone}>{r.badge}</span></div>
@@ -142,14 +169,24 @@ export function MyTrades({ me, rows, names, onNewOffer }: { me: string; rows: Ro
         <div className="stack">
             <h1 className="h1">My trades</h1>
             <div className="chips">
-                {(['action', 'listings', 'offers', 'deals'] as Seg[]).map((s) => (
-                    <button key={s} className={'chip' + (seg === s ? ' on' : '')} onClick={() => setSeg(s)}>{{ action: 'Needs action', listings: 'Listings', offers: 'Offers', deals: 'Deals' }[s]} {count(s)}</button>
+                {(['action', 'listings', 'offers', 'deals', 'history'] as Seg[]).map((s) => (
+                    <button key={s} className={'chip' + (seg === s ? ' on' : '')} onClick={() => setSeg(s)}>{{ action: 'Needs action', listings: 'Listings', offers: 'Offers', deals: 'Deals', history: 'History' }[s]} {count(s)}</button>
                 ))}
             </div>
+            {seg === 'history' ? (<>
+                {hist.length > 0 && <div className="card table">
+                    <div className="trow"><span className="muted">Completed trades</span><span>{hist.filter((r) => r.flow).length}</span></div>
+                    <div className="trow"><span className="muted">You bought</span><span>{ton(sumOf('bought'))} GRAM</span></div>
+                    <div className="trow"><span className="muted">You sold</span><span>{ton(sumOf('sold'))} GRAM</span></div>
+                </div>}
+                {!hist.length && <p className="muted">No finished trades yet.</p>}
+                {hist.map(card)}
+            </>) : (<>
             {!active.length && <p className="muted">{seg === 'action' ? 'Nothing needs you right now.' : 'Nothing here yet.'}</p>}
             {active.map(card)}
             {seg === 'offers' && <button className="ghost" onClick={onNewOffer}>Make an offer on any item</button>}
             {finished.length > 0 && <><div className="lbl">Finished</div>{finished.map(card)}</>}
+            </>)}
         </div>
     );
 }
