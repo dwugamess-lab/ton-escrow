@@ -132,7 +132,7 @@ export function ItemPage({ item, me, names, v, send, onBack, rec }: { rec: Trade
                 <div className="trow"><span className="muted">Seller</span><span>{mine ? 'You' : short(s.cfg.seller)}</span></div>
                 <SellerRecord rec={rec} seller={s.cfg.seller} />
                 {item.c.createdAt ? <div className="trow"><span className="muted">Listed</span><span>{ago(item.c.createdAt)}</span></div> : null}
-                <div className="trow"><span className="muted">How it works</span><span className="right">The item sits in an escrow contract. You pay, it is sent to you in the same step.</span></div>
+                <div className="trow stackrow"><span className="muted">How it works</span><span>The item sits in an escrow contract. You pay, it is sent to you in the same step.</span></div>
             </div>
             <div><div className="lbl">Item address (full)</div><code className="addr">{s.cfg.nft.toString()}</code></div>
             <a href={`${EXPLORER}/${s.cfg.nft.toString()}`} target="_blank" rel="noreferrer">View on Tonviewer</a>

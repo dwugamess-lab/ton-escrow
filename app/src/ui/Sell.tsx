@@ -168,7 +168,7 @@ export async function lockMsg(p: { address: Address; name: string }, me: Address
         action: `Yes, lock ${name}`,
         lines: ([['Gas to move the item (unused part refunded)', `${GAS.nftIntoSale} GRAM`]] as [string, string][]).concat(extra > 0n ? [[`Telegram top-up (stays in ${name})`, `${fromNano(extra)} GRAM`]] : []),
         itemRole: { title: `What moves: ${name}`, explain: `The item itself (its ID on the TON network). Your wallet may show it as "${name.replace(/^@/, '')}".`, tag: 'Your item' },
-        dest: { title: `Where it goes: your ${name} listing`, explain: `The escrow contract you created in step 1. Only you can cancel it and get ${name} back.`, tag: 'Goes to' },
+        dest: { title: `Moves to: your ${name} listing`, explain: `The escrow contract you created in step 1. Only you can cancel it and get ${name} back.`, tag: 'Moves to' },
         done: `${name} is live. Buyers can see it now.`,
     };
 }

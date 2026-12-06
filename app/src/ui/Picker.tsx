@@ -22,13 +22,14 @@ export function NftPicker({ me, value, onPick }: { me: string; value: string; on
     const [open, setOpen] = useState<Record<string, boolean>>({});
     const [sortSheet, setSortSheet] = useState(false);
     useEffect(() => { try { localStorage.setItem('pactly.picker', JSON.stringify({ view })); } catch { /* storage unavailable */ } }, [view]);
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
         setList(null); setFailed(false);
         if (!me) return;
         let live = true;
         ownedNfts(Address.parse(me)).then((l) => { if (live) setList(l); }).catch(() => { if (live) setFailed(true); });
         return () => { live = false; };
-    }, [me]);
+    }, [me, attempt]);
 
     const groups: Group[] = useMemo(() => {
         if (!list) return [];
@@ -45,7 +46,12 @@ export function NftPicker({ me, value, onPick }: { me: string; value: string; on
     }, [list, q, desc]);
 
     if (!me) return <p className="muted small">Connect your wallet to see your items.</p>;
-    if (failed) return <p className="muted small">Couldn't load your items right now. Paste the item's address below instead.</p>;
+    if (failed) return (
+        <div className="stack">
+            <p className="muted small">Couldn't load your items: the network data service is busy. Try again in a moment, or paste the item's address below.</p>
+            <button className="ghost" onClick={() => setAttempt((a) => a + 1)}>Try again</button>
+        </div>
+    );
     if (!list) return <p className="muted small">Loading your items…</p>;
     if (!list.length) return <p className="muted small">This wallet holds no NFTs. Connect the wallet that holds the item.</p>;
 

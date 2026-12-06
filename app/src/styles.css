@@ -140,3 +140,7 @@ header { justify-content: space-between; margin-bottom: 8px; }
 /* Public on-chain record strip (Market) */
 .recstrip { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 40px; padding: 8px 14px; border-radius: 12px; border: 0; background: var(--card); color: var(--muted); font-size: 14px; text-align: left; cursor: pointer; }
 .card.trade.tap { cursor: pointer; }
+
+/* Long table values: label on its own line, value under it (no gap on narrow phones) */
+.trow.stackrow { flex-direction: column; justify-content: flex-start; gap: 2px; }
+.trow.stackrow > span:last-child { color: var(--text); }

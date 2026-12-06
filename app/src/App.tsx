@@ -219,7 +219,7 @@ function TrustSheet({ onClose }: { onClose: () => void }) {
                 <div className="card table">
                     <div className="trow"><span>Most per trade</span><b>{BETA_CAP_TEXT}</b></div>
                     <div className="trow"><span>Pactly fee</span><b>0%</b></div>
-                    <div className="trow"><span>Who holds your item</span><span className="right">Its own escrow contract, never Pactly</span></div>
+                    <div className="trow stackrow"><span>Who holds your item</span><span>Its own escrow contract, never Pactly</span></div>
                 </div>
                 <b>What we have done</b>
                 <div className="small muted2">Automated security scanners; hundreds of random test trades, including mistakes and attacks, checked by computer (fuzz testing); and five AI-assisted code reviews (Claude, ChatGPT, Gemini, Grok, DeepSeek). These reduce risk. A professional audit is planned before the beta limits go up.</div>
@@ -277,6 +277,7 @@ function Main() {
     const [updated, setUpdated] = useState(0);
     const [refreshing, setRefreshing] = useState(false);
     const busy = useRef(false);
+    const quietRef = useRef(false);
     const reload = useCallback(async () => {
         if (busy.current) return;
         busy.current = true; setRefreshing(true);
@@ -306,7 +307,8 @@ function Main() {
     useEffect(() => { reload(); }, [reload]);
     // Keep the Market current: every 30 s while the app is on screen, and at once when it comes back into view.
     useEffect(() => {
-        const t = setInterval(() => { if (document.visibilityState === 'visible') reload(); }, 30000);
+        // Not while selling: the item picker needs the (rate-limited) data service to itself.
+        const t = setInterval(() => { if (document.visibilityState === 'visible' && quietRef.current === false) reload(); }, 30000);
         const onVis = () => { if (document.visibilityState === 'visible') reload(); };
         document.addEventListener('visibilitychange', onVis);
         return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
@@ -323,6 +325,7 @@ function Main() {
     const meA = me ? Address.parse(me) : null;
     const halfDone = meA ? items.filter((i) => i.st.kind === 'sale' && i.st.s.cfg.seller.equals(meA) && !i.st.s.active && !i.st.s.closed) : [];
 
+    quietRef.current = tab === 'sell' || overlay?.kind === 'private' || overlay?.kind === 'offer';
     const back = overlay ? () => setOverlay(null) : null;
     useTgBack(back);
 
