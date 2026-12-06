@@ -71,6 +71,7 @@ export function ConfirmSheet({ m, onBack, onGo }: { m: TxMessage; onBack: () => 
     const needAck = !!m.ack;
     const ready = (!needAck || ack) && (!unverified || ack2);
     const dest = Address.parse(m.address).toString();
+    const nftMove = !!m.item && !!m.moveTo && Address.parse(m.item.address).equals(Address.parse(m.address));
     const lines = m.lines ?? [];
     return (
         <div className="modal" role="dialog" aria-modal="true" aria-label="Check before you sign">
@@ -88,9 +89,13 @@ export function ConfirmSheet({ m, onBack, onGo }: { m: TxMessage; onBack: () => 
                     {lines.map(([k, v]) => <div className="trow" key={k}><span>{k}</span><span>{v}</span></div>)}
                     <div className="trow total"><b>You send now</b><b>{ton(BigInt(m.amount))} GRAM</b></div>
                 </div>
-                {!m.plain && <AddrBlock title={m.dest?.title ?? 'Sent to this address'} explain={m.dest?.explain ?? 'Your wallet shows this address. It must match every character.'} tag={m.dest?.tag ?? 'Goes to'} addr={dest} />}
+                {/* Moving an NFT: the wallet message goes to the item itself, so show that once,
+                    then where the item moves to. Two different addresses, never the same one twice. */}
+                {!m.plain && nftMove && <AddrBlock title={`Your wallet sends this to: ${m.item!.name} itself`} explain="To move an item, your wallet sends the instruction to the item. Your wallet shows this address: it must match every character." tag="Sent to" addr={dest} />}
+                {!m.plain && nftMove && <AddrBlock title={m.dest?.title ?? 'Where the item moves to'} explain={m.dest?.explain ?? 'The new owner of the item.'} tag={m.dest?.tag ?? 'Moves to'} addr={Address.parse(m.moveTo!).toString()} />}
+                {!m.plain && !nftMove && <AddrBlock title={m.dest?.title ?? 'Sent to this address'} explain={m.dest?.explain ?? 'Your wallet shows this address. It must match every character.'} tag={m.dest?.tag ?? 'Goes to'} addr={dest} />}
                 {m.extra && <AddrBlock title={m.extra.title} explain={m.extra.explain} tag={m.extra.tag} addr={m.extra.addr} />}
-                {m.item && !m.plain && <AddrBlock title={m.itemRole?.title ?? m.item.name} explain={m.itemRole?.explain ?? 'The item itself (its ID on the TON network).'} tag={m.itemRole?.tag ?? 'Item'} addr={m.item.address} />}
+                {m.item && !m.plain && !nftMove && <AddrBlock title={m.itemRole?.title ?? m.item.name} explain={m.itemRole?.explain ?? 'The item itself (its ID on the TON network).'} tag={m.itemRole?.tag ?? 'Item'} addr={m.item.address} />}
                 {unverified && (
                     <label className="ackrow"><input type="checkbox" checked={ack2} onChange={(e) => setAck2(e.target.checked)} />I understand Pactly has not checked this collection</label>
                 )}

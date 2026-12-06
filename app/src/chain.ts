@@ -169,12 +169,8 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
 
 /** Display details of one NFT for the confirmation screen (best effort). */
 export async function describeNft(nft: Address): Promise<TxItem> {
-    let name = 'NFT';
-    try {
-            const j = await indexFetch(`${INDEX_API}/nft/items?address=${encodeURIComponent(nft.toRawString())}&limit=1`);
-        const n = j.nft_items?.[0];
-        if (n) name = nftLabel(n, j.metadata?.[n.address]);
-    } catch { /* keep the generic name */ }
+    // Same lookup as everywhere else: indexer with retries, then the item's own name (Telegram items).
+    const name = (await nftNames([nft]).catch(() => new Map<string, string>())).get(nft.toRawString()) ?? 'NFT';
     const info = await nftData(nft);
     const collection = info?.collection ? (knownCollectionName(info.collection) ?? 'Unverified collection') : 'Unknown collection';
     return { name, collection, address: nft.toString() };
@@ -295,7 +291,9 @@ export interface TxMessage {
     dest?: { title: string; explain: string; tag: string };       // what the destination address is
     lines?: [string, string][];                              // itemised amounts
     ack?: string;                                            // a tick the user must give first
-    extra?: { title: string; explain: string; tag: string; addr: string };   // e.g. the other party in a private deal
+    extra?: { title: string; explain: string; tag: string; addr: string };
+    /** NFT transfers: the wallet message goes to the item itself; this is where the item moves to. */
+    moveTo?: string;   // e.g. the other party in a private deal
     done?: string;                                           // success message once confirmed
     plain?: boolean;                                         // cancels/reclaims: simple confirm
 }
@@ -318,7 +316,7 @@ export function txNftTo(nft: Address, owner: Address, to: Address, kind: 'sale' 
         $$type: 'NftTransfer', queryId: qid(), newOwner: to, responseDestination: owner, customPayload: null, forwardAmount: forward, forwardPayload: fwdEmpty(),
     })).endCell();
     return {
-        address: nft.toString(), amount: toNano(kind === 'sale' ? GAS.nftIntoSale : GAS.nftIntoDeal).toString(), payload: b64(body),
+        address: nft.toString(), amount: toNano(kind === 'sale' ? GAS.nftIntoSale : GAS.nftIntoDeal).toString(), payload: b64(body), moveTo: to.toString(),
         summary: `Lock your NFT in the ${kind === 'sale' ? 'listing' : 'escrow'} contract ${short(to)}. Only you can cancel and get it back${kind === 'deal' ? ' (or it returns automatically after the deadline)' : ''}.`,
     };
 }

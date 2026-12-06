@@ -78,7 +78,7 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
                     actions: [<button key="a" className="btn sm" onClick={async () => {
                         const m = await txNftToChecked(s.cfg.nft, meA, i.c.address, 'sale');
                         send({ ...m, action: `Yes, sell ${n} for ${ton(s.cfg.price)} GRAM`,
-                            dest: { title: 'Where it goes: the buyer\'s offer contract', explain: 'It pays you and sends the item to the buyer in the same step. If the offer was withdrawn or expired, the item comes straight back.', tag: 'Goes to' },
+                            dest: { title: 'Moves to: the buyer\'s offer contract', explain: 'It pays you and sends the item to the buyer in the same step. If the offer was withdrawn or expired, the item comes straight back.', tag: 'Goes to' },
                             itemRole: { title: `What moves: ${n}`, explain: 'The item itself (its ID on the TON network).', tag: 'Your item' },
                             done: `Sold. ${ton(s.cfg.price)} GRAM is on its way to you.` });
                     }}>Accept {ton(s.cfg.price)} GRAM</button>] });
@@ -137,7 +137,7 @@ function DealActions({ addr, s, me, name, send }: { addr: Address; s: any; me: A
             {isBuyer && !expired && !s.buyerPaid && !payReady && <div className="small muted">{!v ? 'Checking the item…' : !v.ok ? 'Paying is turned off: this item could not be verified.' : 'You can pay once the seller has locked the item in this deal.'}</div>}
             <div className="row wrap">
                 {isSeller && !expired && !s.sellerDeposited && <button className="btn sm" onClick={async () => send({ ...(await txNftToChecked(s.cfg.nft, me, addr, 'deal')), action: `Yes, lock ${name} in the deal`, done: `${name} is locked in the deal. Your buyer can pay now.`,
-                    dest: { title: 'Where it goes: your private deal', explain: 'The escrow contract for this deal. If the buyer does not pay by the deadline, it comes back to you.', tag: 'Goes to' },
+                    dest: { title: 'Moves to: your private deal', explain: 'The escrow contract for this deal. If the buyer does not pay by the deadline, it comes back to you.', tag: 'Goes to' },
                     itemRole: { title: `What moves: ${name}`, explain: 'The item itself (its ID on the TON network).', tag: 'Your item' } })}>Lock {name}</button>}
                 {/* Commit is only useful before the seller has locked the item (agreed: hide it after). */}
                 {isBuyer && !expired && !s.buyerCommitted && !s.sellerDeposited && <button className="ghost sm" onClick={() => send({ ...txDealCommit(addr), plain: true, action: 'Yes, commit 0.1 GRAM', done: 'Committed.' })}>Commit (0.1 GRAM)</button>}
