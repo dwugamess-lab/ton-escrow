@@ -16,16 +16,22 @@ export function useNames(addrs: Address[]): Map<string, string> {
     const key = addrs.map((a) => a.toRawString()).sort().join(',');
     useEffect(() => {
         if (!addrs.length) return;
-        let live = true;
-        nftNames(addrs).then((m) => { if (live) setNames(m); });
-        return () => { live = false; };
+        let live = true; let timer: ReturnType<typeof setTimeout> | undefined;
+        // Names are best effort: if some are missing (indexer busy), try again a few times.
+        const load = (left: number) => nftNames(addrs).then((m) => {
+            if (!live) return;
+            setNames(m);
+            if (m.size < new Set(addrs.map((a) => a.toRawString())).size && left > 0) timer = setTimeout(() => load(left - 1), 4000);
+        });
+        load(3);
+        return () => { live = false; if (timer) clearTimeout(timer); };
     }, [key]);
     return names;
 }
-export const nameOf = (names: Map<string, string>, nft: Address) => names.get(nft.toRawString()) ?? `Item ${short(nft)}`;
+export const nameOf = (names: Map<string, string>, nft: Address) => names.get(nft.toRawString()) ?? 'Unnamed item';
 
 export function Monogram({ name, size = 40 }: { name: string; size?: number }) {
-    const ch = name.startsWith('@') ? '@' : name.startsWith('+') ? '+' : (name.replace(/^Item /, '')[0] ?? '?').toUpperCase();
+    const ch = name.startsWith('@') ? '@' : name.startsWith('+') ? '+' : name === 'Unnamed item' ? '?' : (name[0] ?? '?').toUpperCase();
     const cls = ch === '+' ? 'mono num' : 'mono';
     return <span className={cls} style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">{ch}</span>;
 }

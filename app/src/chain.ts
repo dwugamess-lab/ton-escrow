@@ -192,14 +192,28 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
     const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
     for (let i = 0; i < want.length; i += 50) {
         const part = want.slice(i, i + 50);
-        try {
-            const q = part.map((a) => 'address=' + encodeURIComponent(a.toRawString())).join('&');
-            const j = await (await fetch(`${INDEX_API}/nft/items?${q}&limit=50`, { headers })).json();
-            for (const n of j.nft_items ?? []) {
-                try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); } catch { /* skip */ }
-            }
-        } catch { /* names are best effort */ }
+        const q = part.map((a) => 'address=' + encodeURIComponent(a.toRawString())).join('&');
+        // The free indexer rate-limits bursts (HTTP 429): try up to 3 times before giving up.
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                const r = await fetch(`${INDEX_API}/nft/items?${q}&limit=50`, { headers });
+                if (!r.ok) throw new Error(String(r.status));
+                const j = await r.json();
+                for (const n of j.nft_items ?? []) {
+                    try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); } catch { /* skip */ }
+                }
+                break;
+            } catch { await new Promise((z) => setTimeout(z, 1200 * (attempt + 1))); }
+        }
         if (!TONCENTER_KEY && i + 50 < want.length) await new Promise((z) => setTimeout(z, 1100));
+    }
+    // Telegram usernames and numbers can also name themselves: ask the item directly.
+    for (const a of want.filter((x) => !nameCache.has(x.toRawString())).slice(0, 10)) {
+        try {
+            const r = await client.runMethod(a, 'get_telemint_token_name');
+            const t = r.stack.readString().trim();
+            if (t) nameCache.set(a.toRawString(), /^\d{4,20}$/.test(t) ? '+' + t : '@' + t);
+        } catch { /* not a Telegram item */ }
     }
     const out = new Map<string, string>();
     for (const a of addrs) { const n = nameCache.get(a.toRawString()); if (n) out.set(a.toRawString(), n); }
