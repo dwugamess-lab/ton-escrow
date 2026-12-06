@@ -484,3 +484,29 @@ export async function deployRegistryMessage(): Promise<TxMessage> {
 export async function isDeployed(a: Address): Promise<boolean> {
     return client.isContractDeployed(a);
 }
+
+
+/** "@name" or "+888…" typed by a person -> the Telegram item's address (Telemint: index = sha256(name)).
+ *  Returns null if the text is not a username/number, or the item was never minted. Mainnet collections only. */
+const TG_USERNAMES = 'EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi';
+const TG_NUMBERS = 'EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N';
+export function telegramNameKind(text: string): { token: string; collection: string; label: string } | null {
+    const t = text.trim();
+    const num = t.replace(/[\s-]/g, '').match(/^\+?(888\d{4,16})$/);
+    if (num) return { token: num[1], collection: TG_NUMBERS, label: '+' + num[1] };
+    const u = t.match(/^@?([A-Za-z][A-Za-z0-9_]{3,31})$/);
+    if (u) return { token: u[1].toLowerCase(), collection: TG_USERNAMES, label: '@' + u[1].toLowerCase() };
+    return null;
+}
+export async function resolveTelegramName(text: string): Promise<{ nft: Address; collection: Address; label: string } | null> {
+    const k = telegramNameKind(text); if (!k) return null;
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(k.token)));
+    const index = BigInt('0x' + [...digest].map((b) => b.toString(16).padStart(2, '0')).join(''));
+    const args = new TupleBuilder(); args.writeNumber(index);
+    const collection = Address.parse(k.collection);
+    const r = await client.runMethod(collection, 'get_nft_address_by_index', args.build());
+    const nft = r.stack.readAddress();
+    const info = await nftData(nft).catch(() => null);
+    if (!info?.collection || !info.collection.equals(collection)) return null;   // never minted / not this collection
+    return { nft, collection, label: k.label };
+}

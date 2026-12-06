@@ -144,3 +144,4 @@ header { justify-content: space-between; margin-bottom: 8px; }
 /* Long table values: label on its own line, value under it (no gap on narrow phones) */
 .trow.stackrow { flex-direction: column; justify-content: flex-start; gap: 2px; }
 .trow.stackrow > span:last-child { color: var(--text); }
+.search input[type="search"] { -webkit-appearance: none; appearance: none; }
