@@ -6,6 +6,7 @@ import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, TxMessage,
     txPauseRegistry, txSetMaxPrice, registryConfig, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
     ton, pct,
+    resolveTelegramName, telegramNameKind,
 } from './chain';
 import { Item, StatusCard, nameOf, useNames, useSend } from './ui/common';
 import { RecordPage, useRecord } from './ui/Record';
@@ -207,7 +208,7 @@ export default function App() {
     return <Main />;
 }
 
-type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer' } | { kind: 'trust' } | { kind: 'record' };
+type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer'; initial?: string } | { kind: 'trust' } | { kind: 'record' };
 
 function TrustSheet({ onClose }: { onClose: () => void }) {
     return (
@@ -233,23 +234,33 @@ function TrustSheet({ onClose }: { onClose: () => void }) {
     );
 }
 
-function AnyOffer({ send, onBack }: { send: (m: TxMessage) => void; onBack: () => void }) {
-    const [a, setA] = useState('');
+function AnyOffer({ send, onBack, initial }: { send: (m: TxMessage) => void; onBack: () => void; initial?: string }) {
+    const [a, setA] = useState(initial ?? '');
+    const [busy, setBusy] = useState(false);
     const [found, setFound] = useState<{ nft: Address; collection: Address } | null>(null);
     const [err, setErr] = useState('');
     const names = useNames(found ? [found.nft] : []);
-    const look = async () => {
-        setErr(''); setFound(null);
-        const nft = parseAddr(a); if (!nft) return setErr("That isn't a valid TON address.");
-        const info = await nftData(nft);
-        if (!info?.collection) return setErr("That address isn't an NFT item.");
-        setFound({ nft, collection: info.collection });
+    const look = async (text = a) => {
+        setErr(''); setFound(null); setBusy(true);
+        try {
+            const nft = parseAddr(text);
+            if (!nft) {
+                if (!telegramNameKind(text)) return setErr('Type a @username, a +888 number, or the item\'s address.');
+                const hit = await resolveTelegramName(text).catch(() => null);
+                if (!hit) return setErr(`${telegramNameKind(text)!.label} isn't a Telegram collectible on TON (it may never have been bought on Fragment).`);
+                return setFound({ nft: hit.nft, collection: hit.collection });
+            }
+            const info = await nftData(nft);
+            if (!info?.collection) return setErr("That address isn't an NFT item.");
+            setFound({ nft, collection: info.collection });
+        } finally { setBusy(false); }
     };
+    useEffect(() => { if (initial) look(initial); }, []);
     return (
         <div className="stack">
             <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Make an offer</div>
             <div className="small muted2">Offer on any item, listed or not. Your GRAM waits in its own escrow contract until the owner accepts, or until you withdraw it.</div>
-            <div className="row"><input placeholder="The item's address" value={a} onChange={(e) => setA(e.target.value)} /><button className="ghost" onClick={look}>Find</button></div>
+            <div className="row"><input placeholder="@username, +888 number or item address" value={a} enterKeyHint="search" onChange={(e) => setA(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); look(); } }} /><button className="ghost" disabled={busy} onClick={() => look()}>{busy ? 'Finding…' : 'Find'}</button></div>
             {err && <div className="warnc small">{err}</div>}
             {found && <>
                 {!knownCollectionName(found.collection) && <div className="warnc small">This item is from an unverified collection.</div>}
@@ -338,7 +349,7 @@ function Main() {
     } else if (overlay?.kind === 'private') {
         body = <PrivateDealForm me={me} send={send} onBack={() => setOverlay(null)} />;
     } else if (overlay?.kind === 'offer') {
-        body = <AnyOffer send={send} onBack={() => setOverlay(null)} />;
+        body = <AnyOffer send={send} onBack={() => setOverlay(null)} initial={overlay.initial} />;
     } else if (tab === 'sell') {
         body = <SellFlow key={sellKey} me={me} items={items} send={send} onPrivate={() => setOverlay({ kind: 'private' })} onBackHome={() => { setTab('market'); setSellKey(sellKey + 1); }} />;
     } else if (tab === 'trades') {
@@ -359,7 +370,7 @@ function Main() {
                         </div>
                     );
                 })}
-                <Market sales={sales} names={names} checks={checks} onOpen={(item) => setOverlay({ kind: 'item', item })} updated={updated} refreshing={refreshing} onRefresh={reload} rec={rec} onRecord={() => setOverlay({ kind: 'record' })} />
+                <Market sales={sales} names={names} checks={checks} onOpen={(item) => setOverlay({ kind: 'item', item })} updated={updated} refreshing={refreshing} onRefresh={reload} rec={rec} onRecord={() => setOverlay({ kind: 'record' })} onOfferFor={(q) => setOverlay({ kind: 'offer', initial: q })} />
             </div>
         );
     }

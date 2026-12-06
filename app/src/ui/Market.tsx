@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
 import { EXPLORER, GAS, knownCollectionName } from '../config';
-import { Verification, parsePrice, short, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
+import { Verification, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
 import { Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
 
 type Cat = 'all' | 'user' | 'num';
@@ -24,7 +24,7 @@ export function useChecks(sales: Item[]) {
     return checks;
 }
 
-export function Market({ sales, names, checks, onOpen, updated, refreshing, onRefresh, rec, onRecord }: { rec: TradeRecord; onRecord: () => void; sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void; updated: number; refreshing: boolean; onRefresh: () => void }) {
+export function Market({ sales, names, checks, onOpen, updated, refreshing, onRefresh, rec, onRecord, onOfferFor }: { rec: TradeRecord; onRecord: () => void; onOfferFor: (q: string) => void; sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void; updated: number; refreshing: boolean; onRefresh: () => void }) {
     const [, tick] = useState(0);
     useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 15000); return () => clearInterval(t); }, []);
     const [cat, setCat] = useState<Cat>('all');
@@ -56,7 +56,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
         <div className="stack">
             <RecordStrip rec={rec} onOpen={onRecord} />
             <label className="search big"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-                <input aria-label="Search listings" placeholder="Search @name, +888 or address" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+                <input aria-label="Search listings" type="search" enterKeyHint="search" placeholder="Search @name, +888 or address" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} /></label>
             <div className="row">
                 <div className="chips">
                     <button className={'chip' + (cat === 'all' ? ' on' : '')} onClick={() => setCat('all')}>All {count('all')}</button>
@@ -71,7 +71,23 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
                 <span className="grow">{refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
                 <button className="link" disabled={refreshing} onClick={onRefresh}>Refresh</button>
             </div>
-            {!shown.length && <p className="muted">{sales.length ? 'Nothing matches this search.' : 'No listings yet. Be the first: tap Sell below.'}</p>}
+            {!shown.length && !q.trim() && <p className="muted">No listings yet. Be the first: tap Sell below.</p>}
+            {!shown.length && q.trim() && (() => {
+                const kind = telegramNameKind(q);
+                const label = kind?.label ?? q.trim();
+                const needle = label.toLowerCase();
+                const last = rec.settled.find((x) => nameOf(names, x.nft).toLowerCase() === needle);
+                return (
+                    <div className="card stack">
+                        <b>{label} isn't for sale on Pactly right now.</b>
+                        {last && <div className="small muted">Last sold on Pactly for {ton(last.price)} GRAM{last.at ? ` · trade started ${ago(last.at)}` : ''}.</div>}
+                        {kind ? <>
+                            <div className="small muted2">You can still make an offer. Your GRAM waits in its own escrow contract; the owner can accept, and you can withdraw any time before that.</div>
+                            <button className="ghost" onClick={() => onOfferFor(q.trim())}>Make an offer on {label}</button>
+                        </> : <div className="small muted">Try a @username, a +888 number or an item address.</div>}
+                    </div>
+                );
+            })()}
             {shown.map((i) => {
                 if (i.st.kind !== 'sale') return null;
                 const s = i.st.s; const n = nameOf(names, s.cfg.nft);
