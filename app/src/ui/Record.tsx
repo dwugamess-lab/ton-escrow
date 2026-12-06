@@ -7,7 +7,7 @@ import { Item, Monogram, ago, nameOf } from './common';
 /** One trade the chain shows as settled: closed, item sent to the buyer, price paid out. */
 export type Settled = { item: Item; nft: Address; price: bigint; seller: Address | null; buyer: Address; at: number };
 
-/** Pactly's public record, computed in the app from the registry's own contracts. Nothing is stored by Pactly.
+/** Twinseal's public record, computed in the app from the registry's own contracts. Nothing is stored by Twinseal.
  *  Agreed by the five reviewers: no wallet or value rankings; cancels and refunds shown openly; no "0 lost" claim. */
 export function useRecord(items: Item[]) {
     return useMemo(() => {
@@ -60,7 +60,7 @@ export function RecordStrip({ rec, onOpen }: { rec: TradeRecord; onOpen: () => v
     const n = rec.settled.length;
     return (
         <button className="recstrip" onClick={onOpen}>
-            {n >= 5 ? <span>{n} completed trades · {ton(rec.volume)} GRAM settled</span> : <span>Pactly's on-chain record</span>}
+            {n >= 5 ? <span>{n} completed trades · {ton(rec.volume)} GRAM settled</span> : <span>Twinseal's on-chain record</span>}
             <span aria-hidden="true">›</span>
         </button>
     );
@@ -72,7 +72,7 @@ export function RecordPage({ rec, names, updated, onBack }: { rec: TradeRecord; 
     const shown = recent.filter((x) => delivered[x.item.c.address.toString()] !== false);
     return (
         <div className="stack">
-            <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Pactly's on-chain record</div>
+            <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Twinseal's on-chain record</div>
             <div className="card table">
                 <div className="trow"><span className="muted">Completed trades</span><span>{rec.settled.length}</span></div>
                 <div className="trow"><span className="muted">GRAM paid to sellers</span><span>{ton(rec.volume)} GRAM</span></div>
@@ -91,10 +91,10 @@ export function RecordPage({ rec, names, updated, onBack }: { rec: TradeRecord; 
                 );
             })}
             <div className="small muted">
-                Counted from the trade contracts of Pactly's registry on TON {NETWORK}:
+                Counted from the trade contracts of Twinseal's registry on TON {NETWORK}:
                 {REGISTRY && <><code className="addr">{REGISTRY.toString()}</code><a href={`${EXPLORER}/${REGISTRY.toString()}`} target="_blank" rel="noreferrer">Check it on Tonviewer</a></>}
             </div>
-            <div className="small muted">On-chain escrow results only. Pactly does not vouch for buyers or sellers.{updated ? ` Updated ${ago(Math.floor(updated / 1000))}.` : ''}</div>
+            <div className="small muted">On-chain escrow results only. Twinseal does not vouch for buyers or sellers.{updated ? ` Updated ${ago(Math.floor(updated / 1000))}.` : ''}</div>
         </div>
     );
 }
@@ -107,7 +107,7 @@ export function SellerRecord({ rec, seller }: { rec: TradeRecord; seller: Addres
     const first = Math.min(...mine.map((x) => x.at).filter((t) => t > 0));
     return (
         <div className="small muted">
-            Seller's record on Pactly: {mine.length} completed sale{mine.length > 1 ? 's' : ''}
+            Seller's record on Twinseal: {mine.length} completed sale{mine.length > 1 ? 's' : ''}
             {mine.length >= 2 ? ` · ${buyers} different buyer wallet${buyers > 1 ? 's' : ''}` : ''}
             {Number.isFinite(first) ? ` · selling here since ${ago(first)}` : ''}
         </div>

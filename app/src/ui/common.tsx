@@ -38,7 +38,7 @@ export function Monogram({ name, size = 40 }: { name: string; size?: number }) {
 
 export function TrustLabel({ v }: { v: Verification | null | undefined }) {
     if (!v) return <span className="small muted">checking…</span>;
-    if (v.ok) return <span className="small ok">✓ Pactly-verified · {v.label}</span>;
+    if (v.ok) return <span className="small ok">✓ Twinseal-verified · {v.label}</span>;
     return <span className="small warnc">Unverified · {v.label}</span>;
 }
 
@@ -81,7 +81,7 @@ export function ConfirmSheet({ m, onBack, onGo }: { m: TxMessage; onBack: () => 
                 {m.item && (
                     <div className={'card itemcard' + (m.itemRole?.tag === 'Your item' ? ' warnring' : '')}>
                         <Monogram name={m.item.name} size={52} />
-                        <div><div className="itemname">{m.item.name}</div><div className={'small ' + (unverified ? 'warnc' : 'ok')}>{unverified ? 'Unverified collection' : `✓ Pactly-verified · ${m.item.collection}`}</div></div>
+                        <div><div className="itemname">{m.item.name}</div><div className={'small ' + (unverified ? 'warnc' : 'ok')}>{unverified ? 'Unverified collection' : `✓ Twinseal-verified · ${m.item.collection}`}</div></div>
                     </div>
                 )}
                 <p className="small muted2">{m.summary}</p>
@@ -97,7 +97,7 @@ export function ConfirmSheet({ m, onBack, onGo }: { m: TxMessage; onBack: () => 
                 {m.extra && <AddrBlock title={m.extra.title} explain={m.extra.explain} tag={m.extra.tag} addr={m.extra.addr} />}
                 {m.item && !m.plain && !nftMove && <AddrBlock title={m.itemRole?.title ?? m.item.name} explain={m.itemRole?.explain ?? 'The item itself (its ID on the TON network).'} tag={m.itemRole?.tag ?? 'Item'} addr={m.item.address} />}
                 {unverified && (
-                    <label className="ackrow"><input type="checkbox" checked={ack2} onChange={(e) => setAck2(e.target.checked)} />I understand Pactly has not checked this collection</label>
+                    <label className="ackrow"><input type="checkbox" checked={ack2} onChange={(e) => setAck2(e.target.checked)} />I understand Twinseal has not checked this collection</label>
                 )}
                 {needAck && (
                     <div className="warnbox">

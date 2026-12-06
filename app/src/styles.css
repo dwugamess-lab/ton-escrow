@@ -1,4 +1,4 @@
-/* Pactly UI, as agreed by the five reviewers. Telegram theme colours when inside
+/* Twinseal UI, as agreed by the five reviewers. Telegram theme colours when inside
    Telegram (--tg-theme-*), the dark Telegram look otherwise. */
 :root {
     --bg: var(--tg-theme-bg-color, #17212b);

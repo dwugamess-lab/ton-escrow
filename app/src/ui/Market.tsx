@@ -79,8 +79,8 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
                 const last = rec.settled.find((x) => nameOf(names, x.nft).toLowerCase() === needle);
                 return (
                     <div className="card stack">
-                        <b>{label} isn't for sale on Pactly right now.</b>
-                        {last && <div className="small muted">Last sold on Pactly for {ton(last.price)} GRAM{last.at ? ` · trade started ${ago(last.at)}` : ''}.</div>}
+                        <b>{label} isn't for sale on Twinseal right now.</b>
+                        {last && <div className="small muted">Last sold on Twinseal for {ton(last.price)} GRAM{last.at ? ` · trade started ${ago(last.at)}` : ''}.</div>}
                         {kind ? <>
                             <div className="small muted2">You can still make an offer. Your GRAM waits in its own escrow contract; the owner can accept, and you can withdraw any time before that.</div>
                             <button className="ghost" onClick={() => onOfferFor(q.trim())}>Make an offer on {label}</button>
@@ -142,7 +142,7 @@ export function ItemPage({ item, me, names, v, send, onBack, rec }: { rec: Trade
                 <h1 className="h1">{n}</h1>
                 <TrustLabel v={v} />
                 <div className="price">{ended && s.closed && s.nftTo && !s.nftTo.equals(s.cfg.seller) ? 'Sold for ' : ''}{ton(s.price)} GRAM</div>
-                <div className="small muted">Pactly fee {Number(s.cfg.feeBps) / 100}%{s.cfg.royaltyBps > 0n ? ` · royalty ${Number(s.cfg.royaltyBps) / 100}%` : ''}</div>
+                <div className="small muted">Twinseal fee {Number(s.cfg.feeBps) / 100}%{s.cfg.royaltyBps > 0n ? ` · royalty ${Number(s.cfg.royaltyBps) / 100}%` : ''}</div>
             </div>
             <div className="card table">
                 <div className="trow"><span className="muted">Seller</span><span>{mine ? 'You' : short(s.cfg.seller)}</span></div>
@@ -163,7 +163,7 @@ export function ItemPage({ item, me, names, v, send, onBack, rec }: { rec: Trade
             ) : (
                 <div className="stack">
                     <button className="btn" disabled={!me || !v?.ok} onClick={buy}>{!me ? 'Connect your wallet to buy' : `Buy for ${ton(s.price)} GRAM`}</button>
-                    {v && !v.ok && <div className="small warnc">Buying is turned off: Pactly could not verify this item ({v.label}).</div>}
+                    {v && !v.ok && <div className="small warnc">Buying is turned off: Twinseal could not verify this item ({v.label}).</div>}
                     {!offer ? <button className="ghost" disabled={!me} onClick={() => setOffer(true)}>Make an offer</button>
                         : <OfferForm nft={s.cfg.nft} collection={s.cfg.collection} name={n} send={send} />}
                 </div>
@@ -184,7 +184,7 @@ export function OfferForm({ nft, collection, name, send }: { nft: Address; colle
             ...m, item: { name, collection: knownCollectionName(collection) ?? 'Unverified collection', address: nft.toString() },
             action: `Yes, offer ${ton(p)} GRAM for ${name}`,
             lines: [['Offer (held in escrow until accepted or withdrawn)', `${ton(p)} GRAM`], ['Gas (unused part refunded)', `${GAS.offerExtra} GRAM`]],
-            dest: { title: 'Your GRAM goes to: the Pactly registry', explain: 'It creates your own offer contract that holds the GRAM. You can withdraw any time before the owner accepts.', tag: 'Goes to' },
+            dest: { title: 'Your GRAM goes to: the Twinseal registry', explain: 'It creates your own offer contract that holds the GRAM. You can withdraw any time before the owner accepts.', tag: 'Goes to' },
             itemRole: { title: `The item you want: ${name}`, explain: 'Its ID on the TON network. If the owner accepts, it is sent to you in the same step.', tag: 'You get' },
             done: `Offer placed. You'll find it under My trades › Offers.`,
         });

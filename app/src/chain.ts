@@ -479,7 +479,7 @@ export async function deployRegistryMessage(): Promise<TxMessage> {
     if (!m.address.equals(REGISTRY)) throw new Error('Computed registry address does not match the configured one. Do not deploy.');
     const init = beginCell().store(storeStateInit(m.init!)).endCell();
     return { address: m.address.toString({ bounceable: false }), amount: toNano('0.3').toString(), stateInit: b64(init),
-        summary: `Deploy the Pactly registry. Owner (2-of-3 multisig): ${DEPLOY_OWNER.toString()}. Fee wallet: ${DEPLOY_FEE_WALLET.toString({ bounceable: false })}. The paying wallet gets no control.` };
+        summary: `Deploy the Twinseal registry. Owner (2-of-3 multisig): ${DEPLOY_OWNER.toString()}. Fee wallet: ${DEPLOY_FEE_WALLET.toString({ bounceable: false })}. The paying wallet gets no control.` };
 }
 export async function isDeployed(a: Address): Promise<boolean> {
     return client.isContractDeployed(a);

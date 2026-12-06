@@ -47,7 +47,7 @@ jobs:
         if: steps.gate.outputs.skip != '1'
         env:
           VITE_NETWORK: testnet
-          VITE_BOT_USERNAME: ${{ vars.BOT_USERNAME || 'PactlyMarketBot' }}
+          VITE_BOT_USERNAME: ${{ vars.BOT_USERNAME || 'TwinsealBot' }}
           VITE_TONCENTER_KEY: ${{ secrets.APP_TONCENTER_KEY }}
           # Vetted collections (JSON {"address": "name"}). Only these can be bought in the app.
           VITE_KNOWN_COLLECTIONS: ${{ vars.KNOWN_COLLECTIONS }}

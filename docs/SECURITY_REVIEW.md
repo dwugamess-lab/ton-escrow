@@ -27,7 +27,7 @@ audit, and to support a capped beta until one is done. A professional audit is p
 | Fee wallet | Separate wallet `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` |
 | Limits | 500 GRAM per trade; 0% fees during the beta (set by multisig order #2) |
 | Earlier registry | `EQDgx_VvK8KsGBJ3w3safD1H8DPZp-uwK7gHbEanMwoW2_mR` paused by multisig order #3. It never held a trade |
-| App | `https://pactly-app.pages.dev`, its own origin with nothing else published on it |
+| App | `https://twinseal.pages.dev`, its own origin with nothing else published on it |
 
 ## Mainnet smoke test (Dec 5, 2026)
 
@@ -169,9 +169,9 @@ Each side listed attack ideas independently; every idea was checked against the 
 
 ## Exploit history replay (2016-2026)
 
-Rule set by the developer: **an attack method that has already been used elsewhere must not work on Pactly.** Claude and Gemini each built an independent catalogue of exploit classes from the last ten years (Gemini: 22 classes), merged them, and every class that can apply to a TON NFT escrow is replayed as an attack test in `tests/ExploitHistory.spec.ts` (plus the existing recovery and fuzz suites). All attacks fail.
+Rule set by the developer: **an attack method that has already been used elsewhere must not work on Twinseal.** Claude and Gemini each built an independent catalogue of exploit classes from the last ten years (Gemini: 22 classes), merged them, and every class that can apply to a TON NFT escrow is replayed as an attack test in `tests/ExploitHistory.spec.ts` (plus the existing recovery and fuzz suites). All attacks fail.
 
-| Class (real incidents) | Applies? | How Pactly is tested / protected |
+| Class (real incidents) | Applies? | How Twinseal is tested / protected |
 |---|---|---|
 | Re-entrancy / double spend (The DAO 2016, Curve-Vyper 2023) | Yes (async form) | Two buyers racing one listing: one wins, the other is refunded; a deal can't be paid twice. State is closed before any payout |
 | Missing access control (Parity 2017, Poly Network 2021, Gondi 2026) | Yes | Every state-changing message from a stranger is refused (cancel, reprice, close early, retry, rescue, DeployChild, all admin messages) |
@@ -181,7 +181,7 @@ Rule set by the developer: **an attack method that has already been used elsewhe
 | Integer overflow / truncation (BEC 2018, Cetus 2025) | Yes | Fee + royalty + seller share never exceed the price at any price (rounding loses at most a few nanoton); absurd prices cannot overflow |
 | Stale orders after price change (Treasure/OpenSea 2022) | Yes | A buy at the old price is refused and refunded |
 | Old contracts still live after migration (OpenSea 2022, Magic Eden 2026) | Yes | A paused registry takes no new trades while its existing trades stay safe and cancellable. **Action: pause retired registries** with `scripts/pauseRegistry.ts` (owner wallet) |
-| Gas/refund extraction (Pactly RT-1) | Yes | Third-party closer gets only its own gas back; the trade owner gains nothing |
+| Gas/refund extraction (Twinseal RT-1) | Yes | Third-party closer gets only its own gas back; the trade owner gains nothing |
 | Failed transfers stranding assets (async bounces) | Yes | Recovery suite: retry delivery to the recorded recipient only |
 | Spoofed bounces / external-message replay (Wormhole 2022, TON 2023) | Yes | A message that only looks like a bounce changes nothing; no external messages are accepted at all |
 | Donation attacks (ERC4626 inflation 2022-23) | Yes | Unsolicited TON changes no payout |
@@ -193,8 +193,8 @@ Rule set by the developer: **an attack method that has already been used elsewhe
 | Phishing clones / lookalike bots (Getgems drainers 2024-2026) | Yes (ops) | Not fixable in code: publish the official bot, app URL and registry address; keep the bot token and GitHub account behind 2FA |
 | Compiler bugs (Vyper 2023) | Watch | Tact 1.6.13 is still the latest release (checked Dec 6, 2026); re-check advisories before every upgrade |
 | Editable NFT content bait-and-switch (mutable-metadata swaps 2021-2023; editable TON items) | Yes, by policy (found by Gemini) | Escrow trades the NFT's address, not its content: an item whose editor can change its content during a trade is a bait-and-switch risk. **Policy: only collections whose items cannot be edited may be added to the vetted list** (`KNOWN_COLLECTIONS`); check each collection's item code before adding it |
-| Shared web origin (Telegram Mini App WebView storage on a shared origin) | Yes (ops, found by Gemini) | The app is served from `dwugamess-lab.github.io`, an origin shared by every GitHub Pages site on that account, so any other page published there could read the TON Connect session stored by the app. Done: the app is served from `pactly-app.pages.dev`, its own origin, with nothing else published on it |
-| Oracle/flash-loan manipulation, bridges, signature replay, upgradeable proxies, weak entropy, governance votes, unbounded loops | No | Pactly has no oracle, pool, loan, bridge, signatures, upgrade path, randomness, voting or loops over user data |
+| Shared web origin (Telegram Mini App WebView storage on a shared origin) | Yes (ops, found by Gemini) | The app is served from `dwugamess-lab.github.io`, an origin shared by every GitHub Pages site on that account, so any other page published there could read the TON Connect session stored by the app. Done: the app is served from `twinseal.pages.dev`, its own origin, with nothing else published on it |
+| Oracle/flash-loan manipulation, bridges, signature replay, upgradeable proxies, weak entropy, governance votes, unbounded loops | No | Twinseal has no oracle, pool, loan, bridge, signatures, upgrade path, randomness, voting or loops over user data |
 
 
 
