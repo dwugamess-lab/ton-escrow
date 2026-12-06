@@ -1,0 +1,221 @@
+import { useEffect, useState } from 'react';
+import { Address, fromNano, toNano } from '@ton/core';
+import { GAS, knownCollectionName } from '../config';
+import { OwnedNft, TxMessage, client, nftData, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
+import { NftPicker } from './Picker';
+import { Item, Monogram, Send } from './common';
+
+type Picked = { address: Address; name: string; collection: Address | null; collectionLabel: string; vetted: boolean };
+type Step = 'pick' | 'price' | 'review' | 'sign';
+
+const STEPS: Step[] = ['pick', 'price', 'review', 'sign'];
+function Progress({ step }: { step: Step }) {
+    const i = STEPS.indexOf(step);
+    return <div className="progress" aria-label={`Step ${i + 1} of 4`}>{STEPS.map((s, k) => <span key={s} className={k <= i ? 'on' : ''} />)}</div>;
+}
+
+function parseAddr(s: string): Address | null { try { return Address.parse(s.trim()); } catch { return null; } }
+
+/** The 4-step Sell wizard with two signatures, and the private-deal form. */
+export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: string; items: Item[]; send: Send; onPrivate: () => void; onBackHome: () => void }) {
+    const [step, setStep] = useState<Step>('pick');
+    const [picked, setPicked] = useState<Picked | null>(null);
+    const [paste, setPaste] = useState('');
+    const [price, setPrice] = useState('');
+    const [err, setErr] = useState('');
+    const meA = me ? Address.parse(me) : null;
+
+    const pickOwned = (n: OwnedNft) => { setErr(''); setPaste(''); setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted }); };
+    const usePaste = async () => {
+        setErr('');
+        const a = parseAddr(paste); if (!a) return setErr("That isn't a valid TON address.");
+        const info = await nftData(a);
+        if (!info?.collection) return setErr("That address isn't an NFT item.");
+        if (!meA || !info.owner.equals(meA)) return setErr("The connected wallet doesn't own that item.");
+        const label = knownCollectionName(info.collection);
+        setPicked({ address: a, name: `Item ${a.toString().slice(0, 4)}…${a.toString().slice(-4)}`, collection: info.collection, collectionLabel: label ?? 'Unverified collection', vetted: !!label });
+        setStep('price');
+    };
+
+    if (step === 'pick') return (
+        <div className="stack withcta">
+            <div className="bar"><button className="back" aria-label="Back" onClick={onBackHome}>‹</button>Sell · Step 1 of 4</div>
+            <Progress step="pick" />
+            <h1 className="h1">What do you want to sell?</h1>
+            <button className="link left" onClick={onPrivate}>Selling to someone you already agreed with? Sell to a specific person ›</button>
+            <NftPicker me={me} value={picked?.address.toString() ?? ''} onPick={pickOwned} />
+            <details className="small"><summary className="muted">Paste an item address instead</summary>
+                <div className="row"><input placeholder="NFT item address" value={paste} onChange={(e) => setPaste(e.target.value)} /><button className="ghost" onClick={usePaste}>Use</button></div>
+            </details>
+            {err && <div className="warnc small">{err}</div>}
+            {picked && !picked.vetted && <div className="warnc small">{picked.name} is from an unverified collection. You can list it, but the Pactly app does not let buyers buy it yet.</div>}
+            <div className="cta"><button className="btn" disabled={!picked} onClick={() => setStep('price')}>{picked ? `Continue with ${picked.name}` : 'Pick an item'}</button></div>
+        </div>
+    );
+
+    if (!picked) { setStep('pick'); return null; }
+    const card = (
+        <div className="card itemcard"><Monogram name={picked.name} /><div><div className="lname">{picked.name}</div><div className={'small ' + (picked.vetted ? 'ok' : 'warnc')}>{picked.vetted ? `✓ Pactly-verified · ${picked.collectionLabel}` : 'Unverified collection'}</div></div></div>
+    );
+
+    if (step === 'price') {
+        const p = parsePrice(price);
+        const ok = typeof p !== 'string';
+        return (
+            <div className="stack withcta">
+                <div className="bar"><button className="back" aria-label="Back" onClick={() => setStep('pick')}>‹</button>Sell · Step 2 of 4</div>
+                <Progress step="price" />
+                {card}
+                <h1 className="h1">Set your price</h1>
+                <label className="bigprice"><input aria-label="Price in GRAM" inputMode="decimal" placeholder="0.0" value={price} onChange={(e) => setPrice(e.target.value)} /><span>GRAM</span></label>
+                <div className="small muted">{price && !ok ? <span className="warnc">{p as string}</span> : 'Typed .2? We read it as 0.2. Minimum 0.1 · maximum 500 GRAM during beta.'}</div>
+                {ok && <div className="card table">
+                    <div className="trow"><span>Buyer pays</span><span>{ton(p as bigint)} GRAM</span></div>
+                    <div className="trow"><span>Pactly fee (beta)</span><span>0%</span></div>
+                    <div className="trow total"><b>You receive</b><b>{ton(p as bigint)} GRAM</b></div>
+                </div>}
+                <div className="cta"><button className="btn" disabled={!ok} onClick={() => setStep('review')}>Review costs</button></div>
+            </div>
+        );
+    }
+
+    const priceN = parsePrice(price) as bigint;
+    if (step === 'review') return <Review me={me} picked={picked} price={priceN} card={card} onBack={() => setStep('price')}
+        onStart={() => {
+            if (!picked.collection) return;
+            send({
+                ...txCreateSale(picked.address, picked.collection, priceN),
+                item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString() },
+                action: `Yes, create the listing for ${picked.name}`,
+                lines: [['Listing setup (unused part comes back when the listing closes)', `${GAS.createSale} GRAM`]],
+                dest: { title: 'Goes to: the Pactly registry', explain: 'It creates your own listing contract. Your item stays in your wallet until signature 2.', tag: 'Goes to' },
+                itemRole: { title: `The item you are listing: ${picked.name}`, explain: 'Its ID on the TON network. Nothing moves yet.', tag: 'Your item' },
+                done: 'Listing created (signature 1 of 2). Now lock the item to go live.',
+            });
+            setStep('sign');
+        }} />;
+
+    // step === 'sign'
+    const listing = items.find((i) => i.st.kind === 'sale' && meA && i.st.s.cfg.seller.equals(meA) && i.st.s.cfg.nft.equals(picked.address) && !i.st.s.closed);
+    const live = listing && listing.st.kind === 'sale' && listing.st.s.active;
+    const waiting = listing && listing.st.kind === 'sale' && !listing.st.s.active;
+    return (
+        <div className="stack withcta">
+            <div className="bar">Sell · Step 4 of 4</div>
+            <Progress step="sign" />
+            <h1 className="h1">{live ? `${picked.name} is live` : 'Two signatures'}</h1>
+            <div className="steprow"><span className={'dot ' + (listing ? 'done' : 'now')}>{listing ? '✓' : '1'}</span>
+                <div><b>Signature 1 of 2 · {listing ? 'Listing created' : 'Create the listing'}</b><div className="small muted">{listing ? 'Confirmed on the network.' : 'Waiting for your wallet and the network… this screen updates by itself.'}</div></div></div>
+            <div className="steprow"><span className={'dot ' + (live ? 'done' : waiting ? 'now' : '')}>{live ? '✓' : '2'}</span>
+                <div><b>Signature 2 of 2 · Lock {picked.name}</b><div className="small muted">{live ? 'Locked. Buyers can see it now.' : 'Moves the item into your listing contract. It goes live as soon as it arrives.'}</div></div></div>
+            {!live && <div className="note small">Need a break? You can leave now. Your listing waits under My trades with a Finish button, and you can cancel it instead to get the setup GRAM back.</div>}
+            <div className="cta stack">
+                {waiting && listing && <button className="btn" onClick={async () => send(await lockMsg(picked, meA!, listing.c.address))}>Continue: signature 2 of 2</button>}
+                {live ? <button className="btn" onClick={onBackHome}>Done</button> : <button className="ghost" onClick={onBackHome}>Finish later</button>}
+            </div>
+        </div>
+    );
+}
+
+function Review({ me, picked, price, card, onBack, onStart }: { me: string; picked: Picked; price: bigint; card: JSX.Element; onBack: () => void; onStart: () => void }) {
+    const [topUp, setTopUp] = useState<bigint | null>(null);
+    const [bal, setBal] = useState<bigint | null>(null);
+    useEffect(() => {
+        telemintTopUp(picked.address).then(setTopUp).catch(() => setTopUp(0n));
+        client.getBalance(Address.parse(me)).then(setBal).catch(() => setBal(null));
+    }, [picked.address.toString(), me]);
+    const lock = toNano(GAS.nftIntoSale) + (topUp ?? 0n);
+    const total = toNano(GAS.createSale) + lock;
+    const back = toNano(GAS.nftIntoSale) - toNano(GAS.saleForward) + (topUp && topUp > 0n ? toNano('0.02') : 0n);
+    const short = bal !== null && bal < total + toNano('0.05');
+    return (
+        <div className="stack withcta">
+            <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Sell · Step 3 of 4</div>
+            <Progress step="review" />
+            {card}
+            <h1 className="h1">List {picked.name} for {ton(price)} GRAM</h1>
+            <div className="small muted2">Listing takes two signatures in your wallet. Here is what each one costs.</div>
+            <div className="card table">
+                <b>Signature 1 · Create the listing</b>
+                <div className="trow"><span>Listing setup</span><span>{GAS.createSale} GRAM</span></div>
+                <div className="small muted">Unused part comes back when the listing closes. Your item stays in your wallet.</div>
+            </div>
+            <div className="card table">
+                <b>Signature 2 · Lock {picked.name}</b>
+                <div className="trow"><span>Gas to move the item (unused part refunded)</span><span>{GAS.nftIntoSale}</span></div>
+                {topUp === null ? <div className="small muted">Checking Telegram's 1 GRAM rule…</div>
+                    : topUp > 0n ? <><div className="trow"><span>Telegram top-up (stays inside {picked.name} and goes to the buyer)</span><span>{fromNano(topUp)}</span></div>
+                        <div className="small muted">Telegram requires every username and number to hold 1 GRAM. This one holds less.</div></> : null}
+            </div>
+            <div className="card table good">
+                <div className="trow total"><b>You send in total</b><b>≈ {fromNano(total)} GRAM</b></div>
+                <div className="small">≈ {fromNano(back)} comes back right after signature 2. When it sells you receive {ton(price)} GRAM.</div>
+            </div>
+            {short && <div className="warnc small">Your wallet holds {fromNano(bal!)} GRAM. You need about {fromNano(total + toNano('0.05'))} GRAM including network fees. Top up first.</div>}
+            <div className="small muted2">Stop after signature 1? Your listing waits for you under My trades. Finish it or cancel any time.</div>
+            <div className="cta"><button className="btn" disabled={topUp === null || short} onClick={onStart}>Start: signature 1 of 2</button></div>
+        </div>
+    );
+}
+
+/** Signature 2: lock the item, with labelled addresses (used by the wizard and the resume card). */
+export async function lockMsg(p: { address: Address; name: string }, me: Address, sale: Address): Promise<TxMessage> {
+    const m = await txNftToChecked(p.address, me, sale, 'sale');
+    const extra = BigInt(m.amount) - toNano(GAS.nftIntoSale);
+    const name = m.item?.name && m.item.name !== 'NFT' ? m.item.name : p.name;
+    return {
+        ...m,
+        action: `Yes, lock ${name}`,
+        lines: ([['Gas to move the item (unused part refunded)', `${GAS.nftIntoSale} GRAM`]] as [string, string][]).concat(extra > 0n ? [[`Telegram top-up (stays in ${name})`, `${fromNano(extra)} GRAM`]] : []),
+        itemRole: { title: `What moves: ${name}`, explain: `The item itself (its ID on the TON network). Your wallet may show it as "${name.replace(/^@/, '')}".`, tag: 'Your item' },
+        dest: { title: `Where it goes: your ${name} listing`, explain: `The escrow contract you created in step 1. Only you can cancel it and get ${name} back.`, tag: 'Goes to' },
+        done: `${name} is live. Buyers can see it now.`,
+    };
+}
+
+export function cancelListingMsg(sale: Address, name: string) {
+    return { ...txCancelSale(sale), plain: true, action: `Yes, cancel the ${name} listing`, done: `Listing cancelled. Anything it held is on its way back to you.` };
+}
+
+/** "Sell to a specific person": a private escrow deal. */
+export function PrivateDealForm({ me, send, onBack }: { me: string; send: Send; onBack: () => void }) {
+    const [picked, setPicked] = useState<Picked | null>(null);
+    const [buyerS, setBuyer] = useState('');
+    const [price, setPrice] = useState('');
+    const [hours, setHours] = useState('24');
+    const [err, setErr] = useState('');
+    const create = () => {
+        setErr('');
+        if (!picked?.collection) return setErr('Pick the item first.');
+        const buyer = parseAddr(buyerS); if (!buyer) return setErr("The buyer's address isn't a valid TON address.");
+        if (buyer.equals(Address.parse(me))) return setErr("That's your own wallet. Enter the buyer's wallet address.");
+        const p = parsePrice(price); if (typeof p === 'string') return setErr(p);
+        send({
+            ...txCreateDeal(buyer, picked.address, picked.collection, p, BigInt(hours)),
+            item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString() },
+            action: `Yes, create private deal for ${picked.name}`,
+            lines: [['Your commitment (returned when the deal completes or expires)', '0.1 GRAM'], ['Gas', `${fromNano(toNano(GAS.createDeal) - toNano('0.1'))} GRAM`]],
+            dest: { title: 'Goes to: the Pactly registry', explain: 'It creates the escrow contract for this deal. Nothing else moves yet.', tag: 'Goes to' },
+            extra: { title: 'Your buyer', explain: 'Only this wallet can pay into the deal. Compare it with the address your buyer sent you.', tag: 'Buyer', addr: buyer.toString({ bounceable: false }) },
+            itemRole: { title: `The item: ${picked.name}`, explain: 'You lock it in the deal in the next step.', tag: 'Your item' },
+            ack: "I checked the buyer's full address",
+            done: 'Private deal created. Open it under My trades › Deals to lock the item and share the link with your buyer.',
+        });
+    };
+    return (
+        <div className="stack withcta">
+            <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Sell to a specific person</div>
+            <div className="small muted2">For a price you agreed in chat. Both sides deposit; the swap happens automatically. If the deadline passes, everyone gets their deposit back.</div>
+            {picked ? <div className="card itemcard"><Monogram name={picked.name} /><div className="grow"><div className="lname">{picked.name}</div><div className="small muted">{picked.collectionLabel}</div></div><button className="link" onClick={() => setPicked(null)}>Change</button></div>
+                : <NftPicker me={me} value="" onPick={(n) => setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted })} />}
+            <label className="field"><span className="lbl">Buyer's wallet address</span><input value={buyerS} onChange={(e) => setBuyer(e.target.value)} placeholder="UQ… or EQ…" /></label>
+            <div className="row">
+                <label className="field grow"><span className="lbl">Price (GRAM)</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+                <label className="field grow"><span className="lbl">Deadline</span><select value={hours} onChange={(e) => setHours(e.target.value)}><option value="24">24 hours</option><option value="48">48 hours</option><option value="72">72 hours</option></select></label>
+            </div>
+            {err && <div className="warnc small">{err}</div>}
+            <div className="small muted">Next you get a link to send your buyer. It opens this deal straight in Pactly.</div>
+            <div className="cta"><button className="btn" disabled={!me} onClick={create}>{picked ? `Review private deal for ${picked.name}` : 'Review private deal'}</button></div>
+        </div>
+    );
+}

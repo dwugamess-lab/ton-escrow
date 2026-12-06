@@ -1,0 +1,185 @@
+import { useEffect, useMemo, useState } from 'react';
+import { RecordStrip, SellerRecord, TradeRecord } from './Record';
+import { Address, toNano } from '@ton/core';
+import { EXPLORER, GAS, knownCollectionName } from '../config';
+import { Verification, parsePrice, short, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
+import { Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
+
+type Cat = 'all' | 'user' | 'num';
+type Sort = 'new' | 'low' | 'high' | 'name';
+
+/** Verification of each live listing (fails closed: unverified = no Buy button). */
+export function useChecks(sales: Item[]) {
+    const [checks, setChecks] = useState<Record<string, Verification>>({});
+    useEffect(() => {
+        sales.forEach(async (i) => {
+            if (i.st.kind !== 'sale') return;
+            const k = i.c.address.toString();
+            if (checks[k]?.ok) return;
+            const c = i.st.s.cfg;
+            const v = await verifyItem({ nft: c.nft, collection: c.collection, feeBps: c.feeBps, royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr });
+            setChecks((p) => ({ ...p, [k]: v }));
+        });
+    }, [sales.map((s) => s.c.address.toString()).join(',')]);
+    return checks;
+}
+
+export function Market({ sales, names, checks, onOpen, updated, refreshing, onRefresh, rec, onRecord }: { rec: TradeRecord; onRecord: () => void; sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void; updated: number; refreshing: boolean; onRefresh: () => void }) {
+    const [, tick] = useState(0);
+    useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 15000); return () => clearInterval(t); }, []);
+    const [cat, setCat] = useState<Cat>('all');
+    const [sort, setSort] = useState<Sort>('new');
+    const [q, setQ] = useState('');
+    const catOf = (i: Item): Cat => {
+        const n = i.st.kind === 'sale' ? knownCollectionName(i.st.s.cfg.collection) ?? '' : '';
+        return /Username/i.test(n) ? 'user' : /Number/i.test(n) ? 'num' : 'all';
+    };
+    const shown = useMemo(() => {
+        const needle = q.trim().toLowerCase().replace(/^[@+]/, '');
+        return sales.filter((i) => i.st.kind === 'sale')
+            .filter((i) => cat === 'all' || catOf(i) === cat)
+            .filter((i) => {
+                if (!needle) return true;
+                const s = i.st.s as any;
+                return nameOf(names, s.cfg.nft).toLowerCase().includes(needle) || s.cfg.nft.toString().toLowerCase().includes(needle);
+            })
+            .sort((a, b) => {
+                const sa = a.st.s as any, sb = b.st.s as any;
+                if (sort === 'low') return Number(sa.price - sb.price);
+                if (sort === 'high') return Number(sb.price - sa.price);
+                if (sort === 'name') return nameOf(names, sa.cfg.nft).localeCompare(nameOf(names, sb.cfg.nft), undefined, { numeric: true });
+                return (b.c.createdAt ?? 0) - (a.c.createdAt ?? 0) || Number(sb.id - sa.id);
+            });
+    }, [sales, names, cat, sort, q]);
+    const count = (c: Cat) => sales.filter((i) => c === 'all' || catOf(i) === c).length;
+    return (
+        <div className="stack">
+            <RecordStrip rec={rec} onOpen={onRecord} />
+            <label className="search big"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+                <input aria-label="Search listings" placeholder="Search @name, +888 or address" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+            <div className="row">
+                <div className="chips">
+                    <button className={'chip' + (cat === 'all' ? ' on' : '')} onClick={() => setCat('all')}>All {count('all')}</button>
+                    {count('user') > 0 && <button className={'chip' + (cat === 'user' ? ' on' : '')} onClick={() => setCat('user')}>Usernames {count('user')}</button>}
+                    {count('num') > 0 && <button className={'chip' + (cat === 'num' ? ' on' : '')} onClick={() => setCat('num')}>Numbers {count('num')}</button>}
+                </div>
+                <select className="sortsel" aria-label="Sort listings" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                    <option value="new">Newest</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option>
+                </select>
+            </div>
+            <div className="row small muted refreshrow">
+                <span className="grow">{refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
+                <button className="link" disabled={refreshing} onClick={onRefresh}>Refresh</button>
+            </div>
+            {!shown.length && <p className="muted">{sales.length ? 'Nothing matches this search.' : 'No listings yet. Be the first: tap Sell below.'}</p>}
+            {shown.map((i) => {
+                if (i.st.kind !== 'sale') return null;
+                const s = i.st.s; const n = nameOf(names, s.cfg.nft);
+                return (
+                    <button key={i.c.address.toString()} className="card lcard" onClick={() => onOpen(i)}>
+                        <Monogram name={n} />
+                        <span className="grow"><span className="lname">{n}</span><br /><TrustLabel v={checks[i.c.address.toString()]} />{i.c.createdAt ? <span className="small muted"> · {ago(i.c.createdAt)}</span> : null}</span>
+                        <b>{ton(s.price)} GRAM</b>
+                    </button>
+                );
+            })}
+            <div className="small muted center">Max 500 GRAM per trade during beta · 0% fee</div>
+        </div>
+    );
+}
+
+/** The item page: everything about one listing, with Buy / Make an offer. */
+export function ItemPage({ item, me, names, v, send, onBack, rec }: { rec: TradeRecord; item: Item; me: string; names: Map<string, string>; v: Verification | undefined; send: Send; onBack: () => void }) {
+    const [offer, setOffer] = useState(false);
+    const [newPrice, setNewPrice] = useState('');
+    const [err, setErr] = useState('');
+    if (item.st.kind !== 'sale') return null;
+    const s = item.st.s; const n = nameOf(names, s.cfg.nft);
+    const mine = !!me && s.cfg.seller.equals(Address.parse(me));
+    const total = s.price + toNano(GAS.buyExtra);
+    const ended = !s.active || s.closed;
+    const boughtByMe = !!me && !!s.nftTo && s.nftTo.equals(Address.parse(me)) && !s.nftTo.equals(s.cfg.seller);
+    const endText = !s.closed
+        ? { t: 'Not for sale right now', d: 'The seller has not finished listing this item.' }
+        : s.nftTo && !s.nftTo.equals(s.cfg.seller)
+            ? { t: boughtByMe ? 'Sold to you' : 'Sold', d: boughtByMe ? `${n} has been sent to your wallet.` : `This item was bought by ${short(s.nftTo)}.` }
+            : { t: 'Listing cancelled', d: `The seller cancelled this listing and ${n} went back to them.` };
+    const buy = () => send({
+        ...txBuy(item.c.address, s.price),
+        item: { name: n, collection: v?.ok ? v.label : 'Unverified collection', address: s.cfg.nft.toString() },
+        action: `Yes, buy ${n}`,
+        lines: [['Price', `${ton(s.price)} GRAM`], ['Gas (unused part refunded)', `${GAS.buyExtra} GRAM`]],
+        dest: { title: `Your ${ton(total)} GRAM goes to: the ${n} listing`, explain: `The escrow contract holding ${n} for sale. Your wallet shows this address: it must match every character.`, tag: 'Pay to' },
+        itemRole: { title: `You receive: ${n}`, explain: 'The item itself (its ID on the TON network). It is sent to your wallet in the same step.', tag: 'You get' },
+        done: `${n} is yours. It is on its way to your wallet.`,
+    });
+    const change = () => {
+        setErr('');
+        const p = parsePrice(newPrice); if (typeof p === 'string') return setErr(p);
+        send({ ...txChangePrice(item.c.address, p), plain: true, action: `Yes, change price to ${ton(p)} GRAM`, done: 'Price changed.' });
+    };
+    return (
+        <div className="stack">
+            <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Item</div>
+            <div className="hero">
+                <Monogram name={n} size={88} />
+                <h1 className="h1">{n}</h1>
+                <TrustLabel v={v} />
+                <div className="price">{ended && s.closed && s.nftTo && !s.nftTo.equals(s.cfg.seller) ? 'Sold for ' : ''}{ton(s.price)} GRAM</div>
+                <div className="small muted">Pactly fee {Number(s.cfg.feeBps) / 100}%{s.cfg.royaltyBps > 0n ? ` · royalty ${Number(s.cfg.royaltyBps) / 100}%` : ''}</div>
+            </div>
+            <div className="card table">
+                <div className="trow"><span className="muted">Seller</span><span>{mine ? 'You' : short(s.cfg.seller)}</span></div>
+                <SellerRecord rec={rec} seller={s.cfg.seller} />
+                {item.c.createdAt ? <div className="trow"><span className="muted">Listed</span><span>{ago(item.c.createdAt)}</span></div> : null}
+                <div className="trow"><span className="muted">How it works</span><span className="right">The item sits in an escrow contract. You pay, it is sent to you in the same step.</span></div>
+            </div>
+            <div><div className="lbl">Item address (full)</div><code className="addr">{s.cfg.nft.toString()}</code></div>
+            <a href={`${EXPLORER}/${s.cfg.nft.toString()}`} target="_blank" rel="noreferrer">View on Tonviewer</a>
+            {ended ? (
+                <div className="card ended"><b>{endText.t}</b><div className="small muted">{endText.d}</div></div>
+            ) : mine ? (
+                <div className="stack">
+                    <div className="row"><input inputMode="decimal" placeholder="New price in GRAM" value={newPrice} onChange={(e) => setNewPrice(e.target.value)} /><button className="ghost" onClick={change}>Change price</button></div>
+                    {err && <div className="warnc small">{err}</div>}
+                    <button className="ghost" onClick={() => send({ ...txCancelSale(item.c.address), plain: true, action: `Yes, cancel and return ${n}`, done: `Listing cancelled. ${n} is on its way back to you.` })}>Cancel listing</button>
+                </div>
+            ) : (
+                <div className="stack">
+                    <button className="btn" disabled={!me || !v?.ok} onClick={buy}>{!me ? 'Connect your wallet to buy' : `Buy for ${ton(s.price)} GRAM`}</button>
+                    {v && !v.ok && <div className="small warnc">Buying is turned off: Pactly could not verify this item ({v.label}).</div>}
+                    {!offer ? <button className="ghost" disabled={!me} onClick={() => setOffer(true)}>Make an offer</button>
+                        : <OfferForm nft={s.cfg.nft} collection={s.cfg.collection} name={n} send={send} />}
+                </div>
+            )}
+        </div>
+    );
+}
+
+export function OfferForm({ nft, collection, name, send }: { nft: Address; collection: Address; name: string; send: Send }) {
+    const [price, setPrice] = useState('');
+    const [hours, setHours] = useState('24');
+    const [err, setErr] = useState('');
+    const go = () => {
+        setErr('');
+        const p = parsePrice(price); if (typeof p === 'string') return setErr(p);
+        const m = txCreateOffer(nft, collection, p, BigInt(hours));
+        send({
+            ...m, item: { name, collection: knownCollectionName(collection) ?? 'Unverified collection', address: nft.toString() },
+            action: `Yes, offer ${ton(p)} GRAM for ${name}`,
+            lines: [['Offer (held in escrow until accepted or withdrawn)', `${ton(p)} GRAM`], ['Gas (unused part refunded)', `${GAS.offerExtra} GRAM`]],
+            dest: { title: 'Your GRAM goes to: the Pactly registry', explain: 'It creates your own offer contract that holds the GRAM. You can withdraw any time before the owner accepts.', tag: 'Goes to' },
+            itemRole: { title: `The item you want: ${name}`, explain: 'Its ID on the TON network. If the owner accepts, it is sent to you in the same step.', tag: 'You get' },
+            done: `Offer placed. You'll find it under My trades › Offers.`,
+        });
+    };
+    return (
+        <div className="card stack">
+            <b>Make an offer for {name}</b>
+            <div className="row"><input inputMode="decimal" placeholder="Your offer in GRAM" value={price} onChange={(e) => setPrice(e.target.value)} />
+                <select value={hours} onChange={(e) => setHours(e.target.value)} aria-label="Offer valid for"><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></div>
+            {err && <div className="warnc small">{err}</div>}
+            <button className="btn" onClick={go}>Review offer</button>
+        </div>
+    );
+}

@@ -14,7 +14,7 @@ import { Deal, DealState, storeDealCommit, storeDealPay, storeDealClose } from '
 export const client = new TonClient({ endpoint: ENDPOINT, apiKey: TONCENTER_KEY || undefined, httpAdapter: throttledAdapter(!!TONCENTER_KEY) });
 
 export type Kind = 'sale' | 'offer' | 'deal';
-export interface Child { kind: Kind; address: Address; }
+export interface Child { kind: Kind; address: Address; createdAt?: number; }
 export type AnyState = { kind: 'sale'; s: SaleState } | { kind: 'offer'; s: OfferState } | { kind: 'deal'; s: DealState };
 
 // ---------- code hashes of genuine trade contracts ----------
@@ -59,7 +59,7 @@ export async function scanRegistry(maxPages = 10): Promise<Child[]> {
                 // Bind the address to the deployed code+data, so a faulty or
                 // malicious RPC cannot slip a different address into the market.
                 if (kind && contractAddress(0, { code: m.init.code, data: m.init.data! }).equals(m.info.dest)) {
-                    out.push({ kind, address: m.info.dest });
+                    out.push({ kind, address: m.info.dest, createdAt: tx.now });
                 }
             }
         }
@@ -185,6 +185,59 @@ export async function describeNft(nft: Address): Promise<TxItem> {
     return { name, collection, address: nft.toString() };
 }
 
+/** Display names for many NFTs at once (labels only; trades always use addresses). */
+const nameCache = new Map<string, string>();
+export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
+    const want = addrs.filter((a) => !nameCache.has(a.toRawString()));
+    const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
+    for (let i = 0; i < want.length; i += 50) {
+        const part = want.slice(i, i + 50);
+        const q = part.map((a) => 'address=' + encodeURIComponent(a.toRawString())).join('&');
+        // The free indexer rate-limits bursts (HTTP 429): try up to 3 times before giving up.
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                const r = await fetch(`${INDEX_API}/nft/items?${q}&limit=50`, { headers });
+                if (!r.ok) throw new Error(String(r.status));
+                const j = await r.json();
+                for (const n of j.nft_items ?? []) {
+                    try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); } catch { /* skip */ }
+                }
+                break;
+            } catch { await new Promise((z) => setTimeout(z, 1200 * (attempt + 1))); }
+        }
+        if (!TONCENTER_KEY && i + 50 < want.length) await new Promise((z) => setTimeout(z, 1100));
+    }
+    // Telegram usernames and numbers can also name themselves: ask the item directly.
+    for (const a of want.filter((x) => !nameCache.has(x.toRawString())).slice(0, 10)) {
+        try {
+            const r = await client.runMethod(a, 'get_telemint_token_name');
+            const t = r.stack.readString().trim();
+            if (t) nameCache.set(a.toRawString(), /^\d{4,20}$/.test(t) ? '+' + t : '@' + t);
+        } catch { /* not a Telegram item */ }
+    }
+    const out = new Map<string, string>();
+    for (const a of addrs) { const n = nameCache.get(a.toRawString()); if (n) out.set(a.toRawString(), n); }
+    return out;
+}
+
+/** After a wallet reports "sent": did the destination process a message from us since
+ *  `sinceSec`? 'ok' = processed and accepted, 'failed' = processed but refused (the
+ *  value bounces back minus fees), null = not seen yet. Never guesses. */
+export async function checkDelivery(dest: Address, from: Address, sinceSec: number): Promise<'ok' | 'failed' | null> {
+    try {
+        const txs = await client.getTransactions(dest, { limit: 15 });
+        for (const tx of txs) {
+            if (tx.now < sinceSec - 5) continue;
+            const im = tx.inMessage;
+            if (!im || im.info.type !== 'internal' || !im.info.src.equals(from)) continue;
+            const d: any = tx.description;
+            const ok = d?.type === 'generic' && !d.aborted && d.computePhase?.type === 'vm' && d.computePhase.success;
+            return ok ? 'ok' : 'failed';
+        }
+        return null;
+    } catch { return null; }
+}
+
 /** True if the collection itself confirms this NFT is one of its items. */
 export async function nftBelongsTo(nft: Address, info: NftInfo): Promise<boolean> {
     if (!info.collection) return false;
@@ -246,7 +299,19 @@ export async function verifyItem(t: ItemTerms): Promise<Verification> {
 /** item: the NFT this action concerns. The confirmation screen shows it and asks the
  *  user to tick that it is the right one before the wallet opens. */
 export interface TxItem { name: string; collection: string; address: string }
-export interface TxMessage { address: string; amount: string; payload?: string; stateInit?: string; summary: string; item?: TxItem }
+export interface TxMessage {
+    address: string; amount: string; payload?: string; stateInit?: string; summary: string;
+    item?: TxItem;
+    /** UI extras for the pre-sign sheet (all optional; the sheet has safe defaults). */
+    action?: string;                                         // primary button, e.g. "Yes, buy @name"
+    itemRole?: { title: string; explain: string; tag: string };   // what the NFT address is
+    dest?: { title: string; explain: string; tag: string };       // what the destination address is
+    lines?: [string, string][];                              // itemised amounts
+    ack?: string;                                            // a tick the user must give first
+    extra?: { title: string; explain: string; tag: string; addr: string };   // e.g. the other party in a private deal
+    done?: string;                                           // success message once confirmed
+    plain?: boolean;                                         // cancels/reclaims: simple confirm
+}
 const b64 = (c: Cell) => c.toBoc().toString('base64');
 const qid = () => BigInt(Date.now());
 const tonStr = (n: bigint) => `${fromNano(n)} GRAM`;
