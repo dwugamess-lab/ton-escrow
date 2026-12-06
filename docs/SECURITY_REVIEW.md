@@ -1,19 +1,41 @@
 # Internal security review (pre-audit)
 
-Date: 2026-12-03, last updated 2026-12-05 (audit round 7) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
+Date: 2026-12-03, last updated 2026-12-06 (mainnet status and smoke test) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
 
-**This is an internal review by the developer, not an independent audit.** Updated Dec 3, 2026
-with free scanner results, a TON audit checklist pass and an external review list. It is meant to cut the
-cost and time of an external audit, and to support a capped launch until one is done.
+**This is an internal review by the developer, not an independent audit.** It combines free scanner
+results, a TON audit checklist pass, seven rounds of review (the last by five AI systems: Claude, ChatGPT,
+Gemini, Grok and DeepSeek) and a mainnet smoke test. It is meant to cut the cost and time of a professional
+audit, and to support a capped beta until one is done. A professional audit is planned before the beta limits go up.
 
-## Result
+## Result (as of Dec 6, 2026)
 
-- 44 automated tests pass: 41 unit, attack and recovery tests, plus 3 invariant fuzzers that run
-  360 random sequences of honest, mistaken and hostile actions (120 per trade type). The fuzzers
-  now also send NFTs without a notification, overpay, and retry deliveries.
-- Second pass (Dec 3, 2026): free scanners, a checklist review, and an external review list
-  (R-1 to R-7 below). Everything rated High or Medium is fixed. Two Low items remain open (R-4, F-3).
-- These fixes change the contracts, so the testnet registry must be redeployed to use them.
+- **106 automated tests pass**: unit, attack, recovery, exploit-history and race-ordering tests, plus a test
+  that runs Telegram's real username contract (copied from mainnet) against our listing contract.
+- **3 invariant fuzzers** run 300 random sequences of honest, mistaken and hostile actions per trade type
+  (900 in total) and check the rules in "Invariants checked by the fuzzers" after every one. They pass.
+- **Seven review rounds.** Every finding rated High or Medium is fixed. Round 7 (five AI systems) ended with all
+  five agreeing on the final code. Accepted low-risk limitations are listed with each round below; R-4 (below)
+  is the one Low item still open on-chain, and the app blocks it.
+- **Compiler:** Tact 1.6.13, still the latest release (checked Dec 6, 2026).
+
+## Mainnet status (Dec 6, 2026)
+
+| Item | Status |
+|---|---|
+| Registry (current code, after round 7) | `EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3`, deployed Dec 5, 2026 |
+| Owner | 2-of-3 multisig `EQBDG1V9-vl19kRoapjwidMqgxMt7Bqm18tEMpjDVzjdfqhr` (three separate signer wallets) |
+| Fee wallet | Separate wallet `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` |
+| Limits | 500 GRAM per trade; 0% fees during the beta (set by multisig order #2) |
+| Earlier registry | `EQDgx_VvK8KsGBJ3w3safD1H8DPZp-uwK7gHbEanMwoW2_mR` paused by multisig order #3. It never held a trade |
+| App | `https://pactly-app.pages.dev`, its own origin with nothing else published on it |
+
+## Mainnet smoke test (Dec 5, 2026)
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| S-1 | Medium (funds safe) | Telegram's username contract (Telemint) refuses any transfer that would leave the username holding less than 1 GRAM (error 206). @ajpmotos held 0.856 GRAM, so the app's standard 0.15 GRAM deposit would bounce. The wallet showed "Transaction verification failed". No GRAM or NFT was lost: the transfer would simply be refused | Fixed in the app (PR #15): before any deposit the app adds the missing amount (capped at 1 GRAM, shown on the confirmation screen); it stays inside the username and goes to the buyer. A test runs Telegram's real contract code: refused at 0.15, live with the top-up, then sold and delivered. Contracts unchanged |
+| S-2 | Low (UX) | A price typed as ".2" was rejected with an unclear message | Fixed (PR #15) |
+| S-3 | Low (UX) | A wallet error reached the screen as raw text ("[TON_CONNECT_SDK_ERROR] BadRequestError…") | Fixed in the redesign (PR #16): plain-language messages that say only what is known (nothing was sent / sent and waiting / confirmed / not sure) |
 
 ## Automated scanners (free)
 
@@ -87,7 +109,7 @@ Checked against the Certora TON audit guide (Nov 2026) and the arXiv TON audit c
 | R-1 | High (app) | A scammer can deploy a collection and an item that confirm each other; the app showed any such item as "✓ Verified collection". In an OTC deal the victim would pay for a worthless NFT | Fixed: green check only for collections on our known list. Others show "Unlisted collection, check the address" and need an explicit confirmation before Buy or Pay |
 | R-2 | Medium (app) | Deal "Pay" button was enabled while the item check was loading or had failed | Fixed: Pay stays disabled until the check succeeds, as on the Buy page |
 | R-3 | Medium | If an NFT transfer fails after a swap, payouts have already gone out and the NFT stayed in the closed contract with no way out. The Sale did not even store the buyer | Fixed: every trade stores the NFT's recipient (`nftTo`); anyone can send `RetryDelivery`, which can only send the NFT to that recipient |
-| R-4 | Low | A seller calling the registry directly can name a cheaper collection to pay a lower fee or no royalty | Open (known as F-4). In the app, listings whose fee terms do not match the NFT's real collection cannot be bought. Before mainnet: check `get_static_data` on-chain |
+| R-4 | Low | A seller calling the registry directly can name a cheaper collection to pay a lower fee or no royalty | Still open on-chain (known as F-4). In the app, listings whose fee terms do not match the NFT's real collection cannot be bought. Only the seller can underpay their own fee, and fees are 0% during the beta. On-chain `get_static_data` check planned with the next contract version |
 | R-5 | Low (found by us too; we rated it Medium) | An NFT sent without a forward amount (the default in many wallets) never notifies the contract. In a Deal or Offer it was stuck for good | Fixed: Deal records the seller as recipient on close, so `RetryDelivery` returns it. Offer and other strays: admin `RescueStray` through the registry, only for closed trades and never for an NFT a trade owes someone |
 | R-6 | Low (found by us too) | An OTC buyer's overpayment went to the seller. The app itself always sent about 0.05 TON extra | Fixed: `buyerExtra` is tracked and always returned to the buyer |
 | R-7 | Ops | The keeper bot scanned only the latest ~1,000 registry transactions per run | Fixed: it keeps its scan position between runs (GitHub Actions cache) and walks all older history over several runs |
@@ -95,7 +117,7 @@ Checked against the Certora TON audit guide (Nov 2026) and the arXiv TON audit c
 | A-2 | High (app) | Unlisted collections could still be bought after ticking "I checked the address" | Changed: only vetted collections (per-network allowlist, repo variable `KNOWN_COLLECTIONS` for extra ones) can be bought or paid for; verification fails closed |
 | A-3 | Medium (app) | Deal buyer could pay before the NFT was in escrow (ties up the buyer's TON until the deadline) | Fixed: Pay only when verified, `sellerDeposited`, and the NFT's on-chain owner is the deal |
 | A-4 | Medium | Deal cancel rule: a buyer who paid lost his commitment to a seller who never deposited | Fixed: before the deadline the canceller forfeits only if the OTHER side has deposited |
-| A-5 | Low | R-4 (fee category by named collection) | Narrowed: collection stored in every trade; app requires it to equal the NFT's real collection and checks fee, royalty and royalty address. On-chain `get_static_data` check still open before mainnet |
+| A-5 | Low | R-4 (fee category by named collection) | Narrowed: collection stored in every trade; app requires it to equal the NFT's real collection and checks fee, royalty and royalty address. On-chain `get_static_data` check still open (see R-4); planned with the next contract version |
 | A-6 | Low | Masterchain addresses could make settlement run out of gas; no `deployed` check in CancelSale/CloseOffer; no gas floor on DealClose | Fixed |
 
 ## Audit round 4 (Claude + Gemini, Dec 4 2026): every remaining Low / Info item
@@ -107,7 +129,7 @@ Checked against the Certora TON audit guide (Nov 2026) and the arXiv TON audit c
 | R4-4 | Low | `bounced` used `nftTo!!` | Guarded: `closed && nftTo != null` |
 | R4-5 | Low | Admin rescue could target a masterchain address; rescues not visible | Basechain destination required; every rescue emits a public log message |
 | R4-6 | Low | DealClose 0.03 TON floor questioned | Kept (closing is paid from the deal's own balance); test closes the heaviest case at exactly 0.03 TON |
-| R4-7 | Info | Single admin key, no timelock | Accepted for testnet. **Before mainnet: registry owner moves to a multisig wallet** |
+| R4-7 | Info | Single admin key, no timelock | Done on mainnet: the owner is a 2-of-3 multisig |
 | R4-8 | Low | The app's toncenter key is in the public JS bundle | By design: `APP_TONCENTER_KEY` must be a separate, throwaway, rate-limited key (it is separate from the keeper's) |
 | R4-10 | Low | Deploy job reused the keeper wallet secret | Uses `DEPLOYER_MNEMONIC` when set, else the keeper's |
 | R4-11 | Info | GitHub Actions pinned by mutable tags | Every action pinned to a full commit SHA |
@@ -164,14 +186,14 @@ Rule set by the developer: **an attack method that has already been used elsewhe
 | Spoofed bounces / external-message replay (Wormhole 2022, TON 2023) | Yes | A message that only looks like a bounce changes nothing; no external messages are accepted at all |
 | Donation attacks (ERC4626 inflation 2022-23) | Yes | Unsolicited TON changes no payout |
 | Storage-rent freeze (TON) | Yes | A listing left open 5 years can still be bought |
-| Admin-key abuse (Beanstalk 2022, Bybit 2025, Drift/Kelp 2026) | Yes | Owner cannot exceed hard caps, cannot move escrowed NFTs, and fee changes never touch existing trades. **Before mainnet: multisig owner** |
+| Admin-key abuse (Beanstalk 2022, Bybit 2025, Drift/Kelp 2026) | Yes | Owner cannot exceed hard caps, cannot move escrowed NFTs, and fee changes never touch existing trades. Mainnet owner is a 2-of-3 multisig |
 | Address poisoning (2023-2025) | Yes (app) | Fixed: the confirmation screen and the deal-creation text show the **full** address, never the shortened first/last characters that look-alike addresses imitate |
 | RPC/indexer poisoning | Yes (app) | Listings bound to their deployed code+data and recomputed address; checks fail closed |
 | Front-end / npm supply chain (BadgerDAO 2021, Ledger Connect Kit 2023, Bybit UI 2025) | Yes (app/CI) | Lockfiles with integrity hashes, actions pinned to SHAs, CSP; `npm audit`: one advisory in `zod` (no fix available, accepted) |
 | Phishing clones / lookalike bots (Getgems drainers 2024-2026) | Yes (ops) | Not fixable in code: publish the official bot, app URL and registry address; keep the bot token and GitHub account behind 2FA |
-| Compiler bugs (Vyper 2023) | Watch | Tact 1.6.13 is the latest release; re-check advisories before mainnet |
+| Compiler bugs (Vyper 2023) | Watch | Tact 1.6.13 is still the latest release (checked Dec 6, 2026); re-check advisories before every upgrade |
 | Editable NFT content bait-and-switch (mutable-metadata swaps 2021-2023; editable TON items) | Yes, by policy (found by Gemini) | Escrow trades the NFT's address, not its content: an item whose editor can change its content during a trade is a bait-and-switch risk. **Policy: only collections whose items cannot be edited may be added to the vetted list** (`KNOWN_COLLECTIONS`); check each collection's item code before adding it |
-| Shared web origin (Telegram Mini App WebView storage on a shared origin) | Yes (ops, found by Gemini) | The app is served from `dwugamess-lab.github.io`, an origin shared by every GitHub Pages site on that account, so any other page published there could read the TON Connect session stored by the app. **Before mainnet: serve the Mini App from a dedicated origin** (a custom domain, or the dedicated tgcloud subdomain from the deploy-app workflow) and publish nothing else on it |
+| Shared web origin (Telegram Mini App WebView storage on a shared origin) | Yes (ops, found by Gemini) | The app is served from `dwugamess-lab.github.io`, an origin shared by every GitHub Pages site on that account, so any other page published there could read the TON Connect session stored by the app. Done: the app is served from `pactly-app.pages.dev`, its own origin, with nothing else published on it |
 | Oracle/flash-loan manipulation, bridges, signature replay, upgradeable proxies, weak entropy, governance votes, unbounded loops | No | Pactly has no oracle, pool, loan, bridge, signatures, upgrade path, randomness, voting or loops over user data |
 
 
@@ -185,7 +207,7 @@ Scope: the owner page (`?admin=pause`), GRAM wording, the live price cap, the re
 | R6-1 | Medium | The price cap can be set to any value, including 0 (no cap), with no warning; a social-engineered owner could sign it without noticing. The owner page also sent this action without the full-address confirmation screen (Gemini wrongly assumed it used one) | Fixed: the change goes through the confirmation screen, showing the old and new cap. There is a loud warning when removing the cap or raising it more than 10 times. The cap box starts empty instead of pre-filled. The contract still accepts any value: raising the cap cannot move anyone's funds, so a contract change and new deploy was not worth it. The real protection is a multisig owner on mainnet |
 | R6-2 | Low | Price inputs accepted negative numbers and values below the minimum or above the cap; the wallet signed and the contract refused | Fixed: `parsePrice` accepts digits and a dot only, up to 9 decimals, within the contract's amount range, no less than the 0.1 minimum and no more than the live cap. A comma gets a clear message |
 | R6-3 | Low | Name confusion: GRAM (the native coin, formerly Toncoin) versus an unrelated GRAM jetton | Fixed: the confirmation screen says amounts are the native coin of the TON network, never a GRAM token or jetton. Contracts only ever take the native coin |
-| R6-4 | Low (ops) | Owner = fee wallet = everyday hot wallet on testnet | Accepted for testnet. **Before mainnet: multisig owner, separate fee wallet** |
+| R6-4 | Low (ops) | Owner = fee wallet = everyday hot wallet on testnet | Done on mainnet: multisig owner and a separate fee wallet |
 | R6-5 | Info | Old testnet registries (owner `…ha_a`) are unpaused | Checked on-chain: all five have `nextId 0` (no trades ever), hold only test coins, and the app ignores them. Links to them show "not genuine" (fails closed) |
 | R6-6 | Info | Keeper after the registry change | Checked in the run log: no `REGISTRY` repository variable is set, so the keeper follows `config/registry.testnet.json` (the new registry). GitHub's scheduled runs can lag by an hour or more; anyone can still close an expired trade themselves |
 | R6-7 | Info | Oversized cap input (beyond the contract's amount range) threw an error in the page | Fixed by `parseGram` |
