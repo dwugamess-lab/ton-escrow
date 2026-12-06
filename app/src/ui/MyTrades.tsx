@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
-import { BOT_USERNAME, GAS } from '../config';
+import { BOT_USERNAME, EXPLORER, GAS } from '../config';
 import { Verification, nftData, ton, short, txCloseOffer, txDealClose, txDealCommit, txDealPay, txNftToChecked, txRetryDelivery, verifyItem } from '../chain';
 import { Item, Monogram, Send, ago, nameOf } from './common';
 import { cancelListingMsg, lockMsg } from './Sell';
 
 type Row = { key: string; seg: 'listings' | 'offers' | 'deals' | 'history'; item: Item; title: string; badge: string; tone: 'amber' | 'green' | 'blue' | 'grey'; text: string; actions: JSX.Element[]; action: boolean;
     /** History only: which way the GRAM went in a completed trade. */
-    flow?: 'bought' | 'sold' };
+    flow?: 'bought' | 'sold';
+    /** History only: the other side's wallet, shown in full when the row is opened (never shortened). */
+    party?: { label: string; addr: Address } };
 
 /** Everything the connected wallet is part of, with the one next action per row. */
 export function useMyTrades(me: string, items: Item[], linked: Item | null, names: Map<string, string>, send: Send) {
@@ -28,7 +30,7 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
 
     const rows: Row[] = [];
     if (!meA) return { rows, needs: 0 };
-    const when = (i: Item) => (i.c.createdAt ? ` · started ${ago(i.c.createdAt)}` : '');
+    const when = (i: Item) => (i.c.createdAt ? ` · ${ago(i.c.createdAt)}` : '');
     const all = linked && !items.find((i) => i.c.address.equals(linked.c.address)) ? [linked, ...items] : items;
     for (const i of all) {
         const k = i.c.address.toString();
@@ -42,7 +44,7 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
             const s = i.st.s;
             if (!s.cfg.seller.equals(meA)) {
                 if (s.closed && s.nftTo && s.nftTo.equals(meA)) rows.push({ key: k, seg: 'history', item: i, title: n, badge: 'Bought', tone: 'grey', action: false, flow: 'bought',
-                    text: `You paid ${ton(s.price)} GRAM · from ${short(s.cfg.seller)}${when(i)}`, actions: [] });
+                    text: `You paid ${ton(s.price)} GRAM${when(i)}`, actions: [], party: { label: 'Seller wallet', addr: s.cfg.seller } });
                 continue;
             }
             if (!s.closed && !s.active) rows.push({ key: k, seg: 'listings', item: i, title: n, badge: 'Half done', tone: 'amber', action: true,
@@ -55,7 +57,8 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
             else {
                 const sold = !!s.nftTo && !s.nftTo.equals(meA);
                 rows.push({ key: k, seg: 'history', item: i, title: n, badge: sold ? 'Sold' : 'Cancelled', tone: 'grey', action: false, flow: sold ? 'sold' : undefined,
-                    text: sold ? `You received ${ton(s.price)} GRAM · to ${short(s.nftTo!)}${when(i)}` : `Listing cancelled, item returned to you${when(i)}`, actions: [] });
+                    text: sold ? `You received ${ton(s.price)} GRAM${when(i)}` : `Listing cancelled, item returned to you${when(i)}`, actions: [],
+                    party: sold ? { label: 'Buyer wallet', addr: s.nftTo! } : undefined });
             }
         } else if (i.st.kind === 'offer') {
             const s = i.st.s; const expired = now >= Number(s.cfg.expiry);
@@ -89,8 +92,9 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
                 const done = !!s.nftTo && s.nftTo.equals(s.cfg.buyer);
                 rows.push({ key: k, seg: 'history', item: i, title: `Private deal: ${n}`, badge: done ? (isSeller ? 'Sold' : 'Bought') : 'Cancelled', tone: 'grey', action: false,
                     flow: done ? (isSeller ? 'sold' : 'bought') : undefined,
-                    text: done ? `${isSeller ? 'You received' : 'You paid'} ${ton(s.cfg.price)} GRAM · ${isSeller ? 'to' : 'from'} ${short(isSeller ? s.cfg.buyer : s.cfg.seller)}${when(i)}`
-                        : `Deal closed without a sale; item and GRAM went back${when(i)}`, actions: [] });
+                    text: done ? `${isSeller ? 'You received' : 'You paid'} ${ton(s.cfg.price)} GRAM${when(i)}`
+                        : `Deal closed without a sale; item and GRAM went back${when(i)}`, actions: [],
+                    party: { label: isSeller ? 'Buyer wallet' : 'Seller wallet', addr: isSeller ? s.cfg.buyer : s.cfg.seller } });
                 continue;
             }
             const needs = !s.closed && ((expired) || (isSeller && !s.sellerDeposited) || (isBuyer && s.sellerDeposited && !s.buyerPaid));
@@ -149,6 +153,7 @@ function DealActions({ addr, s, me, name, send }: { addr: Address; s: any; me: A
 type Seg = 'action' | 'listings' | 'offers' | 'deals' | 'history';
 export function MyTrades({ me, rows, names, onNewOffer }: { me: string; rows: Row[]; names: Map<string, string>; onNewOffer: () => void }) {
     const [seg, setSeg] = useState<Seg>(() => (rows.some((r) => r.action) ? 'action' : 'listings'));
+    const [open, setOpen] = useState('');
     if (!me) return <p className="muted">Connect your wallet to see your trades.</p>;
     const shown = seg === 'action' ? rows.filter((r) => r.action) : rows.filter((r) => r.seg === seg);
     const active = shown.filter((r) => r.tone !== 'grey');
@@ -159,10 +164,22 @@ export function MyTrades({ me, rows, names, onNewOffer }: { me: string; rows: Ro
         const st = r.item.st; return t + (st.kind === 'sale' ? st.s.price : st.s.cfg.price);
     }, 0n);
     const card = (r: Row) => (
-        <div key={r.key} className={'card trade ' + r.tone}>
+        <div key={r.key} className={'card trade ' + r.tone + (r.party ? ' tap' : '')} onClick={r.party ? () => setOpen(open === r.key ? '' : r.key) : undefined}>
             <div className="row"><span className="row"><Monogram name={nameOf(names, r.item.st.s.cfg.nft)} size={32} /><b>{r.title}</b></span><span className={'pill ' + r.tone}>{r.badge}</span></div>
             <div className="small muted2">{r.text}</div>
             {r.actions.length > 0 && <div className="row wrap">{r.actions}</div>}
+            {r.party && open !== r.key && <div className="small muted">Tap for details ▾</div>}
+            {r.party && open === r.key && (
+                <div className="stack" onClick={(e) => e.stopPropagation()}>
+                    <div className="lbl">{r.party.label} (full)</div>
+                    <code className="addr">{r.party.addr.toString({ bounceable: false })}</code>
+                    <div className="row">
+                        <button className="link" onClick={() => navigator.clipboard?.writeText(r.party!.addr.toString({ bounceable: false }))}>Copy</button>
+                        <a href={`${EXPLORER}/${r.party.addr.toString({ bounceable: false })}`} target="_blank" rel="noreferrer">View on Tonviewer</a>
+                        <a href={`${EXPLORER}/${r.item.c.address.toString()}`} target="_blank" rel="noreferrer">Trade contract</a>
+                    </div>
+                </div>
+            )}
         </div>
     );
     return (

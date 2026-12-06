@@ -8,6 +8,7 @@ import {
     ton, pct,
 } from './chain';
 import { Item, StatusCard, nameOf, useNames, useSend } from './ui/common';
+import { RecordPage, useRecord } from './ui/Record';
 import { ItemPage, Market, OfferForm, useChecks } from './ui/Market';
 import { PrivateDealForm, SellFlow, cancelListingMsg, lockMsg } from './ui/Sell';
 import { MyTrades, useMyTrades } from './ui/MyTrades';
@@ -206,7 +207,7 @@ export default function App() {
     return <Main />;
 }
 
-type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer' } | { kind: 'trust' };
+type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer' } | { kind: 'trust' } | { kind: 'record' };
 
 function TrustSheet({ onClose }: { onClose: () => void }) {
     return (
@@ -317,6 +318,7 @@ function Main() {
     const names = useNames(nfts);
     const sales = useMemo(() => items.filter((i) => i.st.kind === 'sale' && i.st.s.active && !i.st.s.closed), [items]);
     const checks = useChecks(sales);
+    const rec = useRecord(items);
     const { rows, needs } = useMyTrades(me, items, linked, names, send);
     const meA = me ? Address.parse(me) : null;
     const halfDone = meA ? items.filter((i) => i.st.kind === 'sale' && i.st.s.cfg.seller.equals(meA) && !i.st.s.active && !i.st.s.closed) : [];
@@ -327,7 +329,9 @@ function Main() {
     let body: JSX.Element;
     if (overlay?.kind === 'item') {
         const live = items.find((i) => i.c.address.equals(overlay.item.c.address)) ?? overlay.item;
-        body = <ItemPage item={live} me={me} names={names} v={checks[live.c.address.toString()]} send={send} onBack={() => setOverlay(null)} />;
+        body = <ItemPage item={live} me={me} names={names} v={checks[live.c.address.toString()]} send={send} onBack={() => setOverlay(null)} rec={rec} />;
+    } else if (overlay?.kind === 'record') {
+        body = <RecordPage rec={rec} names={names} updated={updated} onBack={() => setOverlay(null)} />;
     } else if (overlay?.kind === 'private') {
         body = <PrivateDealForm me={me} send={send} onBack={() => setOverlay(null)} />;
     } else if (overlay?.kind === 'offer') {
@@ -352,7 +356,7 @@ function Main() {
                         </div>
                     );
                 })}
-                <Market sales={sales} names={names} checks={checks} onOpen={(item) => setOverlay({ kind: 'item', item })} updated={updated} refreshing={refreshing} onRefresh={reload} />
+                <Market sales={sales} names={names} checks={checks} onOpen={(item) => setOverlay({ kind: 'item', item })} updated={updated} refreshing={refreshing} onRefresh={reload} rec={rec} onRecord={() => setOverlay({ kind: 'record' })} />
             </div>
         );
     }

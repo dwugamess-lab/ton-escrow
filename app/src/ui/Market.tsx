@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
 import { EXPLORER, GAS, knownCollectionName } from '../config';
 import { Verification, parsePrice, short, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
@@ -23,7 +24,7 @@ export function useChecks(sales: Item[]) {
     return checks;
 }
 
-export function Market({ sales, names, checks, onOpen, updated, refreshing, onRefresh }: { sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void; updated: number; refreshing: boolean; onRefresh: () => void }) {
+export function Market({ sales, names, checks, onOpen, updated, refreshing, onRefresh, rec, onRecord }: { rec: TradeRecord; onRecord: () => void; sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void; updated: number; refreshing: boolean; onRefresh: () => void }) {
     const [, tick] = useState(0);
     useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 15000); return () => clearInterval(t); }, []);
     const [cat, setCat] = useState<Cat>('all');
@@ -53,6 +54,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
     const count = (c: Cat) => sales.filter((i) => c === 'all' || catOf(i) === c).length;
     return (
         <div className="stack">
+            <RecordStrip rec={rec} onOpen={onRecord} />
             <label className="search big"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
                 <input aria-label="Search listings" placeholder="Search @name, +888 or address" value={q} onChange={(e) => setQ(e.target.value)} /></label>
             <div className="row">
@@ -87,7 +89,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
 }
 
 /** The item page: everything about one listing, with Buy / Make an offer. */
-export function ItemPage({ item, me, names, v, send, onBack }: { item: Item; me: string; names: Map<string, string>; v: Verification | undefined; send: Send; onBack: () => void }) {
+export function ItemPage({ item, me, names, v, send, onBack, rec }: { rec: TradeRecord; item: Item; me: string; names: Map<string, string>; v: Verification | undefined; send: Send; onBack: () => void }) {
     const [offer, setOffer] = useState(false);
     const [newPrice, setNewPrice] = useState('');
     const [err, setErr] = useState('');
@@ -128,6 +130,7 @@ export function ItemPage({ item, me, names, v, send, onBack }: { item: Item; me:
             </div>
             <div className="card table">
                 <div className="trow"><span className="muted">Seller</span><span>{mine ? 'You' : short(s.cfg.seller)}</span></div>
+                <SellerRecord rec={rec} seller={s.cfg.seller} />
                 {item.c.createdAt ? <div className="trow"><span className="muted">Listed</span><span>{ago(item.c.createdAt)}</span></div> : null}
                 <div className="trow"><span className="muted">How it works</span><span className="right">The item sits in an escrow contract. You pay, it is sent to you in the same step.</span></div>
             </div>
