@@ -1,7 +1,7 @@
 import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuilder } from '@ton/core';
 import { TonClient } from '@ton/ton';
 import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
-import { throttledAdapter } from './throttle';
+import { indexFetch, throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
@@ -145,12 +145,9 @@ function nftLabel(n: any, meta: any): string {
  *  Read-only and best effort: a failed lookup just leaves the address box. */
 export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> {
     const out: OwnedNft[] = [];
-    const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
     for (let offset = 0; offset < max; offset += 100) {
         const url = `${INDEX_API}/nft/items?owner_address=${encodeURIComponent(owner.toRawString())}&limit=100&offset=${offset}`;
-        const r = await fetch(url, { headers });
-        if (!r.ok) throw new Error('lookup failed');
-        const j = await r.json();
+        const j = await indexFetch(url);
         const items: any[] = j.nft_items ?? [];
         for (const n of items) {
             try {
@@ -165,7 +162,6 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
             } catch { /* skip malformed entries */ }
         }
         if (items.length < 100) break;
-        if (!TONCENTER_KEY) await new Promise((z) => setTimeout(z, 1100));   // free tier: 1 request per second
     }
     out.sort((a, b) => Number(!!b.collectionName) - Number(!!a.collectionName) || a.name.localeCompare(b.name));
     return out;
@@ -175,8 +171,7 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
 export async function describeNft(nft: Address): Promise<TxItem> {
     let name = 'NFT';
     try {
-        const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
-        const j = await (await fetch(`${INDEX_API}/nft/items?address=${encodeURIComponent(nft.toRawString())}&limit=1`, { headers })).json();
+            const j = await indexFetch(`${INDEX_API}/nft/items?address=${encodeURIComponent(nft.toRawString())}&limit=1`);
         const n = j.nft_items?.[0];
         if (n) name = nftLabel(n, j.metadata?.[n.address]);
     } catch { /* keep the generic name */ }
@@ -189,23 +184,15 @@ export async function describeNft(nft: Address): Promise<TxItem> {
 const nameCache = new Map<string, string>();
 export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
     const want = addrs.filter((a) => !nameCache.has(a.toRawString()));
-    const headers: Record<string, string> = TONCENTER_KEY ? { 'X-API-Key': TONCENTER_KEY } : {};
     for (let i = 0; i < want.length; i += 50) {
         const part = want.slice(i, i + 50);
         const q = part.map((a) => 'address=' + encodeURIComponent(a.toRawString())).join('&');
-        // The free indexer rate-limits bursts (HTTP 429): try up to 3 times before giving up.
-        for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-                const r = await fetch(`${INDEX_API}/nft/items?${q}&limit=50`, { headers });
-                if (!r.ok) throw new Error(String(r.status));
-                const j = await r.json();
-                for (const n of j.nft_items ?? []) {
-                    try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); } catch { /* skip */ }
-                }
-                break;
-            } catch { await new Promise((z) => setTimeout(z, 1200 * (attempt + 1))); }
-        }
-        if (!TONCENTER_KEY && i + 50 < want.length) await new Promise((z) => setTimeout(z, 1100));
+        try {
+            const j = await indexFetch(`${INDEX_API}/nft/items?${q}&limit=50`);
+            for (const n of j.nft_items ?? []) {
+                try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); } catch { /* skip */ }
+            }
+        } catch { /* names are best effort */ }
     }
     // Telegram usernames and numbers can also name themselves: ask the item directly.
     for (const a of want.filter((x) => !nameCache.has(x.toRawString())).slice(0, 10)) {
