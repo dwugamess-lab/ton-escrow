@@ -30,7 +30,7 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
 
     const rows: Row[] = [];
     if (!meA) return { rows, needs: 0 };
-    const when = (i: Item) => (i.c.createdAt ? ` · ${ago(i.c.createdAt)}` : '');
+    const when = (i: Item) => (i.c.createdAt ? ` · started ${ago(i.c.createdAt)}` : '');
     const all = linked && !items.find((i) => i.c.address.equals(linked.c.address)) ? [linked, ...items] : items;
     for (const i of all) {
         const k = i.c.address.toString();
