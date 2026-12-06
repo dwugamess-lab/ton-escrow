@@ -219,7 +219,7 @@ function TrustSheet({ onClose }: { onClose: () => void }) {
                 <div className="card table">
                     <div className="trow"><span>Most per trade</span><b>{BETA_CAP_TEXT}</b></div>
                     <div className="trow"><span>Pactly fee</span><b>0%</b></div>
-                    <div className="trow"><span>Who holds your item</span><span className="right">Its own escrow contract, never Pactly</span></div>
+                    <div className="trow stackrow"><span>Who holds your item</span><span>Its own escrow contract, never Pactly</span></div>
                 </div>
                 <b>What we have done</b>
                 <div className="small muted2">Automated security scanners; hundreds of random test trades, including mistakes and attacks, checked by computer (fuzz testing); and five AI-assisted code reviews (Claude, ChatGPT, Gemini, Grok, DeepSeek). These reduce risk. A professional audit is planned before the beta limits go up.</div>
