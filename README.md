@@ -93,6 +93,6 @@ TON Connect manifest for that address.
 Telegram Serverless hosting (`deploy-app.yml`, manual) is ready for when the bot leaves
 its beta waitlist: save BotFather → bot → Serverless → CLI Access token as secret `TGCLOUD_TOKEN`.
 
-Optional: repo variable `BOT_USERNAME` (default `PactlyMarketBot`) for deal links, and
+Optional: repo variable `BOT_USERNAME` (default `TwinsealBot`) for deal links, and
 secret `APP_TONCENTER_KEY` (a free toncenter testnet key) to load faster.
 The key ends up in the public page, so never reuse the keeper's key.

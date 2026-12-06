@@ -48,14 +48,14 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
                 <div className="row"><input placeholder="NFT item address" value={paste} onChange={(e) => setPaste(e.target.value)} /><button className="ghost" onClick={usePaste}>Use</button></div>
             </details>
             {err && <div className="warnc small">{err}</div>}
-            {picked && !picked.vetted && <div className="warnc small">{picked.name} is from an unverified collection. You can list it, but the Pactly app does not let buyers buy it yet.</div>}
+            {picked && !picked.vetted && <div className="warnc small">{picked.name} is from an unverified collection. You can list it, but the Twinseal app does not let buyers buy it yet.</div>}
             <div className="cta"><button className="btn" disabled={!picked} onClick={() => setStep('price')}>{picked ? `Continue with ${picked.name}` : 'Pick an item'}</button></div>
         </div>
     );
 
     if (!picked) { setStep('pick'); return null; }
     const card = (
-        <div className="card itemcard"><Monogram name={picked.name} /><div><div className="lname">{picked.name}</div><div className={'small ' + (picked.vetted ? 'ok' : 'warnc')}>{picked.vetted ? `✓ Pactly-verified · ${picked.collectionLabel}` : 'Unverified collection'}</div></div></div>
+        <div className="card itemcard"><Monogram name={picked.name} /><div><div className="lname">{picked.name}</div><div className={'small ' + (picked.vetted ? 'ok' : 'warnc')}>{picked.vetted ? `✓ Twinseal-verified · ${picked.collectionLabel}` : 'Unverified collection'}</div></div></div>
     );
 
     if (step === 'price') {
@@ -71,7 +71,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
                 <div className="small muted">{price && !ok ? <span className="warnc">{p as string}</span> : 'Typed .2? We read it as 0.2. Minimum 0.1 · maximum 500 GRAM during beta.'}</div>
                 {ok && <div className="card table">
                     <div className="trow"><span>Buyer pays</span><span>{ton(p as bigint)} GRAM</span></div>
-                    <div className="trow"><span>Pactly fee (beta)</span><span>0%</span></div>
+                    <div className="trow"><span>Twinseal fee (beta)</span><span>0%</span></div>
                     <div className="trow total"><b>You receive</b><b>{ton(p as bigint)} GRAM</b></div>
                 </div>}
                 <div className="cta"><button className="btn" disabled={!ok} onClick={() => setStep('review')}>Review costs</button></div>
@@ -88,7 +88,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
                 item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString() },
                 action: `Yes, create the listing for ${picked.name}`,
                 lines: [['Listing setup (unused part comes back when the listing closes)', `${GAS.createSale} GRAM`]],
-                dest: { title: 'Goes to: the Pactly registry', explain: 'It creates your own listing contract. Your item stays in your wallet until signature 2.', tag: 'Goes to' },
+                dest: { title: 'Goes to: the Twinseal registry', explain: 'It creates your own listing contract. Your item stays in your wallet until signature 2.', tag: 'Goes to' },
                 itemRole: { title: `The item you are listing: ${picked.name}`, explain: 'Its ID on the TON network. Nothing moves yet.', tag: 'Your item' },
                 done: 'Listing created (signature 1 of 2). Now lock the item to go live.',
             });
@@ -195,7 +195,7 @@ export function PrivateDealForm({ me, send, onBack }: { me: string; send: Send; 
             item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString() },
             action: `Yes, create private deal for ${picked.name}`,
             lines: [['Your commitment (returned when the deal completes or expires)', '0.1 GRAM'], ['Gas', `${fromNano(toNano(GAS.createDeal) - toNano('0.1'))} GRAM`]],
-            dest: { title: 'Goes to: the Pactly registry', explain: 'It creates the escrow contract for this deal. Nothing else moves yet.', tag: 'Goes to' },
+            dest: { title: 'Goes to: the Twinseal registry', explain: 'It creates the escrow contract for this deal. Nothing else moves yet.', tag: 'Goes to' },
             extra: { title: 'Your buyer', explain: 'Only this wallet can pay into the deal. Compare it with the address your buyer sent you.', tag: 'Buyer', addr: buyer.toString({ bounceable: false }) },
             itemRole: { title: `The item: ${picked.name}`, explain: 'You lock it in the deal in the next step.', tag: 'Your item' },
             ack: "I checked the buyer's full address",
@@ -214,7 +214,7 @@ export function PrivateDealForm({ me, send, onBack }: { me: string; send: Send; 
                 <label className="field grow"><span className="lbl">Deadline</span><select value={hours} onChange={(e) => setHours(e.target.value)}><option value="24">24 hours</option><option value="48">48 hours</option><option value="72">72 hours</option></select></label>
             </div>
             {err && <div className="warnc small">{err}</div>}
-            <div className="small muted">Next you get a link to send your buyer. It opens this deal straight in Pactly.</div>
+            <div className="small muted">Next you get a link to send your buyer. It opens this deal straight in Twinseal.</div>
             <div className="cta"><button className="btn" disabled={!me} onClick={create}>{picked ? `Review private deal for ${picked.name}` : 'Review private deal'}</button></div>
         </div>
     );

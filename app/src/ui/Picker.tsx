@@ -15,13 +15,13 @@ type Group = { key: string; label: string; vetted: boolean; items: OwnedNft[] };
 export function NftPicker({ me, value, onPick }: { me: string; value: string; onPick: (n: OwnedNft) => void }) {
     const [list, setList] = useState<OwnedNft[] | null>(null);
     const [failed, setFailed] = useState(false);
-    const saved = (() => { try { return JSON.parse(localStorage.getItem('pactly.picker') || '{}'); } catch { return {}; } })();
+    const saved = (() => { try { return JSON.parse(localStorage.getItem('twinseal.picker') || '{}'); } catch { return {}; } })();
     const [view, setView] = useState<'tiles' | 'list'>(saved.view === 'list' ? 'list' : 'tiles');
     const [desc, setDesc] = useState(false);
     const [q, setQ] = useState('');
     const [open, setOpen] = useState<Record<string, boolean>>({});
     const [sortSheet, setSortSheet] = useState(false);
-    useEffect(() => { try { localStorage.setItem('pactly.picker', JSON.stringify({ view })); } catch { /* storage unavailable */ } }, [view]);
+    useEffect(() => { try { localStorage.setItem('twinseal.picker', JSON.stringify({ view })); } catch { /* storage unavailable */ } }, [view]);
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
         setList(null); setFailed(false);
@@ -107,7 +107,7 @@ export function NftPicker({ me, value, onPick }: { me: string; value: string; on
             {!groups.length && <p className="muted small">Nothing matches “{q}”.</p>}
             {vetted.map((g) => (
                 <section key={g.key} className="pgroup">
-                    <div className={'phead' + (open[g.key] && g.items.length > BIG ? ' sticky' : '')}><b>{g.label} <span className="muted">{g.items.length}</span></b><span className="small ok">✓ Pactly-verified</span></div>
+                    <div className={'phead' + (open[g.key] && g.items.length > BIG ? ' sticky' : '')}><b>{g.label} <span className="muted">{g.items.length}</span></b><span className="small ok">✓ Twinseal-verified</span></div>
                     {body(g)}
                 </section>
             ))}
@@ -115,12 +115,12 @@ export function NftPicker({ me, value, onPick }: { me: string; value: string; on
             {other.map((g) => (open[g.key] || searching) ? (
                 <section key={g.key} className="pgroup">
                     <div className="phead"><b>{g.label} <span className="muted">{g.items.length}</span></b><button className="link small" onClick={() => setOpen({ ...open, [g.key]: false })}>Hide</button></div>
-                    <div className="small warnc">Unverified: the Pactly app does not let buyers buy this yet</div>
+                    <div className="small warnc">Unverified: the Twinseal app does not let buyers buy this yet</div>
                     {body(g)}
                 </section>
             ) : (
                 <button key={g.key} className="pcollapsed" onClick={() => setOpen({ ...open, [g.key]: true })}>
-                    <span><b>{g.label}</b> · {g.items.length}<br /><span className="small warnc">Unverified: the Pactly app does not let buyers buy this yet</span></span><span aria-hidden="true">▸</span>
+                    <span><b>{g.label}</b> · {g.items.length}<br /><span className="small warnc">Unverified: the Twinseal app does not let buyers buy this yet</span></span><span aria-hidden="true">▸</span>
                 </button>
             ))}
             {sortSheet && (

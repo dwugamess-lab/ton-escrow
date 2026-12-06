@@ -215,19 +215,19 @@ function TrustSheet({ onClose }: { onClose: () => void }) {
         <div className="modal" role="dialog" aria-modal="true" aria-label="Beta and safety" onClick={onClose}>
             <div className="sheet" onClick={(e) => e.stopPropagation()}>
                 <div className="grab" />
-                <h2 className="h2">Pactly is in beta</h2>
+                <h2 className="h2">Twinseal is in beta</h2>
                 <div className="warnbox"><b>Not yet professionally audited. Use small amounts.</b></div>
                 <div className="card table">
                     <div className="trow"><span>Most per trade</span><b>{BETA_CAP_TEXT}</b></div>
-                    <div className="trow"><span>Pactly fee</span><b>0%</b></div>
-                    <div className="trow stackrow"><span>Who holds your item</span><span>Its own escrow contract, never Pactly</span></div>
+                    <div className="trow"><span>Twinseal fee</span><b>0%</b></div>
+                    <div className="trow stackrow"><span>Who holds your item</span><span>Its own escrow contract, never Twinseal</span></div>
                 </div>
                 <b>What we have done</b>
                 <div className="small muted2">Automated security scanners; hundreds of random test trades, including mistakes and attacks, checked by computer (fuzz testing); and five AI-assisted code reviews (Claude, ChatGPT, Gemini, Grok, DeepSeek). These reduce risk. A professional audit is planned before the beta limits go up.</div>
                 <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md" target="_blank" rel="noreferrer">Read the security summary</a>
-                <b>Pactly-verified means</b>
+                <b>Twinseal-verified means</b>
                 <div className="small muted2">The item cannot be changed by its creator and comes from a known issuer (Telegram). We checked the collection. Others show as unverified.</div>
-                <div className="small muted2">Only use @{BOT_USERNAME || 'PactlyMarketBot'}. We never DM you first and never ask for your recovery words.</div>
+                <div className="small muted2">Only use @{BOT_USERNAME || 'TwinsealBot'}. We never DM you first and never ask for your recovery words.</div>
                 <button className="btn" onClick={onClose}>Got it</button>
             </div>
         </div>
@@ -281,8 +281,8 @@ function Main() {
     const [linked, setLinked] = useState<Item | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [ack, setAck] = useState<boolean>(() => { try { return localStorage.getItem('pactly_beta_ack_v2') === '1'; } catch { return false; } });
-    const closeTrust = () => { try { localStorage.setItem('pactly_beta_ack_v2', '1'); } catch { /* storage unavailable */ } setAck(true); setOverlay(null); };
+    const [ack, setAck] = useState<boolean>(() => { try { return localStorage.getItem('twinseal_beta_ack_v2') === '1'; } catch { return false; } });
+    const closeTrust = () => { try { localStorage.setItem('twinseal_beta_ack_v2', '1'); } catch { /* storage unavailable */ } setAck(true); setOverlay(null); };
     useEffect(() => { if (REGISTRY) registryConfig().then((c) => setLiveCap(c.maxPrice)).catch(() => {}); }, []);
 
     const [updated, setUpdated] = useState(0);
@@ -309,7 +309,7 @@ function Main() {
                 const st = await readVerified(a);
                 const ok = st && st.kind === 'deal' ? st : null;
                 setLinked(ok ? { c: { kind: 'deal', address: a }, st: ok } : null);
-                if (!ok) setError(st ? 'This link points to a listing or offer, not a private deal.' : 'This deal link is not a genuine Pactly contract. Do not send anything to it.');
+                if (!ok) setError(st ? 'This link points to a listing or offer, not a private deal.' : 'This deal link is not a genuine Twinseal contract. Do not send anything to it.');
             }
         } catch (e) {
             setError(loadErrorText(e));
