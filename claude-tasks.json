@@ -103,7 +103,8 @@
       "task": "Ask the owner once whether to take down the old testnet copy on GitHub Pages; do what they decide",
       "test": "Owner's decision recorded in the note and carried out",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-08: asked once; the owner chose to KEEP the testnet copy at https://dwugamess-lab.github.io/ton-escrow/ (test coins only; docs/BUG_BOUNTY.md sends testers there). Nothing to change."
     },
     {
       "id": 16,
