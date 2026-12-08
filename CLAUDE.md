@@ -47,3 +47,9 @@ The owner does not code. When a step needs the owner (merge, deploy, secrets, wa
   what is known). Bad: "[TON_CONNECT_SDK_ERROR] BadRequestError…".
 - Good amount display: `12.5 GRAM`. Bad: `12500000000 nanoTON` or `12.5 TON`.
 - Good change: fix + new test in `tests/` that fails before and passes after (see PR #15, Telemint top-up).
+
+## Advisor and model rules (apply to every project)
+- If an advisor model is set, you MUST consult it: before choosing a plan or approach, when an error repeats or the cause is unclear, before marking any task done, and for anything involving payments, wallets, keys, smart contracts or user data. Do not skip it to save time or tokens.
+- If the task touches payments, wallets, smart contracts or security and you are not running as Opus (or a stronger model), stop first and tell the owner in plain words: "This is high-risk work. Please type /model opus before I continue."
+- The owner is not a coder. Explain decisions in plain, simple English.
+- When the owner says "spar" or "brainstorm": this must be run by Opus. If you are not Opus, stop and say "Sparring needs Opus. Please type /model opus first." If an advisor is set, also consult it at every step where proposals are judged.
