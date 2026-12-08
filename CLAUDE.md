@@ -11,6 +11,8 @@ It is **live on mainnet** with real user money. Treat every change as if it coul
 - The brand must not be tied to TON (an Ethereum version comes later): no "Twinseal TON Escrow".
 - Beta limits: 500 GRAM per trade, 0% fees + gas.
 - Security notes and open items: `docs/SECURITY_REVIEW.md`. Read it before touching contracts.
+- **Start of every session:** read `docs/HANDOVER.md` (what is live, accounts, loose ends, how the owner
+  works) and `claude-tasks.json`.
 
 ## Hard limits (enforced by `.claude/hooks/guard.mjs`, not just asked)
 You cannot, and must not try to work around:

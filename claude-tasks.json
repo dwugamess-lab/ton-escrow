@@ -46,6 +46,67 @@
       "test": "Owner approves the plan",
       "owner": true,
       "done": false
+    },
+    {
+      "id": 8,
+      "task": "Domain: guide the owner to buy twinseal.app (and optionally twinseal.io) at Cloudflare Registrar and attach it to the twinseal Pages project; then update APP_URL, the TON Connect manifest and the bot's Mini App URL to the new domain. On hold until the owner says go. Claude never pays",
+      "test": "https://twinseal.app opens the app; /tonconnect-manifest.json shows the new url; @TwinsealBot opens the new domain",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 9,
+      "task": "X account: guide the owner to sign up for @TwinsealApp (fallback @TwinsealHQ) with the logo and the official links from README",
+      "test": "Owner confirms the account exists and shows the official bot and app links",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 10,
+      "task": "Mainnet smoke test 5: make an offer on an item and accept it (owner's wallets, smallest amounts), guided click by click",
+      "test": "Offer appears, is accepted, item and GRAM arrive; shows in History for both sides",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 11,
+      "task": "Mainnet smoke test 6: make an offer and withdraw it, guided click by click",
+      "test": "Offer withdrawn, GRAM returned (minus gas); shows in History",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 12,
+      "task": "Mainnet smoke test 8: a private deal from creation to completion, guided click by click",
+      "test": "Deal completes: item to buyer, GRAM to seller; deal link opens via @TwinsealBot",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 13,
+      "task": "Check why My trades -> History shows two cancelled @alangesohne listings (owner remembers one). Read the registry history on-chain; if only one listing existed, fix the History bug with a test",
+      "test": "Written answer with the trade contract addresses; if a bug: test fails before the fix and passes after, npm test and app build pass",
+      "done": false
+    },
+    {
+      "id": 14,
+      "task": "Remake the bot preview video with the Twinseal name (no 'Pactly' anywhere) and help the owner add it to @TwinsealBot from Telegram Desktop. Test with a short clip first: earlier uploads failed silently",
+      "test": "Video plays in @TwinsealBot's profile previews; no old name visible in any frame",
+      "done": false
+    },
+    {
+      "id": 15,
+      "task": "Ask the owner once whether to take down the old testnet copy on GitHub Pages; do what they decide",
+      "test": "Owner's decision recorded in the note and carried out",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 16,
+      "task": "Fees after the beta: present the options (e.g. stay at or under 1% for usernames vs current 0.5%/1.5% defaults) with the competitor comparison; owner decides; prepare the multisig order steps",
+      "test": "Owner's decision recorded; README fee table updated to match; owner signs the multisig order",
+      "owner": true,
+      "done": false
     }
   ]
 }
