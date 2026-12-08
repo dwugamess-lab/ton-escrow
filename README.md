@@ -1,42 +1,88 @@
-# Escrow Market on TON
+# Twinseal
 
-Non-custodial marketplace and escrow for Telegram usernames, anonymous numbers, gifts and other TON NFTs.
-Every trade is its own smart contract that swaps the NFT and the TON in one transaction, or refunds.
+Non-custodial escrow marketplace for Telegram usernames, anonymous +888 numbers and other NFTs, as a
+Telegram Mini App. Every trade is its own smart contract that swaps the item and the GRAM in one
+transaction, or refunds both sides. Twinseal never holds anyone's item or coins.
+
+- **Bot:** [@TwinsealBot](https://t.me/TwinsealBot)
+- **App:** https://twinseal.pages.dev
+- **Mainnet registry:** `EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3` ([Tonviewer](https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3))
+
+These three are the only official ones. Anything else using the name is not ours.
+
+> GRAM is the native coin of the TON network (formerly Toncoin). It is not a token or jetton.
+> Code and command-line tools still call it TON (`toNano`, `ton("0.5")`); the app always says GRAM.
+
+## Status (Dec 2026): live on mainnet, public beta
 
 | Part | Where | Status |
 |---|---|---|
-| Smart contracts (registry, sale, offer, OTC deal) | `contracts/` (Tact) | Done, 35 tests passing |
-| Tests: unit, attack, invariant fuzzing | `tests/` | `npm test` |
-| Internal security review | `docs/SECURITY_REVIEW.md` | Done (not an external audit) |
-| Telegram Mini App (TON Connect) | `app/` | Done, needs hosting + bot |
-| Keeper bot (auto-refunds expired deals/offers) | `scripts/keeper.ts` | Done |
-| Deploy / admin scripts | `scripts/` | Done |
+| Smart contracts (registry, sale, offer, private deal) | `contracts/` (Tact 1.6.13) | Live on mainnet since Dec 5, 2026 |
+| Owner of the registry | 2-of-3 multisig `EQBDG1V9-vl19kRoapjwidMqgxMt7Bqm18tEMpjDVzjdfqhr` | Done |
+| Fee wallet | Separate wallet `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` | Done |
+| Tests | `tests/` | **106 tests pass** (`npm test`) |
+| Security review | `docs/SECURITY_REVIEW.md` | 7 review rounds and a mainnet smoke test. Internal, **not a professional audit** |
+| Mini App | `app/` | Live at https://twinseal.pages.dev (Cloudflare Pages) |
+| Keeper bot (auto-refunds expired deals and offers) | `scripts/keeper.ts` | Built; running it on mainnet is an open owner task |
 
-## Fees (set in the registry, adjustable under hard caps)
+### Beta limits
 
-| Category | Fee | How it is set |
+| Limit | Value |
+|---|---|
+| Largest trade | 500 GRAM |
+| Platform fee | **0%** during the beta (set by multisig order #2); you only pay network gas |
+| Smallest price | 0.1 GRAM |
+
+The limits go up only after a professional audit. Known open item: R-4 (the fee category on-chain follows
+the collection the seller names; the app blocks any mismatch). See `docs/SECURITY_REVIEW.md`.
+
+## Fees after the beta
+
+The final fees are **not decided yet**. Until the owner changes them, these are what the code and config hold:
+
+| Category | Fee | Where it is set |
 |---|---|---|
 | Telegram usernames, +888 numbers | 0.5% | `config/collections.mainnet.json` + `setCollections` |
-| Telegram gifts | 1% | add each gift collection to the same file with `feeBps: 100` |
-| Other NFTs | 1.5% + collection royalty | default in the registry |
-| OTC escrow deals | 1.5%, min 0.5 TON | default in the registry |
-| Launch promo | 0% | `setFees` (and `setCollections` with 0) |
+| Other NFTs (not on the list) | 1.5% + collection royalty | registry default (`defaultFeeBps`) |
+| Private deals | 1.5%, minimum 0.5 GRAM | registry default (`otcFeeBps`, `otcMinFee`) |
 
-Hard caps compiled into the code: fee ≤ 3%, royalty ≤ 10%, OTC minimum fee ≤ 1 TON. Per-trade cap: 500 TON until audited.
+Hard caps compiled into the contracts, which no owner can exceed: fee ≤ 3%, royalty ≤ 10%,
+private-deal minimum fee ≤ 1 GRAM. A trade keeps the fee it was created with, so a fee change never
+touches open trades.
 
-## 1. Build and test (any computer with Node 20+)
+Only vetted collections can be bought or paid for in the app. Today that is Telegram Usernames and
+Anonymous Telegram Numbers. A collection is added only if its items cannot be edited (see the
+"bait-and-switch" policy in `docs/SECURITY_REVIEW.md`).
+
+## How the security was checked
+
+- **106 automated tests**: unit, attack, recovery, exploit-history and race-ordering tests, plus a test that
+  runs Telegram's real username contract (copied from mainnet) against the listing contract.
+- **3 invariant fuzzers** (sale, offer, private deal) throw random honest, mistaken and hostile actions at each
+  trade type and check six safety rules after every sequence. `npm test` runs 120 sequences per type; the
+  security review ran 300 per type (900 in total); `npm run fuzz` runs 1,000 per type.
+- **Free scanners** (Misti, TSA) on every contract change: no real security findings.
+- **Seven review rounds**, the last by five AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek) that all
+  agreed on the final code. Every High and Medium finding is fixed.
+
+This is not a professional audit, and agreement among AI reviewers does not prove there are no bugs.
+Start with small amounts.
+
+## For developers
+
+### 1. Build and test (any computer with Node 20+)
 
 ```bash
 npm install
-npm run build      # compiles contracts into build/
-npm test           # 35 tests incl. 360 fuzz sequences
-npm run fuzz       # longer fuzzing: 3,000 sequences
+npm run build      # compiles the contracts into build/
+npm test           # 106 tests, including 120 fuzz sequences per trade type
+npm run fuzz       # longer fuzzing: 1,000 sequences per trade type
 ```
 
-## 2. Deploy on testnet
+### 2. Deploy your own copy on testnet
 
-You need: Tonkeeper (Settings → switch to Testnet), test TON from the Telegram bot `@testgiver_ton_bot`,
-and a few test NFTs (mint some on testnet.getgems.io).
+You need Tonkeeper (Settings → switch to Testnet), free test coins from the Telegram bot
+`@testgiver_ton_bot`, and a few test NFTs (mint some on testnet.getgems.io).
 
 ```bash
 npx blueprint run deployMarketplace --testnet --tonconnect
@@ -50,7 +96,7 @@ Put your test NFT collection address in `config/collections.testnet.json`, then:
 npx blueprint run setCollections --testnet --tonconnect
 ```
 
-## 3. Run the Mini App
+### 3. Run the Mini App locally
 
 ```bash
 cd app
@@ -60,39 +106,35 @@ npm run dev                # local test in the browser
 npm run build              # static site in app/dist
 ```
 
-1. Host `app/dist` on any static host (GitHub Pages, Netlify, Vercel, Cloudflare Pages).
-2. Edit `app/public/tonconnect-manifest.json` with the real URL and an icon, rebuild.
-3. In Telegram, open `@BotFather` → `/newbot`, then `/newapp` and give it the hosted URL.
-   Deal links can also be opened as `https://t.me/<yourbot>/<app>?startapp=deal_<address>`.
+To publish your own copy: host `app/dist` on any static host, set the real URL and an icon in
+`app/public/tonconnect-manifest.json`, then in Telegram open `@BotFather` → `/newbot` and set the Mini App
+and menu button to your URL. Deal links open as `https://t.me/<yourbot>?startapp=deal_<address>`.
 
-## 4. Run the keeper bot
+### 4. Run the keeper bot
 
-Use a separate wallet with ~2 TON for gas (it never receives user funds):
+Use a separate wallet with about 2 GRAM for gas (it never receives user funds):
 
 ```bash
 KEEPER_MNEMONIC="..." REGISTRY=EQ... NETWORK=testnet TONCENTER_KEY=... npm run keeper
 ```
 
-## 5. Before mainnet (needs the owner's decision)
+Anyone can close an expired trade themselves too, so the keeper is a convenience, not a requirement for safety.
 
-- [ ] Create a 2-of-3 multisig for the admin (owner) address, and a separate fee wallet.
-- [ ] Fork-test against the real Telegram username/number/gift NFT contracts.
-- [ ] Testnet beta with real users for at least 1 to 2 weeks.
-- [ ] External audit, or launch with the 500 TON cap + a public bug bounty.
-- [ ] Verify the Telegram collection addresses in `config/collections.mainnet.json` on tonviewer.com.
-- [ ] Deploy with `--mainnet`, run `setCollections`, set promo fees, start the keeper.
+## Hosting
 
-## Mini App hosting (testnet)
+- **Mainnet:** Cloudflare Pages project `twinseal`, built from `main` with `cd app && npm ci && npm run build:mainnet`
+  into `app/dist`. Every merge to `main` redeploys https://twinseal.pages.dev. Build settings in Cloudflare:
+  `APP_URL`, `NODE_VERSION` and `VITE_TONCENTER_KEY` (a throwaway, rate-limited key: it ends up in the public
+  page, so never reuse the keeper's key).
+- **Testnet:** GitHub Pages, published by `.github/workflows/deploy-pages.yml` whenever `app/` or the testnet
+  config changes on `main`: https://dwugamess-lab.github.io/ton-escrow/
+- **Telegram Serverless** (`deploy-app.yml`, manual) is ready for when it leaves its beta waitlist: save
+  BotFather → bot → Serverless → CLI Access token as the secret `TGCLOUD_TOKEN`.
 
-The Mini App is published free on GitHub Pages by `.github/workflows/deploy-pages.yml`
-whenever `app/` or the testnet config changes on `main` (needs a public repo and
-Settings → Pages → Source: GitHub Actions). Address: https://dwugamess-lab.github.io/ton-escrow/
-— set it in @BotFather as the bot's Mini App and menu button. The job writes the
-TON Connect manifest for that address.
+Optional repo settings: variable `BOT_USERNAME` (default `TwinsealBot`) for deal links, and secret
+`APP_TONCENTER_KEY` for a faster testnet page.
 
-Telegram Serverless hosting (`deploy-app.yml`, manual) is ready for when the bot leaves
-its beta waitlist: save BotFather → bot → Serverless → CLI Access token as secret `TGCLOUD_TOKEN`.
+## Working on this repo with Claude Code
 
-Optional: repo variable `BOT_USERNAME` (default `TwinsealBot`) for deal links, and
-secret `APP_TONCENTER_KEY` (a free toncenter testnet key) to load faster.
-The key ends up in the public page, so never reuse the keeper's key.
+Rules for Claude are in `CLAUDE.md`, the safety guard in `.claude/hooks/guard.mjs`, the task checklist in
+`claude-tasks.json` and copy-paste prompts in `docs/CLAUDE_PROMPTS.md`.

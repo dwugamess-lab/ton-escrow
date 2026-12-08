@@ -12,7 +12,8 @@
       "id": 2,
       "task": "Update README.md to match today: Twinseal name, live on mainnet, current test count and limits from docs/SECURITY_REVIEW.md, GRAM for the coin",
       "test": "Every number in README matches SECURITY_REVIEW.md; npm test passes",
-      "done": false
+      "done": true,
+      "note": "2026-12-08: README rewritten for Twinseal on mainnet. Numbers checked against SECURITY_REVIEW.md and the code: 106 tests (npm test passes 106/106), fuzz 120/type in npm test, 300/type in the review, 1,000/type with npm run fuzz; 500 GRAM cap, 0% beta fee, 0.1 GRAM minimum, hard caps 3%/10%/1 GRAM; post-beta fees marked as not decided."
     },
     {
       "id": 3,
