@@ -33,6 +33,15 @@ When a task needs one of these, stop and tell the owner the exact command to run
    Never guess addresses, amounts, fees or contract behaviour.
 6. **Broad, then narrow.** For design choices, list all reasonable options first, then compare the best 3.
 
+## Handing steps to the owner
+The owner does not code. When a step needs the owner (merge, deploy, secrets, wallets, settings):
+- Do not give written instructions only. Open the actual web page in the owner's browser, highlight the
+  exact button or field (e.g. a red outline), and tell them: "Click this."
+- Say the purpose of each click in one plain sentence (what it does and why it is needed).
+- One click at a time. After each click, check the page again before giving the next one.
+- If the step can't be done on a page Claude can open (e.g. Telegram on their phone), say so and use a
+  screenshot with the button marked instead.
+
 ## Examples of good work here
 - Good user message: "Nothing was sent. Your wallet closed before signing. Try again." (plain, says
   what is known). Bad: "[TON_CONNECT_SDK_ERROR] BadRequestError…".
