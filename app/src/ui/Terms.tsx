@@ -1,0 +1,119 @@
+// Terms & Privacy screen. Plain words, and only what is true of this build:
+// no server, no accounts, no analytics. Keep it in step with the code: if the app
+// starts storing or sending anything new, say so here and change UPDATED.
+import { BETA_CAP_TEXT, BOT_USERNAME, NETWORK, APP_NAME } from '../config';
+
+const UPDATED = '8 December 2026';
+const REPO = 'https://github.com/dwugamess-lab/ton-escrow';
+const REPORT_URL = `${REPO}/security/advisories/new`;
+const ISSUES_URL = `${REPO}/issues`;
+const REVIEW_URL = `${REPO}/blob/main/docs/SECURITY_REVIEW.md`;
+const HOST = NETWORK === 'mainnet' ? 'Cloudflare Pages' : 'GitHub Pages';
+
+function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+    return (
+        <section className="tsec" aria-labelledby={id}>
+            <h3 id={id} className="h3">{title}</h3>
+            {children}
+        </section>
+    );
+}
+
+export function TermsPage({ onBack }: { onBack: () => void }) {
+    const bot = '@' + (BOT_USERNAME || 'TwinsealBot');
+    return (
+        <article className="stack terms">
+            <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Terms &amp; Privacy</div>
+            <div className="small muted">Last updated {UPDATED}</div>
+
+            <div className="card stack tight">
+                <b>The short version</b>
+                <ul className="tlist">
+                    <li>{APP_NAME} never holds your item or your GRAM. Each trade is its own smart contract.</li>
+                    <li>We have no accounts, no database and no tracking. We store nothing about you.</li>
+                    <li>Everything you do on the blockchain is public and permanent.</li>
+                    <li>This is a beta that has <b>not been professionally audited</b>. Use small amounts.</li>
+                </ul>
+            </div>
+
+            <Section id="t-custody" title="1. We never hold your assets">
+                <p>Every listing, offer and private deal is a separate smart contract on the TON blockchain. It either swaps the item and the GRAM in one step, or gives both back. {APP_NAME} has no wallet that your item or GRAM passes through.</p>
+                <p>The registry that creates these contracts belongs to a wallet that needs 2 of 3 signatures. It can only:</p>
+                <ul className="tlist">
+                    <li>pause new trades (open trades stay safe and can still be cancelled);</li>
+                    <li>set the most a single trade may be worth;</li>
+                    <li>change the fee for <b>new</b> trades, never above 3% (a trade keeps the fee it started with);</li>
+                    <li>set the fee and creator royalty for each collection, for new trades (royalty never above 10%);</li>
+                    <li>return an item someone sent by mistake that no trade owes anyone.</li>
+                </ul>
+                <p>It cannot take, move or freeze an item or GRAM that a trade holds. Nobody, including us, can undo a transaction once it is on the blockchain.</p>
+                <p>When an offer or deal passes its deadline, either side can get their part back from <b>My trades</b>. You may need to tap the button yourself: an automatic helper for this is not running yet.</p>
+            </Section>
+
+            <Section id="t-beta" title="2. Beta limits">
+                <div className="card table">
+                    <div className="trow"><span>Most per trade</span><b>{BETA_CAP_TEXT}</b></div>
+                    <div className="trow"><span>Smallest price</span><b>0.1 GRAM</b></div>
+                    <div className="trow"><span>{APP_NAME} fee</span><b>0% during the beta</b></div>
+                    <div className="trow"><span>Network gas</span><b>Paid by you, unused part refunded</b></div>
+                </div>
+                <p className="small muted2">Fees after the beta are not decided yet. Any new fee applies only to trades started after the change, and is shown before you sign.</p>
+            </Section>
+
+            <Section id="t-risk" title="3. Risks you should know">
+                <ul className="tlist">
+                    <li><b>No professional audit yet.</b> The contracts were checked with automated tests, security scanners and several AI-assisted reviews (<a href={REVIEW_URL} target="_blank" rel="noreferrer">security summary</a>). That lowers the risk; it does not remove it. A bug could still lose funds.</li>
+                    <li><b>Blockchain transactions are final.</b> Before you sign, check the item, the amount and the full address in your wallet.</li>
+                    <li><b>Scams.</b> Only use {bot}. We never message you first and never ask for your recovery words. Fake bots and look-alike addresses are common.</li>
+                    <li><b>Outside services.</b> Telegram controls usernames and numbers and may change how they work. The TON network, your wallet app or the data service the app reads from can be slow or down for a while.</li>
+                    <li><b>Prices.</b> We do not value items or promise you can resell them.</li>
+                </ul>
+            </Section>
+
+            <Section id="t-you" title="4. Your part">
+                <ul className="tlist">
+                    <li>Keep your wallet and recovery words safe. Only you can sign for your wallet.</li>
+                    <li>Trade only items you own, and follow the laws and tax rules where you live.</li>
+                    <li>{APP_NAME} is free software whose code anyone can read. It is provided as it is, without any promise that it is error-free or always available. You use it at your own risk.</li>
+                </ul>
+            </Section>
+
+            <Section id="t-privacy" title="5. Privacy: what is (and is not) stored">
+                <p><b>{APP_NAME} stores nothing about you.</b> There is no sign-up, no server of ours, no database, no cookies and no analytics. The app's security settings block outside scripts, so no tracker can run in it.</p>
+                <p><b>On your own device</b>, the app keeps two small settings in your browser storage: that you have seen the beta notice, and how you like the item list shown. Clearing the app's data removes them.</p>
+                <p><b>On the blockchain</b>, which is public and permanent: your wallet address, the items you trade, the prices and the times. Anyone can see these, and nobody can delete them. We do not link wallet addresses to Telegram accounts.</p>
+                <p><b>Services the app talks to</b>, each with its own privacy policy:</p>
+                <ul className="tlist">
+                    <li>Telegram, which opens the app. The app does not send your Telegram name or ID anywhere.</li>
+                    <li>Your wallet app, through TON Connect, to show what you are asked to sign.</li>
+                    <li>toncenter.com, which the app asks for blockchain data, including your wallet's items once you connect.</li>
+                    <li>{HOST}, which hosts the app. Like any website host, it may keep standard access logs.</li>
+                    <li>tonviewer.com, only if you tap a link to it.</li>
+                </ul>
+                <p className="small muted2">These services can see your internet address (IP), as any website can.</p>
+            </Section>
+
+            <Section id="t-bugs" title="6. Report a bug">
+                <p><b>Security problem</b> (anything that could lose or lock someone's item or GRAM): please report it privately with GitHub's <a href={REPORT_URL} target="_blank" rel="noreferrer">"Report a vulnerability"</a> form (needs a free GitHub account). Please do not post it in public, and do not test it on other people's trades.</p>
+                <p><b>Anything else</b> (a wrong word, a screen that looks broken): open a <a href={ISSUES_URL} target="_blank" rel="noreferrer">GitHub issue</a>.</p>
+                <p className="small muted2">Never include your recovery words in a report. We will never ask for them.</p>
+            </Section>
+
+            <Section id="t-changes" title="7. Changes">
+                <p>We may update this page as {APP_NAME} grows. The date at the top shows the latest version. Fees and limits are always shown in the app before you sign.</p>
+            </Section>
+
+            <button className="btn" onClick={onBack}>Back</button>
+        </article>
+    );
+}
+
+/** Small links under each main screen. */
+export function Footer({ onTerms, onSafety }: { onTerms: () => void; onSafety?: () => void }) {
+    return (
+        <footer className="footer small">
+            <button className="link" onClick={onTerms}>Terms &amp; Privacy</button>
+            {onSafety && <><span aria-hidden="true">·</span><button className="link" onClick={onSafety}>Beta &amp; safety</button></>}
+        </footer>
+    );
+}

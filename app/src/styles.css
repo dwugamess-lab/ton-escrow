@@ -145,3 +145,12 @@ header { justify-content: space-between; margin-bottom: 8px; }
 .trow.stackrow { flex-direction: column; justify-content: flex-start; gap: 2px; }
 .trow.stackrow > span:last-child { color: var(--text); }
 .search input[type="search"] { -webkit-appearance: none; appearance: none; }
+
+/* Footer links and the Terms & Privacy page */
+.footer { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; margin-top: 24px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); }
+.footer .link { color: var(--muted); font-size: 13px; text-decoration: underline; }
+.terms p { margin: 0; }
+.terms .tsec { display: flex; flex-direction: column; gap: 8px; }
+.h3 { margin: 8px 0 0; font-size: 17px; }
+.tlist { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.stack.tight { gap: 6px; }
