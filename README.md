@@ -68,6 +68,8 @@ Anonymous Telegram Numbers. A collection is added only if its items cannot be ed
 This is not a professional audit, and agreement among AI reviewers does not prove there are no bugs.
 Start with small amounts.
 
+Found a security bug? Report it privately: see [docs/BUG_BOUNTY.md](docs/BUG_BOUNTY.md).
+
 ## For developers
 
 ### 1. Build and test (any computer with Node 20+)

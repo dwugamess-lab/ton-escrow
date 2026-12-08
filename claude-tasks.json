@@ -26,7 +26,8 @@
       "id": 4,
       "task": "Write a public bug-bounty page (docs/BUG_BOUNTY.md): scope, what counts, how to report privately, rewards to be set by the owner",
       "test": "File exists, links to SECURITY_REVIEW.md, has no reward amounts the owner has not given",
-      "done": false
+      "done": true,
+      "note": "2026-12-08: docs/BUG_BOUNTY.md: private reporting via GitHub's vulnerability form, scope (contracts, mainnet registry, app), what counts / does not (known items from SECURITY_REVIEW.md excluded), testing rules, what happens after a report. Rewards: 'to be set by the owner', no amounts. Linked from README."
     },
     {
       "id": 5,
