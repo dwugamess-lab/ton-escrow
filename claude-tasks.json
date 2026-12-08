@@ -90,7 +90,8 @@
       "id": 13,
       "task": "Check why My trades -> History shows two cancelled @alangesohne listings (owner remembers one). Read the registry history on-chain; if only one listing existed, fix the History bug with a test",
       "test": "Written answer with the trade contract addresses; if a bug: test fails before the fix and passes after, npm test and app build pass",
-      "done": false
+      "done": true,
+      "note": "2026-12-08: NOT a bug. Read on-chain (toncenter v3): the mainnet registry deployed 3 trades; two are separate listings of @alangesohne (NFT EQBdp9b4...). Listing 1 EQBM31bWG5RwqurVIQCmwS-wVXF_BwtaMAc046PIfoxx3L_8: created 6 Dec 16:11 SGT, cancelled 16:13 before the item was locked (its return attempt to the NFT bounced harmlessly). Listing 2 EQCQQIBBgJt_ymDGjfZah2y-i3mhhezOnMVwZWgN2EgO_mcw: created 16:20, item locked 16:21, cancelled 16:56, item returned. The third trade is the @ajpmotos sale EQCSJkxheLfz3dKMv7IC4FJN1RcmlC_NYEiqoMG_asC3Ch5j. @alangesohne is back in the owner's wallet."
     },
     {
       "id": 14,
