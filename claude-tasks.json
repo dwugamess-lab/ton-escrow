@@ -19,7 +19,8 @@
       "id": 3,
       "task": "Add a Terms & Privacy screen in the app: non-custodial, what data is (not) stored, beta limits and risks, no audit yet, how to report bugs. Link it from the app footer",
       "test": "cd app && npm run build succeeds; screen opens from the footer on a phone-sized window",
-      "done": false
+      "done": true,
+      "note": "2026-12-08: app/src/ui/Terms.tsx (non-custodial, what the 2-of-3 owner can and cannot do, beta limits, risks, no audit, privacy: nothing stored except 2 local settings, which outside services see what, private bug reports). Footer under Market/Sell/My trades; also linked from the Beta sheet; direct link ?page=terms or startapp=terms. app build passes; checked at 375x740 (footer -> Terms -> Back); npm test 106/106. Bug-report link needs GitHub private vulnerability reporting switched on (owner)."
     },
     {
       "id": 4,

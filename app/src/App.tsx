@@ -15,6 +15,7 @@ import { PrivateDealForm, SellFlow, cancelListingMsg, lockMsg } from './ui/Sell'
 import { MyTrades, useMyTrades } from './ui/MyTrades';
 import { loadErrorText } from './errors';
 import { useTgBack } from './tg';
+import { Footer, TermsPage } from './ui/Terms';
 import { knownCollectionName } from './config';
 
 type Tab = 'market' | 'sell' | 'trades';
@@ -33,6 +34,15 @@ function startParamDeal(): string | null {
     const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param
         || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
     return sp?.startsWith('deal_') ? sp.slice(5) : null;
+}
+
+/** Open straight on Terms & Privacy: ?page=terms, or t.me/<bot>?startapp=terms. */
+function startOnTerms(): boolean {
+    const url = new URL(window.location.href);
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param
+        || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
+    return url.searchParams.get('page') === 'terms' || sp === 'terms';
 }
 
 // ---------------- confirm + send ----------------
@@ -208,9 +218,9 @@ export default function App() {
     return <Main />;
 }
 
-type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer'; initial?: string } | { kind: 'trust' } | { kind: 'record' };
+type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer'; initial?: string } | { kind: 'trust' } | { kind: 'record' } | { kind: 'terms' };
 
-function TrustSheet({ onClose }: { onClose: () => void }) {
+function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => void }) {
     return (
         <div className="modal" role="dialog" aria-modal="true" aria-label="Beta and safety" onClick={onClose}>
             <div className="sheet" onClick={(e) => e.stopPropagation()}>
@@ -228,6 +238,7 @@ function TrustSheet({ onClose }: { onClose: () => void }) {
                 <b>Twinseal-verified means</b>
                 <div className="small muted2">The item cannot be changed by its creator and comes from a known issuer (Telegram). We checked the collection. Others show as unverified.</div>
                 <div className="small muted2">Only use @{BOT_USERNAME || 'TwinsealBot'}. We never DM you first and never ask for your recovery words.</div>
+                <button className="link left" onClick={onTerms}>Read the Terms &amp; Privacy</button>
                 <button className="btn" onClick={onClose}>Got it</button>
             </div>
         </div>
@@ -275,7 +286,7 @@ function Main() {
     const [tcui] = useTonConnectUI();
     useEffect(() => { tcui.setConnectionNetwork(CHAIN_ID); }, [tcui]);
     const [tab, setTab] = useState<Tab>(startParamDeal() ? 'trades' : 'market');
-    const [overlay, setOverlay] = useState<Overlay>(null);
+    const [overlay, setOverlay] = useState<Overlay>(() => (startOnTerms() ? { kind: 'terms' } : null));
     const [sellKey, setSellKey] = useState(0);
     const [items, setItems] = useState<Item[]>([]);
     const [linked, setLinked] = useState<Item | null>(null);
@@ -346,6 +357,8 @@ function Main() {
         body = <ItemPage item={live} me={me} names={names} v={checks[live.c.address.toString()]} send={send} onBack={() => setOverlay(null)} rec={rec} />;
     } else if (overlay?.kind === 'record') {
         body = <RecordPage rec={rec} names={names} updated={updated} onBack={() => setOverlay(null)} />;
+    } else if (overlay?.kind === 'terms') {
+        body = <TermsPage onBack={() => { setOverlay(null); window.scrollTo(0, 0); }} />;
     } else if (overlay?.kind === 'private') {
         body = <PrivateDealForm me={me} send={send} onBack={() => setOverlay(null)} />;
     } else if (overlay?.kind === 'offer') {
@@ -385,7 +398,8 @@ function Main() {
             {!REGISTRY && <div className="warnc">Registry address not configured (VITE_REGISTRY).</div>}
             {error && <div className="status st-amber"><div className="row"><span className="small">{error}</span><button className="link" onClick={() => { setLoading(true); reload(); }}>Refresh</button></div></div>}
             <StatusCard status={status} onClose={clearStatus} onMyTrades={() => { clearStatus(); setOverlay(null); setTab('trades'); }} />
-            <main className="content">{loading ? <p className="muted">Loading the market…</p> : body}</main>
+            <main className="content">{loading && overlay?.kind !== 'terms' ? <p className="muted">Loading the market…</p> : body}</main>
+            {!overlay && <Footer onTerms={() => { setOverlay({ kind: 'terms' }); window.scrollTo(0, 0); }} onSafety={NETWORK === 'mainnet' ? () => setOverlay({ kind: 'trust' }) : undefined} />}
             <nav className="tabbar" aria-label="Main">
                 {(['market', 'sell', 'trades'] as Tab[]).map((t) => (
                     <button key={t} className={'tabbtn' + (tab === t && !overlay ? ' on' : '')} aria-current={tab === t ? 'page' : undefined}
@@ -399,7 +413,7 @@ function Main() {
                 ))}
             </nav>
             {sheet}
-            {(overlay?.kind === 'trust' || (NETWORK === 'mainnet' && !ack)) && <TrustSheet onClose={closeTrust} />}
+            {(overlay?.kind === 'trust' || (NETWORK === 'mainnet' && !ack && overlay?.kind !== 'terms')) && <TrustSheet onClose={closeTrust} onTerms={() => { setOverlay({ kind: 'terms' }); window.scrollTo(0, 0); }} />}
         </div>
     );
 }
