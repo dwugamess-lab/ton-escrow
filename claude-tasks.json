@@ -1,51 +1,51 @@
 {
- "_rules": "Claude: work on the first item with done=false, one per round. Never change or delete an item's task/test text. Set done=true only after its test passes, and add a short note. Items with owner=true need the owner (deploys, wallets, money): prepare everything, then stop and hand over the exact steps.",
- "tasks": [
-  {
-   "id": 1,
-   "task": "No @PactlyMarketBot or 'Pactly' name left anywhere in the repo",
-   "test": "git grep -i -n 'pactly' returns nothing",
-   "done": true,
-   "note": "Checked 2026-12-08: no matches."
-  },
-  {
-   "id": 2,
-   "task": "Update README.md to match today: Twinseal name, live on mainnet, current test count and limits from docs/SECURITY_REVIEW.md, GRAM for the coin",
-   "test": "Every number in README matches SECURITY_REVIEW.md; npm test passes",
-   "done": true,
-   "note": "2026-12-08: README rewritten for Twinseal on mainnet. Numbers checked against SECURITY_REVIEW.md and the code: 106 tests (npm test passes 106/106), fuzz 120/type in npm test, 300/type in the review, 1,000/type with npm run fuzz; 500 GRAM cap, 0% beta fee, 0.1 GRAM minimum, hard caps 3%/10%/1 GRAM; post-beta fees marked as not decided."
-  },
-  {
-   "id": 3,
-   "task": "Add a Terms & Privacy screen in the app: non-custodial, what data is (not) stored, beta limits and risks, no audit yet, how to report bugs. Link it from the app footer",
-   "test": "cd app && npm run build succeeds; screen opens from the footer on a phone-sized window",
-   "done": false
-  },
-  {
-   "id": 4,
-   "task": "Write a public bug-bounty page (docs/BUG_BOUNTY.md): scope, what counts, how to report privately, rewards to be set by the owner",
-   "test": "File exists, links to SECURITY_REVIEW.md, has no reward amounts the owner has not given",
-   "done": false
-  },
-  {
-   "id": 5,
-   "task": "Keeper bot running on mainnet (auto-refunds expired deals)",
-   "test": "Owner confirms the keeper workflow/run is live for the mainnet registry",
-   "owner": true,
-   "done": false
-  },
-  {
-   "id": 6,
-   "task": "Write a step-by-step script for the tutorial video: list an item, buy it, cancel/refund, with what each screen shows",
-   "test": "Every step matches the current app wording (check the ui/ files)",
-   "done": false
-  },
-  {
-   "id": 7,
-   "task": "Plan the separate landing page: sections, copy, fee comparison (0% + gas beta vs Fragment 5%, Getgems 1-5%, Portals/Tonnel 3-5%)",
-   "test": "Owner approves the plan",
-   "owner": true,
-   "done": false
-  }
- ]
+  "_rules": "Claude: work on the first item with done=false, one per round. Never change or delete an item's task/test text. Set done=true only after its test passes, and add a short note. Items with owner=true need the owner (deploys, wallets, money): prepare everything, then stop and hand over the exact steps.",
+  "tasks": [
+    {
+      "id": 1,
+      "task": "No @PactlyMarketBot or 'Pactly' name left anywhere in the repo",
+      "test": "git grep -i -n 'pactly' returns nothing",
+      "done": true,
+      "note": "Checked 2026-12-08: no matches."
+    },
+    {
+      "id": 2,
+      "task": "Update README.md to match today: Twinseal name, live on mainnet, current test count and limits from docs/SECURITY_REVIEW.md, GRAM for the coin",
+      "test": "Every number in README matches SECURITY_REVIEW.md; npm test passes",
+      "done": true,
+      "note": "2026-12-08: README rewritten for Twinseal on mainnet. Numbers checked against SECURITY_REVIEW.md and the code: 106 tests (npm test passes 106/106), fuzz 120/type in npm test, 300/type in the review, 1,000/type with npm run fuzz; 500 GRAM cap, 0% beta fee, 0.1 GRAM minimum, hard caps 3%/10%/1 GRAM; post-beta fees marked as not decided."
+    },
+    {
+      "id": 3,
+      "task": "Add a Terms & Privacy screen in the app: non-custodial, what data is (not) stored, beta limits and risks, no audit yet, how to report bugs. Link it from the app footer",
+      "test": "cd app && npm run build succeeds; screen opens from the footer on a phone-sized window",
+      "done": false
+    },
+    {
+      "id": 4,
+      "task": "Write a public bug-bounty page (docs/BUG_BOUNTY.md): scope, what counts, how to report privately, rewards to be set by the owner",
+      "test": "File exists, links to SECURITY_REVIEW.md, has no reward amounts the owner has not given",
+      "done": false
+    },
+    {
+      "id": 5,
+      "task": "Keeper bot running on mainnet (auto-refunds expired deals)",
+      "test": "Owner confirms the keeper workflow/run is live for the mainnet registry",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 6,
+      "task": "Write a step-by-step script for the tutorial video: list an item, buy it, cancel/refund, with what each screen shows",
+      "test": "Every step matches the current app wording (check the ui/ files)",
+      "done": false
+    },
+    {
+      "id": 7,
+      "task": "Plan the separate landing page: sections, copy, fee comparison (0% + gas beta vs Fragment 5%, Getgems 1-5%, Portals/Tonnel 3-5%)",
+      "test": "Owner approves the plan",
+      "owner": true,
+      "done": false
+    }
+  ]
 }
