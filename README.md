@@ -136,5 +136,5 @@ Optional repo settings: variable `BOT_USERNAME` (default `TwinsealBot`) for deal
 
 ## Working on this repo with Claude Code
 
-Rules for Claude are in `CLAUDE.md`, the safety guard in `.claude/hooks/guard.mjs`, the task checklist in
+Start with `docs/HANDOVER.md` (what is live, accounts and loose ends). Rules for Claude are in `CLAUDE.md`, the safety guard in `.claude/hooks/guard.mjs`, the task checklist in
 `claude-tasks.json` and copy-paste prompts in `docs/CLAUDE_PROMPTS.md`.

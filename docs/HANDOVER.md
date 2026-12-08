@@ -1,0 +1,128 @@
+# Twinseal handover (from the Claude chat to Claude Code)
+
+Written 8 Dec 2026, at the end of the Claude chat where Twinseal was built, launched and renamed.
+From now on all Twinseal work happens in **Claude Code** on this repository. This file collects everything
+that used to live only in that chat, so nothing is lost.
+
+**Claude Code: read this file, `CLAUDE.md` and `claude-tasks.json` at the start of every session.**
+If something here disagrees with `docs/SECURITY_REVIEW.md` or the code, the code and the review win;
+fix this file in the same pull request.
+
+---
+
+## 1. The owner (how to work with them)
+
+- The owner **does not code**. Explain everything in plain, everyday words, with simple comparisons
+  ("GitHub is the filing cabinet, Claude Code is the worker"). Short, no jargon.
+- For any step the owner must do: **open the real web page in their Chrome, put a red box on the exact
+  button, say "Click this", and say in one sentence what the click is for.** One click at a time; check the
+  page again after each click. If the page can't be opened (e.g. Telegram on their phone), use a marked
+  screenshot instead. (Also in `CLAUDE.md`.)
+- The owner wants **no "Pactly"** anywhere and **GRAM** (never TON) in everything users see.
+- **"Spar" / "brainstorm"** = a 5-AI debate: Claude + ChatGPT + Gemini + Grok + DeepSeek, through the
+  owner's own Chrome where all four are signed in. Label every proposal with the AI that made it; every AI
+  challenges the others; aim for one proposal all 5 agree on; stop after 5 rounds and report who disagreed
+  and why. Claude is the controller and does not give in just because 4 others agree. Must run on Opus.
+- Merges: Claude opens a pull request, then marks the **"Merge pull request"** button for the owner. The
+  guard blocks Claude from merging or pushing to `main` itself.
+- The owner does not plan to hire a lawyer (cost). They want daily posts on X and other platforms later.
+- Long-term plan: after TON succeeds, the same app on **Ethereum**. So the brand must stay chain-neutral
+  (never "Twinseal TON Escrow").
+
+## 2. What is live right now (checked 8 Dec 2026, 23:55 SGT)
+
+| Thing | Value | Checked |
+|---|---|---|
+| Telegram bot | **@TwinsealBot** (name "Twinseal") | Menu button "Open Twinseal" and main Mini App both point to the app; avatar, description, about text and 6 preview images set |
+| App | **https://twinseal.pages.dev** | Serves commit `bc0ab5f` (PR #24); title "Twinseal"; no "Pactly" in the bundle; mainnet registry built in; toncenter key built in |
+| TON Connect name | "Twinseal", icon `https://twinseal.pages.dev/icon.png` | `/tonconnect-manifest.json` |
+| Mainnet registry | `EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3` (deployed 5 Dec 2026) | `config/registry.mainnet.json` |
+| Owner of the registry | 2-of-3 multisig `EQBDG1V9-vl19kRoapjwidMqgxMt7Bqm18tEMpjDVzjdfqhr`, made on multisig.ton.org. Signers: owner's daily phone, home PC, and a backup phone kept apart | |
+| Fee wallet | `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` | |
+| Earlier mainnet registry | `EQDgx_VvK8KsGBJ3w3safD1H8DPZp-uwK7gHbEanMwoW2_mR`, paused (multisig order #3), never held a trade | |
+| Beta limits | 500 GRAM per trade, **0% fee** (multisig order #2), 0.1 GRAM minimum price | |
+| Vetted collections (mainnet) | Telegram Usernames `EQCA14o1-…zwnPi`, Anonymous Telegram Numbers `EQAOQdwd…si5N` | `config/collections.mainnet.json` |
+| Tests | 106 of 106 pass (`npm test`, about 2 minutes) | Run 8 Dec |
+| Testnet app | https://dwugamess-lab.github.io/ton-escrow/ (GitHub Pages, `deploy-pages.yml`). Testnet owner/fee wallet: the owner's everyday wallet ending `7hrS`. Testnet cap: 4,000 GRAM | |
+
+**Deleted on 8 Dec 2026 (with the owner's approval):** the old bot @PactlyMarketBot, and the old
+Cloudflare Pages project `pactly-app` (pactly-app.pages.dev). Neither can come back. The repository was
+renamed in PR #20; the app moved to twinseal.pages.dev.
+
+### Accounts and where things are set
+
+| Where | What is there | Who can change it |
+|---|---|---|
+| GitHub `dwugamess-lab/ton-escrow` | All code, rules, checklist, docs, workflows | Claude via pull requests; owner merges |
+| Cloudflare (account Dwu.gamess@gmail.com) → Workers & Pages → **twinseal** | Builds `main` automatically. Build command `cd app && npm ci && npm run build:mainnet`, output `app/dist`. Variables: `APP_URL=https://twinseal.pages.dev`, `NODE_VERSION=22`, `VITE_TONCENTER_KEY` (secret, never read or copy it) | Owner (Claude guides with marked buttons) |
+| Telegram @BotFather (owner's account) | @TwinsealBot settings: menu button, Mini App URL, description, about, avatar | Claude in the owner's Telegram Web when asked; owner approves |
+| Telegram Desktop on the owner's PC | The only place bot **previews** (screenshots/video) can be added (not Telegram Web). New previews are added in front of the old ones, so add them last-to-first | Claude via computer use, or the owner |
+| @tonapibot | The toncenter API key "Pactly app" (mainnet). The name is internal; users never see it | Owner |
+| multisig.ton.org | All admin actions on the mainnet registry (fees, collections, pause) | Owner only, 2 of 3 signatures |
+
+## 3. The checklist
+
+`claude-tasks.json` is the single to-do list. Items 1-2 are done. **Next: item 3 (Terms & Privacy screen).**
+Items 8-16 were added with this handover so the loose ends from the chat are not forgotten. Items with
+`"owner": true` need the owner: prepare everything, then guide them click by click.
+
+Note on item 1: its test ("`git grep -i pactly` returns nothing") is about the app and code. Two files
+mention the old name on purpose and are not leftovers: `claude-tasks.json` (item 1's own text) and this
+handover (history of the rename). Use `git grep -i pactly -- ':!claude-tasks.json' ':!docs/HANDOVER.md'`,
+which must return nothing.
+
+## 4. Loose ends from the chat (also added to the checklist)
+
+1. **Domain (on hold by the owner).** `twinseal.app` and `twinseal.io` were free on 6 Dec; `.com` is taken.
+   Price checked 7 Dec: .app about US$15/year; .io about US$32 first year, then US$50/year at Cloudflare
+   (cheapest renewal). A price comparison site said .io prices rise on **19 Jan 2027**. Recommended: buy at
+   Cloudflare Registrar (same account as the site, connects in one click). The owner pays; Claude never buys.
+2. **X account.** `@TwinsealApp` and `@TwinsealHQ` were free on 6 Dec (`@Twinseal` is a dead 2015 account).
+   The owner signs up (needs their own password).
+3. **Three smoke tests never done on mainnet** (5, 6 and 8 of the original 8): make an offer and accept it;
+   withdraw an offer; a private deal. Tests 1-4 and 7 (list, buy @ajpmotos 0.2 GRAM, cancel @alangesohne)
+   passed. The Market's "Make an offer on @name" button makes test 5 easy.
+4. **Two cancelled @alangesohne listings** show in My trades → History. The chat remembered only one
+   cancel. Check on-chain (registry history) whether there were really two listings, and tell the owner.
+   If there was only one, it is a display bug.
+5. **Preview video** still shows the old "Pactly" name, so it is not on @TwinsealBot. Remake it from the
+   new screenshots. Earlier uploads of the old video failed silently in Telegram Desktop 3 times (also a
+   720p version with sound), so test with a short clip first.
+6. **Old testnet copy on GitHub Pages.** The owner was asked whether to take it down and did not answer.
+   It is testnet only (no real money). Ask once.
+7. **Fees after the beta** are not decided. The code holds 0.5% for usernames/numbers and 1.5% for others
+   and private deals. Marketing so far: "0% + gas during beta, vs Fragment 5%, Getgems 1-5%, Portals/Tonnel
+   3-5%". There was an idea to stay at or under 1% for usernames. Owner decides; then a multisig order.
+8. **Keeper bot on mainnet** (item 5): `keeper.yml` exists but running it for the mainnet registry needs a
+   separate keeper wallet with about 2 GRAM and its secret in GitHub. Owner only (secrets).
+9. **Professional audit** before raising the 500 GRAM limit or switching fees on.
+10. **Later ideas the owner agreed to:** a separate landing page (item 7), a tutorial video (script = item
+    6), a @TwinsealUpdates announcement channel, bot notifications, daily X posts.
+
+## 5. Brand
+
+- Name chosen 7 Dec 2026 by all 5 AIs after checks: **Twinseal**. Reasons: chain-neutral; no Twinseal mark
+  in software, finance or online services (WIPO: 21 marks, none in classes 9/36/42; Singapore IPOS: none;
+  nearest are TWINSCAN by ASML and TWINSET fashion); domains and handles free. Old name Pactly was dropped
+  because "Pactly Private Limited" is a Singapore contract-software company (passing-off risk).
+- Logo: two square brackets around a diamond (the item sealed between two parties), mint `#3EE0B0` on navy
+  `#0F1B2D`. Files in `app/public/brand/` (`twinseal-logo-*.svg/png`, avatar, mark). Agreed by the 5 AIs.
+- Six bot preview images ("Twinseal preview 1-6.png") are on the owner's PC in
+  `Downloads\Twinseal previews\`. They were made by replacing "Pactly" in real phone screenshots.
+
+## 6. Other projects (do not mix with Twinseal)
+
+- **wallet-messenger** (TON wallet-to-wallet messaging app) is a **separate** project with its own repo,
+  bot and rules. Its Claude Code setup was done in another chat. Keep its work there.
+- An anti-spam bot, a Jupiter Perps trading bot and Telegram @designers concepts are also separate.
+
+## 7. How the owner uses Claude Code for Twinseal
+
+1. Open Claude Code on this project (on a computer: `git pull` first; online: open it from GitHub).
+2. Type: **"Read docs/HANDOVER.md, then do the next item in claude-tasks.json."**
+3. Claude does one item, tests it, opens a pull request and marks the Merge button for you.
+4. For anything risky (deploys, wallets, keys, contracts), the guard stops Claude and it hands the step to
+   you, click by click.
+5. If Claude Code asks to approve the project's settings the first time, say yes.
+
+More copy-paste prompts: `docs/CLAUDE_PROMPTS.md`.
