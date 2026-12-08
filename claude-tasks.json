@@ -40,7 +40,8 @@
       "id": 6,
       "task": "Write a step-by-step script for the tutorial video: list an item, buy it, cancel/refund, with what each screen shows",
       "test": "Every step matches the current app wording (check the ui/ files)",
-      "done": false
+      "done": true,
+      "note": "2026-12-08: docs/TUTORIAL_SCRIPT.md: 5 scenes (open, list in 2 signatures, buy, cancel listing, offer withdraw/expired refund) with tap, exact screen text and voice-over. A script compared all 77 quoted phrases with App.tsx and ui/*.tsx: all match; the 5 not found verbatim are expected (TON Connect's 'Connect Wallet', BotFather's 'Open Twinseal' button, and 3 lines built from a template + value)."
     },
     {
       "id": 7,
