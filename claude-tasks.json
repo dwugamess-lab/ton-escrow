@@ -48,7 +48,8 @@
       "task": "Plan the separate landing page: sections, copy, fee comparison (0% + gas beta vs Fragment 5%, Getgems 1-5%, Portals/Tonnel 3-5%)",
       "test": "Owner approves the plan",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-08: plan in docs/LANDING_PAGE_PLAN.md. Owner approved it as recommended (separate Cloudflare Pages project, headline, per-item-type fee table with dates, 3% ceiling shown). Fees re-checked: Getgems 1% usernames/numbers, 2% gifts, 5% other; Fragment 5% still to re-check before publishing. Building the page is not part of this item."
     },
     {
       "id": 8,
