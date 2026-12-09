@@ -77,8 +77,9 @@ which must return nothing.
    Price checked 7 Dec: .app about US$15/year; .io about US$32 first year, then US$50/year at Cloudflare
    (cheapest renewal). A price comparison site said .io prices rise on **19 Jan 2027**. Recommended: buy at
    Cloudflare Registrar (same account as the site, connects in one click). The owner pays; Claude never buys.
-2. **X account.** `@TwinsealApp` and `@TwinsealHQ` were free on 6 Dec (`@Twinseal` is a dead 2015 account).
-   The owner signs up (needs their own password).
+2. **X account (item 9, done 9 Dec 2026):** https://x.com/TwinsealApp, made by the owner with Google sign-in.
+   It has the logo, a header (files in `app/public/brand/`), the bio with @TwinsealBot and the link
+   twinseal.pages.dev. No posts yet. Passkey setup was skipped; the owner can add one under X security settings.
 3. **Three smoke tests never done on mainnet** (5, 6 and 8 of the original 8): make an offer and accept it;
    withdraw an offer; a private deal. Tests 1-4 and 7 (list, buy @ajpmotos 0.2 GRAM, cancel @alangesohne)
    passed. The Market's "Make an offer on @name" button makes test 5 easy.
