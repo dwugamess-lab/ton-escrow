@@ -56,7 +56,7 @@ renamed in PR #20; the app moved to twinseal.pages.dev.
 | GitHub `dwugamess-lab/ton-escrow` | All code, rules, checklist, docs, workflows | Claude via pull requests; owner merges |
 | Cloudflare (account Dwu.gamess@gmail.com) → Workers & Pages → **twinseal** | Builds `main` automatically. Build command `cd app && npm ci && npm run build:mainnet`, output `app/dist`. Variables: `APP_URL=https://twinseal.pages.dev`, `NODE_VERSION=22`, `VITE_TONCENTER_KEY` (secret, never read or copy it) | Owner (Claude guides with marked buttons) |
 | Telegram @BotFather (owner's account) | @TwinsealBot settings: menu button, Mini App URL, description, about, avatar | Claude in the owner's Telegram Web when asked; owner approves |
-| Telegram Desktop on the owner's PC | The only place bot **previews** (screenshots/video) can be added (not Telegram Web). New previews are added in front of the old ones, so add them last-to-first | Claude via computer use, or the owner |
+| Telegram Desktop on the owner's PC, or the phone app | Where bot **previews** can be added (not Telegram Web). **Videos fail silently from Desktop** (tested again 9 Dec 2026): add videos from the phone app. New previews are added in front of the old ones, so add them last-to-first | Claude via computer use, or the owner |
 | @tonapibot | The toncenter API key "Pactly app" (mainnet). The name is internal; users never see it | Owner |
 | multisig.ton.org | All admin actions on the mainnet registry (fees, collections, pause) | Owner only, 2 of 3 signatures |
 
