@@ -79,7 +79,8 @@
       "task": "Mainnet smoke test 6: make an offer and withdraw it, guided click by click",
       "test": "Offer withdrawn, GRAM returned (minus gas); shows in History",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-09: owner's wallet UQBvP_86...Gnva offered 0.1 GRAM on @alangesohne for 24 h (sent 0.3 GRAM, 23:43 SGT), creating offer EQAaN2lokGseZkeCoEkVEcQeJEZvQRfVCuesFDDnwCRGF-HP. Withdrawn at 23:46 (0.05 GRAM): the offer sent 0.335 GRAM back and kept its 0.01 GRAM MIN_RESERVE as designed. Net cost about 0.015 GRAM plus wallet fees. Twinseal showed 'Offer withdrawn' and History 'Refunded'. Checked on chain via tonapi."
     },
     {
       "id": 12,

@@ -80,8 +80,8 @@ which must return nothing.
 2. **X account (item 9, done 9 Dec 2026):** https://x.com/TwinsealApp, made by the owner with Google sign-in.
    It has the logo, a header (files in `app/public/brand/`), the bio with @TwinsealBot and the link
    twinseal.pages.dev. No posts yet. Passkey setup was skipped; the owner can add one under X security settings.
-3. **Three smoke tests never done on mainnet** (5, 6 and 8 of the original 8): make an offer and accept it;
-   withdraw an offer; a private deal. Tests 1-4 and 7 (list, buy @ajpmotos 0.2 GRAM, cancel @alangesohne)
+3. **Two smoke tests never done on mainnet** (5 and 8 of the original 8): make an offer and accept it;
+   a private deal. Test 6 (withdraw an offer) passed on 9 Dec 2026 (item 11). Tests 1-4 and 7 (list, buy @ajpmotos 0.2 GRAM, cancel @alangesohne)
    passed. The Market's "Make an offer on @name" button makes test 5 easy.
 4. **Two cancelled @alangesohne listings** show in My trades → History. The chat remembered only one
    cancel. Check on-chain (registry history) whether there were really two listings, and tell the owner.
