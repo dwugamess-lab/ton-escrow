@@ -116,7 +116,8 @@
       "task": "Fees after the beta: present the options (e.g. stay at or under 1% for usernames vs current 0.5%/1.5% defaults) with the competitor comparison; owner decides; prepare the multisig order steps",
       "test": "Owner's decision recorded; README fee table updated to match; owner signs the multisig order",
       "owner": true,
-      "done": false
+      "done": false,
+      "note": "2026-12-09: owner chose 0.5% usernames/numbers, 1.5% private deals (min 0.5 GRAM) and other collections (Getgems: 1% on names, checked 9 Dec). README fee table updated. Owner page now prepares the three multisig orders (POST_BETA_FEES in app/src/chain.ts); tests in tests/MainnetLaunch.spec.ts. Not done yet: the orders are signed only after the professional audit."
     }
   ]
 }

@@ -5,7 +5,7 @@ import { indexFetch, throttledAdapter } from './throttle';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
-import { storeSetPaused, storeSetMaxPrice, storeSetFees } from './contracts/Marketplace_Marketplace';
+import { storeSetPaused, storeSetMaxPrice, storeSetFees, storeSetCollection } from './contracts/Marketplace_Marketplace';
 import { storeStateInit } from '@ton/core';
 import { Sale, SaleState, storeBuy, storeCancelSale, storeChangePrice, storeNftTransfer, storeRetryDelivery } from './contracts/Marketplace_Sale';
 import { Offer, OfferState, storeCloseOffer } from './contracts/Marketplace_Offer';
@@ -464,6 +464,22 @@ export function txSetFees(defaultFeeBps: bigint, otcFeeBps: bigint, otcMinFee: b
     return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body),
         summary: `Set fees for NEW trades: listings and offers ${Number(defaultFeeBps) / 100}%, private deals ${Number(otcFeeBps) / 100}% (minimum ${fromNano(otcMinFee)} GRAM). Existing trades keep their fees.` };
 }
+/** Fees the owner chose on 9 Dec 2026 for after the beta (claude-tasks.json item 16).
+ *  They switch on only through multisig orders, after the professional audit. */
+export const POST_BETA_FEES = {
+    namesBps: 50n,            // Telegram usernames and +888 numbers: 0.5%
+    defaultBps: 150n,         // listings/offers of other collections: 1.5%
+    otcBps: 150n,             // private deals: 1.5%
+    otcMinFee: toNano('0.5'), // private deals: at least 0.5 GRAM
+};
+/** Per-collection fee. Royalty stays 0 for the Telegram collections: they have no
+ *  royalty_params get-method (exit code 11, checked 9 Dec 2026), the same result
+ *  scripts/setCollections.ts falls back to. The royalty address is then unused. */
+export function txSetCollection(collection: Address, name: string, feeBps: bigint, royaltyAddr: Address): TxMessage {
+    const body = beginCell().store(storeSetCollection({ $$type: 'SetCollection', collection, feeBps, royaltyBps: 0n, royaltyAddr })).endCell();
+    return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body),
+        summary: `Set the fee for NEW ${name} trades to ${Number(feeBps) / 100}% (no royalty). Existing trades keep their fees.` };
+}
 export function txSetPausedCurrent(paused: boolean): TxMessage {
     const body = beginCell().store(storeSetPaused({ $$type: 'SetPaused', paused })).endCell();
     return { address: REGISTRY!.toString(), amount: toNano('0.05').toString(), payload: b64(body),
@@ -488,8 +504,8 @@ export async function isDeployed(a: Address): Promise<boolean> {
 
 /** "@name" or "+888…" typed by a person -> the Telegram item's address (Telemint: index = sha256(name)).
  *  Returns null if the text is not a username/number, or the item was never minted. Mainnet collections only. */
-const TG_USERNAMES = 'EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi';
-const TG_NUMBERS = 'EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N';
+export const TG_USERNAMES = 'EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi';
+export const TG_NUMBERS = 'EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N';
 export function telegramNameKind(text: string): { token: string; collection: string; label: string } | null {
     const t = text.trim();
     const num = t.replace(/[\s-]/g, '').match(/^\+?(888\d{4,16})$/);
