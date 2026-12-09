@@ -97,7 +97,8 @@
       "id": 14,
       "task": "Remake the bot preview video with the Twinseal name (no 'Pactly' anywhere) and help the owner add it to @TwinsealBot from Telegram Desktop. Test with a short clip first: earlier uploads failed silently",
       "test": "Video plays in @TwinsealBot's profile previews; no old name visible in any frame",
-      "done": false
+      "done": true,
+      "note": "2026-12-09: 19 s video made from the 6 'Twinseal preview' images (1080x1920 H.264 MP4, no sound, fades), every frame checked: no 'Pactly'. Telegram Desktop upload failed silently again (shows 'Uploading preview', then nothing is added); the owner added it from the phone app instead. Checked in Telegram Desktop: it is the first preview (00:18) and plays. Files: Downloads\\Twinseal previews on the owner's PC."
     },
     {
       "id": 15,
