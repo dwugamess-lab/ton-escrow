@@ -6,9 +6,10 @@ transaction, or refunds both sides. Twinseal never holds anyone's item or coins.
 
 - **Bot:** [@TwinsealBot](https://t.me/TwinsealBot)
 - **App:** https://twinseal.pages.dev
+- **X:** [@TwinsealApp](https://x.com/TwinsealApp)
 - **Mainnet registry:** `EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3` ([Tonviewer](https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3))
 
-These three are the only official ones. Anything else using the name is not ours.
+These are the only official ones. Anything else using the name is not ours.
 
 > GRAM is the native coin of the TON network (formerly Toncoin). It is not a token or jetton.
 > Code and command-line tools still call it TON (`toNano`, `ton("0.5")`); the app always says GRAM.

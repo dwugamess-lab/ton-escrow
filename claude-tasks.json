@@ -64,7 +64,8 @@
       "task": "X account: guide the owner to sign up for @TwinsealApp (fallback @TwinsealHQ) with the logo and the official links from README",
       "test": "Owner confirms the account exists and shows the official bot and app links",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-09: owner signed up as @TwinsealApp (Google sign-in). Claude set the logo picture, a 1500x500 header (app/public/brand/twinseal-x-header.png), the bio naming @TwinsealBot and the website https://twinseal.pages.dev. Checked on the live profile. README now lists the X account as official."
     },
     {
       "id": 10,
