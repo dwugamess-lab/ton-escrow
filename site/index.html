@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twinseal: trade Telegram usernames and numbers, nobody in the middle</title>
+<meta name="description" content="Every trade gets its own escrow contract. The item and the GRAM swap in one step, or both go back. 0% fee during the beta.">
+<meta name="theme-color" content="#0F1B2D">
+<!-- No scripts at all: this page cannot run code, even if someone tries to inject some. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta property="og:title" content="Twinseal: trade Telegram usernames and numbers. Nobody in the middle.">
+<meta property="og:description" content="Every trade gets its own escrow contract. The item and the GRAM swap in one step, or both go back. 0% fee during the beta.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="/" aria-label="Twinseal home">
+      <svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path d="M15 14h26v15h-11v42h11v15H18a3 3 0 0 1-3-3z"/><path d="M85 14H59v15h11v42H59v15h23a3 3 0 0 0 3-3z"/><rect x="40" y="40" width="20" height="20" rx="2" transform="rotate(45 50 50)"/></svg>
+      <span>Twinseal</span>
+    </a>
+    <a class="btn btn-small" href="https://t.me/TwinsealBot">Open in Telegram</a>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap">
+    <p class="badge">Public beta · not yet professionally audited · up to 500 GRAM per trade</p>
+    <h1>Trade Telegram usernames and numbers. <span class="accent">Nobody in the middle.</span></h1>
+    <p class="lead">Every trade gets its own escrow contract. The item and the GRAM swap in one step, or both go back. <strong>0% fee during the beta.</strong></p>
+    <div class="cta">
+      <a class="btn" href="https://t.me/TwinsealBot">Open in Telegram</a>
+      <p class="fine">Only <a href="https://t.me/TwinsealBot">@TwinsealBot</a> is ours. We never message you first.</p>
+    </div>
+  </div>
+</section>
+
+<section id="how" class="block">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li class="step">
+        <div class="shot" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><rect x="8" y="10" width="32" height="28" rx="4"/><path d="M15 20h18M15 27h12"/><circle cx="35" cy="34" r="7" class="fill"/><path d="M32 34h6M35 31v6" class="ink"/></svg>
+        </div>
+        <h3><span class="num">1</span> List</h3>
+        <p>Pick your username or number and set a price. It moves into its own escrow contract, which only you can cancel.</p>
+      </li>
+      <li class="step">
+        <div class="shot" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><path d="M8 18h12l-4-4M8 18l4 4"/><path d="M40 30H28l4 4M40 30l-4-4"/><rect x="18" y="20" width="12" height="8" rx="2" class="fill"/></svg>
+        </div>
+        <h3><span class="num">2</span> Buy</h3>
+        <p>The buyer pays the contract. In the same step the GRAM goes to the seller and the item to the buyer.</p>
+      </li>
+      <li class="step">
+        <div class="shot" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><path d="M10 26c0-8 6-14 14-14s14 6 14 14"/><path d="M6 26h36"/><path d="M14 34h20"/><circle cx="24" cy="12" r="3" class="fill"/></svg>
+        </div>
+        <h3><span class="num">3</span> Or make an offer</h3>
+        <p>Offer on any username, even one that isn't listed. Your GRAM waits in escrow until the owner accepts, or you take it back.</p>
+      </li>
+    </ol>
+    <p class="fine">Also: <strong>private deals</strong> for a trade you already agreed with someone. Share a link, and the contract swaps the item and the GRAM for you.</p>
+  </div>
+</section>
+
+<section id="trust" class="block alt">
+  <div class="wrap">
+    <h2>Why you can trust it</h2>
+    <ul class="cards">
+      <li><h3>We never hold your item or your GRAM.</h3><p>There is no Twinseal wallet in the middle. Each trade is a separate smart contract.</p></li>
+      <li><h3>You see every address before you sign.</h3><p>In full, never shortened, so look-alike address scams don't work.</p></li>
+      <li><h3>Only real Telegram items.</h3><p>The app checks that the item comes from Telegram's own collection before you can buy or pay.</p></li>
+      <li><h3>Nobody can take what a trade holds.</h3><p>Admin settings need 2 of 3 signatures. They can never move an item or GRAM that a trade holds, and can never set a fee above 3%.</p></li>
+      <li><h3>The code is public.</h3><p>Anyone can read it and check it: <a href="https://github.com/dwugamess-lab/ton-escrow">the code on GitHub</a>, <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md">the security summary</a> and <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">the bug bounty</a>.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section id="fees" class="block">
+  <div class="wrap">
+    <h2>0% during the beta</h2>
+    <p class="lead-s">You only pay network gas, and most of it comes back.</p>
+    <div class="table-wrap">
+      <table>
+        <caption>Fees on Telegram usernames and +888 numbers, checked 9 December 2026</caption>
+        <thead><tr><th scope="col">Where</th><th scope="col">Fee</th><th scope="col">Source</th></tr></thead>
+        <tbody>
+          <tr class="us"><th scope="row">Twinseal (beta)</th><td><strong>0%</strong> + gas</td><td>Set on-chain by the 2-of-3 owner wallet</td></tr>
+          <tr><th scope="row">Getgems</th><td>1%</td><td><a href="https://getgems.helpscoutdocs.com/article/28-what-are-getgems-fees">Getgems help page</a></td></tr>
+          <tr><th scope="row">Fragment</th><td>5%</td><td><a href="https://fragment.com/about">Fragment's About page</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="fine">Fees change: check each site before you trade. Twinseal doesn't trade Telegram gifts yet, so gift markets aren't compared here.</p>
+    <div class="note">
+      <p><strong>After the beta:</strong> fees will be announced before they start. They can never go above 3%, because that limit is built into the contracts. A trade always keeps the fee it started with.</p>
+    </div>
+  </div>
+</section>
+
+<section id="what" class="block alt">
+  <div class="wrap">
+    <h2>What you can trade</h2>
+    <ul class="ticks">
+      <li>Telegram usernames</li>
+      <li>Anonymous +888 numbers</li>
+    </ul>
+    <p class="fine">More collections later, but only if their items can't be edited after you buy them.</p>
+  </div>
+</section>
+
+<section id="beta" class="block">
+  <div class="wrap">
+    <div class="beta">
+      <h2>Honest beta</h2>
+      <p>Twinseal is new. The contracts passed over 100 automated tests, security scanners and several AI-assisted reviews, and 8 test trades with real GRAM all worked. But they have <strong>not had a professional audit yet</strong>.</p>
+      <p><strong>Start small.</strong> A professional audit comes before the 500 GRAM limit goes up.</p>
+    </div>
+  </div>
+</section>
+
+<section id="faq" class="block alt">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <details>
+      <summary>Do I need an account?</summary>
+      <p>No. You only need a wallet, such as Tonkeeper or Wallet in Telegram. Tap "Connect wallet" in the app to see every wallet that works.</p>
+    </details>
+    <details>
+      <summary>What if the buyer never pays?</summary>
+      <p>Your item stays in your listing until someone buys it or you cancel. Cancelling sends it back to your wallet.</p>
+    </details>
+    <details>
+      <summary>What if an offer or private deal runs out of time?</summary>
+      <p>Everyone gets their deposit back. You can tap the button in My trades at any time, and a helper bot also returns expired ones automatically, though that can take a few hours.</p>
+    </details>
+    <details>
+      <summary>What does it cost?</summary>
+      <p>0% Twinseal fee during the beta. You pay the network gas for each step, and the unused part is sent back to you.</p>
+    </details>
+    <details>
+      <summary>Will you ever DM me?</summary>
+      <p>No. We never message first and never ask for your recovery words. Anyone who does is not us.</p>
+    </details>
+    <details>
+      <summary>Is my data stored?</summary>
+      <p>We have no accounts, no database and no tracking, and this website has no cookies or scripts. Trades are on the public blockchain. Details in the <a href="https://twinseal.pages.dev/?page=terms">Terms &amp; Privacy</a>.</p>
+    </details>
+  </div>
+</section>
+
+<section class="block final">
+  <div class="wrap">
+    <h2>Ready to try it?</h2>
+    <a class="btn" href="https://t.me/TwinsealBot">Open in Telegram</a>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p class="foot-h">Official links (anything else using the name is not ours)</p>
+    <ul class="links">
+      <li><a href="https://t.me/TwinsealBot">@TwinsealBot</a></li>
+      <li><a href="https://twinseal.pages.dev">The app</a></li>
+      <li><a href="https://x.com/TwinsealApp">X: @TwinsealApp</a></li>
+      <li><a href="https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3">Registry on Tonviewer</a></li>
+      <li><a href="https://github.com/dwugamess-lab/ton-escrow">Code on GitHub</a></li>
+      <li><a href="https://twinseal.pages.dev/?page=terms">Terms &amp; Privacy</a></li>
+      <li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">Bug bounty</a></li>
+    </ul>
+    <p class="fine">© 2026 Twinseal</p>
+  </div>
+</footer>
+</body>
+</html>
