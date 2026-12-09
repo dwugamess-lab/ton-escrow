@@ -93,8 +93,11 @@ which must return nothing.
 7. **Fees after the beta** are not decided. The code holds 0.5% for usernames/numbers and 1.5% for others
    and private deals. Marketing so far: "0% + gas during beta, vs Fragment 5%, Getgems 1-5%, Portals/Tonnel
    3-5%". There was an idea to stay at or under 1% for usernames. Owner decides; then a multisig order.
-8. **Keeper bot on mainnet** (item 5): `keeper.yml` exists but running it for the mainnet registry needs a
-   separate keeper wallet with about 2 GRAM and its secret in GitHub. Owner only (secrets).
+8. **Keeper bot on mainnet** (item 5, done 9 Dec 2026): `keeper.yml` sweeps testnet and mainnet every
+   15 min (GitHub often runs it only every few hours). Mainnet keeper wallet
+   UQBpuftv4S3pJLV5etHar3tg3Lw3lGz4xGb90WQA4bHI3S3x (v4), secret `KEEPER_MNEMONIC_MAINNET`. It had about 3 GRAM;
+   the job log warns below 0.5 GRAM, then top it up to about 2. The owner chose to reuse an old wallet that
+   also holds two .ton domains and NFTs; moving them out would limit the damage if the secret ever leaked.
 9. **Professional audit** before raising the 500 GRAM limit or switching fees on.
 10. **Later ideas the owner agreed to:** a separate landing page (item 7), a tutorial video (script = item
     6), a @TwinsealUpdates announcement channel, bot notifications, daily X posts.
