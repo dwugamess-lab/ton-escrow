@@ -80,10 +80,13 @@ which must return nothing.
 2. **X account (item 9, done 9 Dec 2026):** https://x.com/TwinsealApp, made by the owner with Google sign-in.
    It has the logo, a header (files in `app/public/brand/`), the bio with @TwinsealBot and the link
    twinseal.pages.dev. No posts yet. Passkey setup was skipped; the owner can add one under X security settings.
-3. **One smoke test never done on mainnet** (8 of the original 8): a private deal (item 12). Tests 5 (offer +
-   accept, item 10) and 6 (offer + withdraw, item 11) passed on 9 Dec 2026. The owner's second wallet for
-   two-wallet tests is UQDi1Ql8aGWA8KeF3sBLdvZfUaF9FDprIMelOpskwr17Qdsv; it now holds @alangesohne. Tests 1-4 and 7 (list, buy @ajpmotos 0.2 GRAM, cancel @alangesohne)
-   passed. The Market's "Make an offer on @name" button makes test 5 easy.
+3. **All 8 mainnet smoke tests passed** (done 9 Dec 2026). Test 8, a private deal (item 12): the second
+   wallet UQDi1Ql8aGWA8KeF3sBLdvZfUaF9FDprIMelOpskwr17Qdsv sold @alangesohne for 0.1 GRAM to the main wallet
+   UQBvP_86...Gnva. Deal contract EQAziWo7G6oq6CZgPjg7HZX0NRPav3GhqA84vYQo7Pi-M_Qj: created 16:19 UTC,
+   item locked 16:22, buyer paid 16:25, item to buyer and 0.2 + 0.151 GRAM back to the seller, deal left with
+   0.01 GRAM reserve. @alangesohne is back in the main wallet. Tests 5 (offer + accept, item 10) and 6 (offer +
+   withdraw, item 11) passed the same day; tests 1-4 and 7 (list, buy @ajpmotos 0.2 GRAM, cancel
+   @alangesohne) passed earlier.
 4. **Two cancelled @alangesohne listings** show in My trades → History. The chat remembered only one
    cancel. Check on-chain (registry history) whether there were really two listings, and tell the owner.
    If there was only one, it is a display bug.

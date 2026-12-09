@@ -88,7 +88,8 @@
       "task": "Mainnet smoke test 8: a private deal from creation to completion, guided click by click",
       "test": "Deal completes: item to buyer, GRAM to seller; deal link opens via @TwinsealBot",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-09: passed on mainnet. Seller UQDi1Ql8...Qdsv created deal EQAziWo7G6oq6CZgPjg7HZX0NRPav3GhqA84vYQo7Pi-M_Qj (0.1 GRAM, buyer UQBvP_86...Gnva), locked @alangesohne, buyer paid. Verified on chain (tonapi): NFT now owned by the buyer, seller received 0.2 + 0.151 GRAM (price, deposit and gas refunds), deal keeps 0.01 GRAM reserve. Buyer History shows \"Bought · You paid 0.1 GRAM\"."
     },
     {
       "id": 13,
