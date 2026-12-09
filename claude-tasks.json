@@ -34,7 +34,8 @@
       "task": "Keeper bot running on mainnet (auto-refunds expired deals)",
       "test": "Owner confirms the keeper workflow/run is live for the mainnet registry",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-09: PR 31 made keeper.yml sweep testnet and mainnet. Owner saved secret KEEPER_MNEMONIC_MAINNET (wallet UQBpuftv4S3pJLV5etHar3tg3Lw3lGz4xGb90WQA4bHI3S3x, v4, about 2.96 GRAM). Manual run #23 passed: keeper wallet on mainnet, registry EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3, 0 offers/deals to refund."
     },
     {
       "id": 6,
