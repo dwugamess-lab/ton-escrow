@@ -48,7 +48,8 @@
       "task": "Plan the separate landing page: sections, copy, fee comparison (0% + gas beta vs Fragment 5%, Getgems 1-5%, Portals/Tonnel 3-5%)",
       "test": "Owner approves the plan",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-08: plan in docs/LANDING_PAGE_PLAN.md. Owner approved it as recommended (separate Cloudflare Pages project, headline, per-item-type fee table with dates, 3% ceiling shown). Fees re-checked: Getgems 1% usernames/numbers, 2% gifts, 5% other; Fragment 5% still to re-check before publishing. Building the page is not part of this item."
     },
     {
       "id": 8,
@@ -89,7 +90,8 @@
       "id": 13,
       "task": "Check why My trades -> History shows two cancelled @alangesohne listings (owner remembers one). Read the registry history on-chain; if only one listing existed, fix the History bug with a test",
       "test": "Written answer with the trade contract addresses; if a bug: test fails before the fix and passes after, npm test and app build pass",
-      "done": false
+      "done": true,
+      "note": "2026-12-08: NOT a bug. Read on-chain (toncenter v3): the mainnet registry deployed 3 trades; two are separate listings of @alangesohne (NFT EQBdp9b4...). Listing 1 EQBM31bWG5RwqurVIQCmwS-wVXF_BwtaMAc046PIfoxx3L_8: created 6 Dec 16:11 SGT, cancelled 16:13 before the item was locked (its return attempt to the NFT bounced harmlessly). Listing 2 EQCQQIBBgJt_ymDGjfZah2y-i3mhhezOnMVwZWgN2EgO_mcw: created 16:20, item locked 16:21, cancelled 16:56, item returned. The third trade is the @ajpmotos sale EQCSJkxheLfz3dKMv7IC4FJN1RcmlC_NYEiqoMG_asC3Ch5j. @alangesohne is back in the owner's wallet."
     },
     {
       "id": 14,
@@ -102,7 +104,8 @@
       "task": "Ask the owner once whether to take down the old testnet copy on GitHub Pages; do what they decide",
       "test": "Owner's decision recorded in the note and carried out",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-08: asked once; the owner chose to KEEP the testnet copy at https://dwugamess-lab.github.io/ton-escrow/ (test coins only; docs/BUG_BOUNTY.md sends testers there). Nothing to change."
     },
     {
       "id": 16,
