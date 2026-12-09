@@ -15,31 +15,40 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: keeper
-  cancel-in-progress: false
-
+# One sweep per network. Each network has its own keeper wallet and secret, so
+# the testnet bot keeps running unchanged and the mainnet bot only starts once
+# the owner adds the secret KEEPER_MNEMONIC_MAINNET (a separate wallet holding
+# only a little GRAM for gas).
 jobs:
   sweep:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [testnet, mainnet]
+    concurrency:
+      group: keeper-${{ matrix.network }}
+      cancel-in-progress: false
     env:
-      NETWORK: ${{ vars.NETWORK || 'testnet' }}
-      REGISTRY: ${{ vars.REGISTRY }}
+      NETWORK: ${{ matrix.network }}
+      # Testnet may override the committed registry with the repo variable REGISTRY;
+      # mainnet always uses config/registry.mainnet.json.
+      REGISTRY: ${{ matrix.network == 'testnet' && vars.REGISTRY || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check setup
         id: check
         env:
-          HAS_KEY: ${{ secrets.KEEPER_MNEMONIC != '' }}
+          HAS_KEY: ${{ (matrix.network == 'mainnet' && secrets.KEEPER_MNEMONIC_MAINNET || matrix.network == 'testnet' && secrets.KEEPER_MNEMONIC || '') != '' }}
         run: |
-          # Fall back to the registry address committed for testnet.
-          if [ -z "$REGISTRY" ] && [ "$NETWORK" = "testnet" ] && [ -f config/registry.testnet.json ]; then
-            REGISTRY=$(node -p "require('./config/registry.testnet.json').registry || ''")
+          # Fall back to the registry address committed for this network.
+          if [ -z "$REGISTRY" ] && [ -f "config/registry.$NETWORK.json" ]; then
+            REGISTRY=$(node -p "require('./config/registry.$NETWORK.json').registry || ''")
             echo "REGISTRY=$REGISTRY" >> "$GITHUB_ENV"
           fi
           if [ -z "$REGISTRY" ] || [ "$HAS_KEY" != "true" ]; then
-            echo "Keeper not configured yet (needs a registry address and secret KEEPER_MNEMONIC). Skipping."
+            echo "Keeper for $NETWORK not configured yet (needs a registry address and its secret: KEEPER_MNEMONIC for testnet, KEEPER_MNEMONIC_MAINNET for mainnet). Skipping."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -67,8 +76,8 @@ jobs:
         env:
           STATE_FILE: keeper-state.json
           RUN_ONCE: '1'
-          KEEPER_MNEMONIC: ${{ secrets.KEEPER_MNEMONIC }}
-          TONCENTER_KEY: ${{ secrets.TONCENTER_KEY }}
+          KEEPER_MNEMONIC: ${{ matrix.network == 'mainnet' && secrets.KEEPER_MNEMONIC_MAINNET || matrix.network == 'testnet' && secrets.KEEPER_MNEMONIC || '' }}
+          TONCENTER_KEY: ${{ matrix.network == 'mainnet' && secrets.TONCENTER_KEY_MAINNET || matrix.network == 'testnet' && secrets.TONCENTER_KEY || '' }}
         run: npx ts-node scripts/keeper.ts
       - name: Save keeper state
         if: always() && steps.check.outputs.ready == 'true' && hashFiles('keeper-state.json') != ''
