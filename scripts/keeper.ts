@@ -102,6 +102,11 @@ async function discover(hashes: { offer: string; deal: string }) {
 async function main() {
     const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, NETWORK !== 'mainnet', rpc);
     console.log(`Keeper wallet ${bot.address} (${bot.version}) on ${NETWORK}; registry ${registry.toString()}`);
+    // Each close costs well under 0.05 GRAM; warn early so the owner can top up.
+    if (bot.balance < toNano('0.5')) {
+        const m = `Keeper wallet ${bot.address} on ${NETWORK} is low: ${Number(bot.balance) / 1e9} GRAM. Top it up (about 2 GRAM).`;
+        console.log(process.env.GITHUB_ACTIONS ? `::warning::${m}` : m);
+    }
     const hashes = await codeHashes();
     loadState();
     for (;;) {
