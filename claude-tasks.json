@@ -72,7 +72,8 @@
       "task": "Mainnet smoke test 5: make an offer on an item and accept it (owner's wallets, smallest amounts), guided click by click",
       "test": "Offer appears, is accepted, item and GRAM arrive; shows in History for both sides",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-09: wallet UQDi1Ql8...Qdsv offered 0.1 GRAM on @alangesohne (00:03 SGT, offer 0:9619b5...); owner wallet UQBvP_86...Gnva accepted at 00:06. On chain: item now owned by UQDi...Qdsv, seller got 0.1 + 0.05 forward, buyer got 0.135 unused gas back, offer kept 0.01 reserve, fee wallet 0 (beta). Found that the seller's History never listed accepted offers; fixed in PR 36. Owner then saw Sold (seller) and Bought (buyer) in History."
     },
     {
       "id": 11,
