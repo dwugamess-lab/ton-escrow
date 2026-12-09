@@ -91,9 +91,10 @@ which must return nothing.
    720p version with sound), so test with a short clip first.
 6. **Old testnet copy on GitHub Pages.** The owner was asked whether to take it down and did not answer.
    It is testnet only (no real money). Ask once.
-7. **Fees after the beta** are not decided. The code holds 0.5% for usernames/numbers and 1.5% for others
-   and private deals. Marketing so far: "0% + gas during beta, vs Fragment 5%, Getgems 1-5%, Portals/Tonnel
-   3-5%". There was an idea to stay at or under 1% for usernames. Owner decides; then a multisig order.
+7. **Fees after the beta** (item 16): decided 9 Dec 2026 as 0.5% usernames/numbers, 1.5% private deals
+   (min 0.5 GRAM) and other collections. Switch on only after the professional audit: owner page
+   `?admin=pause` → Fees → "Prepare 1 of 3", "2 of 3", "3 of 3", each pasted into multisig.ton.org
+   ("Arbitrary order") and approved by two signers. Item 16 stays open until those orders are signed.
 8. **Keeper bot on mainnet** (item 5, done 9 Dec 2026): `keeper.yml` sweeps testnet and mainnet every
    15 min (GitHub often runs it only every few hours). Mainnet keeper wallet
    UQBpuftv4S3pJLV5etHar3tg3Lw3lGz4xGb90WQA4bHI3S3x (v4), secret `KEEPER_MNEMONIC_MAINNET`. It had about 3 GRAM;

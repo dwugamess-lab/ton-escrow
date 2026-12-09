@@ -4,7 +4,7 @@ import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui
 import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
 import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, TxMessage,
-    txPauseRegistry, txSetMaxPrice, registryConfig, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, deployRegistryMessage, isDeployed,
+    txPauseRegistry, txSetMaxPrice, registryConfig, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, txSetCollection, POST_BETA_FEES, TG_USERNAMES, TG_NUMBERS, collectionTerms, deployRegistryMessage, isDeployed,
     ton, pct,
     resolveTelegramName, telegramNameKind,
 } from './chain';
@@ -122,7 +122,14 @@ function OwnerPage() {
     const [order, setOrder] = useState<TxMessage | null>(null);
     const sender = useSender();
     const list = RETIRED_REGISTRIES.map((a) => Address.parse(a));
-    const load = async () => { try { setCfg(await registryConfig()); } catch { setStatus('Could not read the registry (is it deployed?).'); } };
+    const [names, setNames] = useState<{ user: bigint; num: bigint } | null>(null);
+    const load = async () => {
+        try { setCfg(await registryConfig()); } catch { setStatus('Could not read the registry (is it deployed?).'); return; }
+        try {
+            const [u, n] = await Promise.all([collectionTerms(Address.parse(TG_USERNAMES)), collectionTerms(Address.parse(TG_NUMBERS))]);
+            setNames(u && n ? { user: u.feeBps, num: n.feeBps } : null);
+        } catch { setNames(null); }
+    };
     useEffect(() => { if (REGISTRY) load(); }, []);
     const owner = cfg?.owner ?? null;
     const isOwner = !!me && !!owner && Address.parse(me).equals(owner);
@@ -145,7 +152,7 @@ function OwnerPage() {
             <p className="muted">Registry: <code className="addr">{REGISTRY?.toString({ testOnly: NETWORK === 'testnet' })}</code></p>
             <p className="muted">Owner: <code className="addr">{owner ? owner.toString({ testOnly: NETWORK === 'testnet' }) : '…'}</code>{multisigOwner ? ' (2-of-3 multisig)' : ''}</p>
             {cfg && <p className="muted">Fee wallet: <code className="addr">{cfg.feeWallet.toString({ testOnly: NETWORK === 'testnet', bounceable: false })}</code></p>}
-            {cfg && <p>Now: listings/offers fee <b>{pct(cfg.defaultFeeBps)}</b>, deals fee <b>{pct(cfg.otcFeeBps)}</b> (min {ton(cfg.otcMinFee)} GRAM), cap <b>{cap === 0n ? 'none' : `${ton(cap!)} GRAM`}</b>, {cfg.paused ? <b>PAUSED</b> : 'open'}. <button className="link" onClick={load}>Reload</button></p>}
+            {cfg && <p>Now: listings/offers fee <b>{pct(cfg.defaultFeeBps)}</b>, deals fee <b>{pct(cfg.otcFeeBps)}</b> (min {ton(cfg.otcMinFee)} GRAM), cap <b>{cap === 0n ? 'none' : `${ton(cap!)} GRAM`}</b>, {cfg.paused ? <b>PAUSED</b> : 'open'}.{names && <> Usernames <b>{pct(names.user)}</b>, numbers <b>{pct(names.num)}</b>.</>} <button className="link" onClick={load}>Reload</button></p>}
             {!multisigOwner && me && owner && !isOwner && <div className="warn">The connected wallet is not the owner. The contracts will reject anything it sends.</div>}
 
             <h3>1. Per-trade price cap</h3>
@@ -154,8 +161,13 @@ function OwnerPage() {
                 {capNano === null ? 'Enter a number' : `Prepare: cap ${capNano === 0n ? 'none' : fromNano(capNano) + ' GRAM'}`}</button>
 
             <h3>2. Fees (new trades only)</h3>
-            <button disabled={!canAct} onClick={() => act(txSetFees(0n, 0n, 0n))}>Prepare: 0% fees (trial)</button>{' '}
-            <button disabled={!canAct} className="ghost" onClick={() => act(txSetFees(150n, 150n, toNano('0.5')))}>Prepare: standard 1.5% (min 0.5 GRAM on deals)</button>
+            <button disabled={!canAct} onClick={() => act(txSetFees(0n, 0n, 0n))}>Prepare: 0% fees (beta)</button>
+            <p className="muted small">After the beta (decided 9 Dec 2026): 0.5% on usernames and +888 numbers, 1.5% on private deals
+                (at least 0.5 GRAM) and on other collections. Switch on only after the professional audit. It takes all three orders below,
+                each approved by two signers.</p>
+            <button disabled={!canAct || !cfg} className="ghost" onClick={() => cfg && act(txSetCollection(Address.parse(TG_USERNAMES), 'Telegram username', POST_BETA_FEES.namesBps, cfg.feeWallet))}>Prepare 1 of 3: usernames {pct(POST_BETA_FEES.namesBps)}</button>{' '}
+            <button disabled={!canAct || !cfg} className="ghost" onClick={() => cfg && act(txSetCollection(Address.parse(TG_NUMBERS), '+888 number', POST_BETA_FEES.namesBps, cfg.feeWallet))}>Prepare 2 of 3: numbers {pct(POST_BETA_FEES.namesBps)}</button>{' '}
+            <button disabled={!canAct} className="ghost" onClick={() => act(txSetFees(POST_BETA_FEES.defaultBps, POST_BETA_FEES.otcBps, POST_BETA_FEES.otcMinFee))}>Prepare 3 of 3: deals and others {pct(POST_BETA_FEES.otcBps)} (min {fromNano(POST_BETA_FEES.otcMinFee)} GRAM)</button>
 
             <h3>3. Emergency pause</h3>
             <button disabled={!canAct} className="ghost" onClick={() => act(txSetPausedCurrent(true))}>Prepare: pause new trades</button>{' '}

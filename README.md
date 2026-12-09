@@ -39,13 +39,14 @@ the collection the seller names; the app blocks any mismatch). See `docs/SECURIT
 
 ## Fees after the beta
 
-The final fees are **not decided yet**. Until the owner changes them, these are what the code and config hold:
+Decided by the owner on 9 December 2026. They switch on only after the professional audit, through
+three multisig orders that the owner page (`?admin=pause`, "Fees") prepares. Until then the beta 0% stays.
 
-| Category | Fee | Where it is set |
+| Category | Fee after the beta | Where it is set |
 |---|---|---|
-| Telegram usernames, +888 numbers | 0.5% | `config/collections.mainnet.json` + `setCollections` |
-| Other NFTs (not on the list) | 1.5% + collection royalty | registry default (`defaultFeeBps`) |
-| Private deals | 1.5%, minimum 0.5 GRAM | registry default (`otcFeeBps`, `otcMinFee`) |
+| Telegram usernames, +888 numbers | 0.5% (Getgems: 1%) | per collection (`SetCollection`, orders 1 and 2) |
+| Private deals | 1.5%, minimum 0.5 GRAM | registry default (`otcFeeBps`, `otcMinFee`, order 3) |
+| Other NFTs (not on the list) | 1.5% + collection royalty | registry default (`defaultFeeBps`, order 3) |
 
 Hard caps compiled into the contracts, which no owner can exceed: fee ≤ 3%, royalty ≤ 10%,
 private-deal minimum fee ≤ 1 GRAM. A trade keeps the fee it was created with, so a fee change never
