@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
 import { BOT_USERNAME, EXPLORER, GAS } from '../config';
-import { Verification, nftData, ton, short, txCloseOffer, txDealClose, txDealCommit, txDealPay, txNftToChecked, txRetryDelivery, verifyItem } from '../chain';
+import { Verification, nftData, nftSentTo, ton, short, txCloseOffer, txDealClose, txDealCommit, txDealPay, txNftToChecked, txRetryDelivery, verifyItem } from '../chain';
 import { Item, Monogram, Send, ago, nameOf } from './common';
 import { cancelListingMsg, lockMsg } from './Sell';
 
@@ -17,6 +17,7 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
     const now = Math.floor(Date.now() / 1000);
     const [offersOnMine, setOffersOnMine] = useState<string[]>([]);
     const [stuck, setStuck] = useState<string[]>([]);
+    const [soldByOffer, setSoldByOffer] = useState<string[]>([]);
     const key = items.map((i) => i.c.address.toString()).join(',') + me;
     useEffect(() => {
         if (!meA) { setOffersOnMine([]); setStuck([]); return; }
@@ -26,6 +27,10 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
         const done = items.filter((i) => i.st.s.closed && i.st.s.nftTo && i.st.s.nftTo.equals(meA));
         Promise.all(done.map(async (i) => ((await nftData(i.st.s.cfg.nft))?.owner.equals(i.c.address) ? i.c.address.toString() : null)))
             .then((r) => setStuck(r.filter((x): x is string => !!x)));
+        // Accepted offers where someone else was the buyer: did this wallet send the item in?
+        const accepted = items.filter((i) => i.st.kind === 'offer' && i.st.s.closed && i.st.s.nftTo && i.st.s.nftTo.equals(i.st.s.cfg.buyer) && !i.st.s.cfg.buyer.equals(meA));
+        if (!accepted.length) setSoldByOffer([]);
+        else nftSentTo(meA).then((sent) => setSoldByOffer(accepted.filter((i) => sent.has(i.c.address.toRawString())).map((i) => i.c.address.toString())));
     }, [key]);
 
     const rows: Row[] = [];
@@ -73,6 +78,9 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
                 else rows.push({ key: k, seg: 'offers', item: i, title: `Your offer on ${n}`, badge: 'Waiting', tone: 'blue', action: false,
                     text: `${ton(s.cfg.price)} GRAM held in escrow · expires ${new Date(Number(s.cfg.expiry) * 1000).toLocaleString()}`,
                     actions: [<button key="w" className="ghost sm" onClick={() => send({ ...txCloseOffer(i.c.address), plain: true, action: 'Yes, withdraw my offer', done: 'Offer withdrawn. Your GRAM is on its way back.' })}>Withdraw offer</button>] });
+            } else if (s.closed && soldByOffer.includes(k)) {
+                rows.push({ key: k, seg: 'history', item: i, title: n, badge: 'Sold', tone: 'grey', action: false, flow: 'sold',
+                    text: `Offer accepted · sold for ${ton(s.cfg.price)} GRAM${when(i)}`, actions: [], party: { label: 'Buyer wallet', addr: s.cfg.buyer } });
             } else if (offersOnMine.includes(k)) {
                 rows.push({ key: k, seg: 'offers', item: i, title: `Offer for your ${n}`, badge: 'New offer', tone: 'amber', action: true, text: `${ton(s.cfg.price)} GRAM from ${short(s.cfg.buyer)}`,
                     actions: [<button key="a" className="btn sm" onClick={async () => {

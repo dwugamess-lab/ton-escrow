@@ -176,6 +176,21 @@ export async function describeNft(nft: Address): Promise<TxItem> {
     return { name, collection, address: nft.toString() };
 }
 
+/** Contracts this wallet sent NFTs to (its last 100 outgoing NFT transfers), as raw addresses.
+ *  An offer contract does not record who accepted it, so My trades uses this to show the
+ *  seller's side of an accepted offer. Best effort: an empty set if the lookup fails. */
+export async function nftSentTo(owner: Address): Promise<Set<string>> {
+    const out = new Set<string>();
+    try {
+        const j = await indexFetch(`${INDEX_API}/nft/transfers?owner_address=${encodeURIComponent(owner.toRawString())}&direction=out&limit=100&sort=desc`);
+        for (const t of j.nft_transfers ?? []) {
+            if (t.transaction_aborted) continue;
+            try { if (Address.parse(t.old_owner).equals(owner)) out.add(Address.parse(t.new_owner).toRawString()); } catch { /* skip */ }
+        }
+    } catch { /* history is best effort */ }
+    return out;
+}
+
 /** Display names for many NFTs at once (labels only; trades always use addresses). */
 const nameCache = new Map<string, string>();
 export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
