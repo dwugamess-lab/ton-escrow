@@ -1,0 +1,29 @@
+# Twinseal deal chat server, on Cloudflare Workers (free plan).
+# Nothing here is secret. Secrets are pasted into the Cloudflare dashboard only (see README.md).
+name = "twinseal-chat"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "twinseal-chat"
+database_id = "PASTE_THE_D1_DATABASE_ID_HERE"
+
+[vars]
+TON_NETWORK = "mainnet"
+FRONTEND_DOMAIN = "twinseal.pages.dev"
+FRONTEND_ORIGINS = "https://twinseal.pages.dev"
+# From config/registry.mainnet.json and config/collections.mainnet.json:
+REGISTRY = "EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3"
+COLLECTIONS = "EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi,EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N"
+# Kill switch: set to "1" in the dashboard to stop all new chats and messages at once.
+CHAT_PAUSED = "0"
+MAX_NEW_CHATS_PER_DAY = "20"
+MAX_MESSAGES_PER_MINUTE = "15"
+MAX_MESSAGES_PER_DAY = "500"
+
+# Secrets (Cloudflare dashboard → Workers & Pages → twinseal-chat → Settings → Variables and Secrets):
+#   BOT_TOKEN          @TwinsealBot's token from @BotFather (only used to check Telegram logins)
+#   MSG_KEY            32 random bytes in base64 (encrypts messages at rest; losing it makes old messages unreadable)
+#   TONCENTER_API_KEY  optional, a separate key from the app's

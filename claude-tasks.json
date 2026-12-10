@@ -140,7 +140,8 @@
       "id": 19,
       "task": "Deal chat server in its own folder chat-server/ (Cloudflare Worker + database, reusing the messenger's Version A code: Telegram login check, ton_proof wallet sign-in, encrypted message storage, hash chain, block/report). One chat per buyer+seller+item, only those two can open it. Rate limits and a kill switch. No 10-Stars payment, no Premium rule, no refunds. Nothing deployed",
       "test": "chat-server tests pass (fake keys only, incl. a stranger cannot read a chat and a forged wallet proof is refused); root npm test passes",
-      "done": false
+      "done": true,
+      "note": "2026-12-10: chat-server/ built (TypeScript Cloudflare Worker + D1; reuses Version A's login, ton_proof, encryption at rest and hash chain; no payments). Seller comes from the chain: item owner, or seller of a genuine Twinseal Sale (code hash + registry + derived address checked); only allowed collections, collection must confirm the item. Block/report, rate limits, CHAT_PAUSED kill switch, CORS limited to the app. 23 tests in tests/ChatServer.spec.ts (fake keys; a stranger gets 404 everywhere; forged, wrong-domain, old and reused proofs refused; listing check on real contracts in the sandbox). Bundled and answered /health in Cloudflare's local runtime (wrangler dev). Not deployed. npm test 131/131."
     },
     {
       "id": 20,

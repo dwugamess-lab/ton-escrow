@@ -6,3 +6,4 @@ dist/
 .tgcloud/
 push.log
 .claude/settings.local.json
+.wrangler/
