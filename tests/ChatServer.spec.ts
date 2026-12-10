@@ -9,13 +9,13 @@ import { Address, toNano, contractAddress } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { createServer, cleanup, redact, Env, D1, D1Stmt } from '../chat-server/src/server';
 import {
-    ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, SALE_CODE_HASH, DEAL_CODE_HASH, OFFER_CODE_HASH,
+    ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, SALE_CODE_HASH, DEAL_CODE_HASH,
     readWithRetry, clientReads, ChainUnavailable, sellerStillHolds, ReadHooks,
 } from '../chat-server/src/chain';
 import { validateInitData, verifyTonProof, rawAddress, cleanText, messageFlags } from '../chat-server/src/lib';
 import { Sale, SaleState } from '../build/Marketplace/Marketplace_Sale';
 import { Deal, DealState } from '../build/Marketplace/Marketplace_Deal';
-import { Offer, OfferState } from '../build/Marketplace/Marketplace_Offer';
+import { Offer } from '../build/Marketplace/Marketplace_Offer';
 import { setup, createSale, transferNft } from './helpers';
 import { chatClient, chatErrorText, chatIdFromStart, mergeMessages, ChatError, chatLink, chatAccess } from '../app/src/chatCore';
 
@@ -80,7 +80,6 @@ const confirmByCollection = new Set<string>(); // "collection|index" pairs that 
 const codes = new Map<string, string>();       // contract address → code hash
 const sales = new Map<string, SaleState>();    // Twinseal listings (state as the Sale contract reports it)
 const deals = new Map<string, DealState>();    // Twinseal private deals
-const offers = new Map<string, OfferState>();  // Twinseal offers
 const chainReads: string[] = [];               // every blockchain read the server makes
 const fakeReads: ChainReads = {
     nftData: async (a) => { chainReads.push('nft'); return nfts.get(a.toRawString()) ?? null; },
@@ -92,7 +91,6 @@ const fakeReads: ChainReads = {
     codeHash: async (a) => { chainReads.push('code'); return codes.get(a.toRawString()) ?? null; },
     saleState: async (a) => { chainReads.push('sale'); return sales.get(a.toRawString()) ?? null; },
     dealState: async (a) => { chainReads.push('deal'); return deals.get(a.toRawString()) ?? null; },
-    offerState: async (a) => { chainReads.push('offer'); return offers.get(a.toRawString()) ?? null; },
     publicKey: async (a) => { chainReads.push('key'); return pubkeys.get(a.toRawString()) ?? null; },
 };
 function addItem(b: string, owner: Address, index: bigint, collection = COLLECTION, confirmed = true) {
@@ -571,16 +569,22 @@ describe('chat server: security review 11 Dec 2026', () => {
             expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'x' })).status).toBe(403);
             await putDeal(addr('df'), dealCfg);
             expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'x' })).status).toBe(403);
-            // In a genuine offer from this buyer (the seller is accepting it): still the seller.
+            // A finished or cancelled deal that still holds the item (on its way out): no (Grok, DeepSeek, round 4).
+            const dealAt = contractAddress(0, await Deal.init(REGISTRY, 9n, dealCfg));
+            await putDeal(dealAt, dealCfg);
+            deals.set(dealAt.toRawString(), { ...dealState(dealCfg), closed: true, nftTo: buyer.addr });
+            expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'x' })).status).toBe(403);
+            // An offer, even a genuine one from this buyer: no. It holds the item only while passing it on,
+            // and it doesn't record who accepted it (DeepSeek, round 4).
             const offerCfg = {
                 $$type: 'OfferConfig' as const, buyer: buyer.addr, nft: item, collection: COLLECTION, price: 1n,
                 feeBps: 0n, royaltyBps: 0n, royaltyAddr: seller.addr, feeWallet: seller.addr, expiry: 0n,
             };
-            const offer = contractAddress(0, await Offer.init(REGISTRY, 3n, offerCfg));
-            codes.set(offer.toRawString(), OFFER_CODE_HASH);
-            offers.set(offer.toRawString(), { $$type: 'OfferState', registry: REGISTRY, id: 3n, cfg: offerCfg, deployed: true, closed: false, nftTo: null });
+            const offerInit = await Offer.init(REGISTRY, 3n, offerCfg);
+            const offer = contractAddress(0, offerInit);
+            codes.set(offer.toRawString(), offerInit.code.hash().toString('hex'));
             await holdsNow(offer);
-            expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'accepting your offer' })).status).toBe(200);
+            expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'x' })).status).toBe(403);
             // Trade done, the buyer has it: still fine to say thanks.
             await holdsNow(buyer.addr);
             expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'thanks!' })).status).toBe(200);
@@ -674,6 +678,7 @@ describe('chat server: security review 11 Dec 2026', () => {
     });
 
     it('the chat list costs the same few database queries however many chats there are', async () => {
+        env.MAX_CHAIN_READS_PER_ACCOUNT_MINUTE = '100'; // this test opens many chats in a few milliseconds
         await readyChat();
         const items = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'].map((b, i) => addItem(b, seller.addr, 300n + BigInt(i)));
         for (const it of items) {
@@ -693,11 +698,11 @@ describe('chat server: security review 11 Dec 2026', () => {
         expect(later.data.chats.every((c: any) => c.unread === 1)).toBe(true);
         expect((await call(SELLER, 'GET', `/api/chats?since=${newest}`)).data.chats.some((c: any) => c.preview === 'hi there')).toBe(true);
         expect(list.data.more).toBe(false);
-        // Past 60 chats the newest 60 come back, and the app is told there are more (it says so on screen).
+        // Past 60 chats the list comes in pages of 60, newest first ("Show older chats" in the app).
         const t0 = Math.floor(Date.now() / 1000) - 3600;
         for (let i = 0; i < 60; i++) {
             db.prepare('INSERT INTO chats (id, nft, collection, seller, buyer, listing, created_at, last_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)')
-                .run(`old${i}`, `0:${String(i).padStart(64, 'a')}`, '0:' + 'c'.repeat(64), seller.raw, buyer.raw, t0 - i, t0 - i);
+                .run(`old${String(i).padStart(2, '0')}`, `0:${String(i).padStart(64, 'a')}`, '0:' + 'c'.repeat(64), seller.raw, buyer.raw, t0 - Math.floor(i / 2), t0 - Math.floor(i / 2));
         }
         dbQueries = 0;
         const big = await call(BUYER, 'GET', '/api/chats');
@@ -705,6 +710,12 @@ describe('chat server: security review 11 Dec 2026', () => {
         expect(big.data.chats).toHaveLength(60);
         expect(big.data.more).toBe(true);
         expect(big.data.chats.slice(0, 8).every((c: any) => !c.id.startsWith('old'))).toBe(true); // newest first
+        const rest = await call(BUYER, 'GET', `/api/chats?before=${encodeURIComponent(big.data.next)}`);
+        expect(rest.data.more).toBe(false);
+        const ids = [...big.data.chats, ...rest.data.chats].map((c: any) => c.id);
+        expect(ids).toHaveLength(68); // every chat exactly once, even with two chats in the same second
+        expect(new Set(ids).size).toBe(68);
+        expect((await call(BUYER, 'GET', '/api/chats?before=nonsense')).status).toBe(400);
     });
 
     it('the history check is limited, goes page by page, and refuses a made-up starting point', async () => {
@@ -727,18 +738,26 @@ describe('chat server: security review 11 Dec 2026', () => {
         expect(chainReads).toEqual([]);
     });
 
-    it('all blockchain reads together are capped per minute, for everyone; a check books all the reads it may make', async () => {
+    it('all blockchain reads together are capped per minute, for everyone; a check books what it may read and gives back the rest', async () => {
         const fixed = Date.now();
         jest.spyOn(Date, 'now').mockReturnValue(fixed);
-        await readyChat(); // 3 wallet checks (1 read each) + 1 chat open (up to 4 reads)
-        const used = count("SELECT n FROM limits WHERE key = 'chain'");
-        expect(used).toBe(3 * 1 + 4);
-        env.MAX_CHAIN_READS_PER_MINUTE = String(used + 4 + 3);
-        expect((await call(BUYER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(200); // books 4
+        const shared = () => count("SELECT n FROM limits WHERE key = 'chain'");
+        await readyChat(); // 3 wallet checks (1 read each) + 1 chat open (books 4; this item makes 3 reads)
+        const used = shared();
+        expect(used).toBe(3 * 1 + 3);
+        // A real-looking item that does not exist: one read, the other 3 come back.
+        chainReads.length = 0;
+        expect((await call(BUYER, 'POST', '/api/chats', { item: addr('9e').toString() })).status).toBe(400);
+        expect(chainReads).toEqual(['nft']);
+        expect(shared()).toBe(used + 1);
+        env.MAX_CHAIN_READS_PER_MINUTE = String(used + 1 + 4 + 2);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(200); // books 4, uses 3
+        expect(shared()).toBe(used + 1 + 3);
         const r = await call(STRANGER, 'POST', '/api/chats', { item: item.toString() }); // needs 4, only 3 left
         expect(r.status).toBe(503);
         expect(r.data.code).toBe('busy');
-        expect(count("SELECT n FROM limits WHERE key = 'chain'")).toBe(used + 4); // a refused check books nothing
+        expect(shared()).toBe(used + 1 + 3); // a refused check books nothing...
+        expect(count('SELECT n FROM limits WHERE key = ?', `chain:${STRANGER}`)).toBe(1); // ...not even from its own account
         delete env.MAX_CHAIN_READS_PER_MINUTE;
     });
 
@@ -775,15 +794,42 @@ describe('chat server: security review 11 Dec 2026', () => {
         expect((await call(BUYER, 'POST', '/api/wallet/link', { address: buyer.raw, proof })).status).toBe(200);
     });
 
-    it('loading a long chat over and over is limited; the usual small refreshes are not', async () => {
+    it('decrypting is counted per Telegram account: long loads in a loop are limited, the usual refresh is not', async () => {
+        const fixed = Date.now();
+        jest.spyOn(Date, 'now').mockReturnValue(fixed);
         const id = await readyChat();
         env.MAX_MESSAGES_PER_MINUTE = '100';
         for (let i = 0; i < 51; i++) await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'm' + i });
-        for (let i = 0; i < 60; i++) expect((await call(SELLER, 'GET', `/api/chats/${id}`)).status).toBe(200);
+        env.MAX_DECRYPTS_PER_HOUR = '160';
+        for (let i = 0; i < 3; i++) expect((await call(SELLER, 'GET', `/api/chats/${id}`)).status).toBe(200); // 3 x 51 = 153
         const r = await call(SELLER, 'GET', `/api/chats/${id}`);
         expect(r.status).toBe(429);
-        expect((await call(SELLER, 'GET', `/api/chats/${id}?after=45`)).status).toBe(200);
+        // The usual refresh (0 to 2 new messages) is not counted...
+        for (const after of [49, 50, 51]) expect((await call(SELLER, 'GET', `/api/chats/${id}?after=${after}`)).status).toBe(200);
+        // ...but any bigger page counts in full, so a loop of pages just under some threshold can't escape it.
+        expect((await call(SELLER, 'GET', `/api/chats/${id}?after=48`)).status).toBe(200); // 3 more: 156
+        expect((await call(SELLER, 'GET', `/api/chats/${id}?after=46`)).status).toBe(429);  // 5 more: over 160
         expect((await call(BUYER, 'GET', `/api/chats/${id}`)).status).toBe(200); // someone else is not affected
+        delete env.MAX_DECRYPTS_PER_HOUR;
+    });
+
+    it('one Telegram account can use at most a quarter of the shared blockchain budget a minute', async () => {
+        const fixed = Date.now();
+        jest.spyOn(Date, 'now').mockReturnValue(fixed);
+        await readyChat();
+        const mine = () => count('SELECT n FROM limits WHERE key = ?', `chain:${BUYER}`);
+        expect(mine()).toBe(1 + 3); // wallet check + chat open (3 real reads)
+        // Text that is not an item address is refused before anything is booked.
+        expect((await call(BUYER, 'POST', '/api/chats', { item: 'not-an-item' })).status).toBe(400);
+        expect(mine()).toBe(4);
+        // Each open books 4 and uses 3: 8 more fit under 30 (the last one starts at 25 + 4 = 29).
+        for (let i = 0; i < 8; i++) expect((await call(BUYER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(200);
+        expect(mine()).toBe(28);
+        const shared = count("SELECT n FROM limits WHERE key = 'chain'");
+        const r = await call(BUYER, 'POST', '/api/chats', { item: item.toString() });
+        expect(r.status).toBe(429);
+        expect(count("SELECT n FROM limits WHERE key = 'chain'")).toBe(shared); // nothing taken from everyone's budget
+        expect((await call(STRANGER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(200); // others still fine
     });
 
     it('the app sends Telegram login data only where needed, in the Authorization header', async () => {
@@ -798,14 +844,16 @@ describe('chat server: security review 11 Dec 2026', () => {
         expect(calls[0].headers.Authorization).toBeUndefined();
         await c.me();
         expect(calls[1].headers.Authorization).toBe('tma signed-login');
+        // The chat list: the refresh asks only for changes; "Show older chats" asks for the next page.
+        await c.list(1700000000);
+        await c.list(0, '1700000000.ab12');
+        expect(calls.slice(2).map((x) => x.path)).toEqual(['/api/chats?since=1700000000', '/api/chats?before=1700000000.ab12']);
     });
 
-    it('the deal and offer contract fingerprints match the build', async () => {
+    it('the deal contract fingerprint matches the build', async () => {
         const z = addr('00');
         const d = await Deal.init(z, 0n, { $$type: 'DealConfig', seller: z, buyer: z, nft: z, collection: z, price: 0n, fee: 0n, royaltyBps: 0n, royaltyAddr: z, feeWallet: z, expiry: 0n });
-        const o = await Offer.init(z, 0n, { $$type: 'OfferConfig', buyer: z, nft: z, collection: z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: z, feeWallet: z, expiry: 0n });
         expect(d.code.hash().toString('hex')).toBe(DEAL_CODE_HASH);
-        expect(o.code.hash().toString('hex')).toBe(OFFER_CODE_HASH);
     });
 });
 
@@ -826,7 +874,6 @@ describe('chat server: listed items (real contracts in a sandbox)', () => {
             codeHash: codeOf,
             saleState: async (a) => e.chain.openContract(Sale.fromAddress(a)).getState(),
             dealState: async () => null,
-            offerState: async () => null,
             publicKey: async () => null,
         };
         const opts = { registry: e.market.address, collections: [e.collection.address] };

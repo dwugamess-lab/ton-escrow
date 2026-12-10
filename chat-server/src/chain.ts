@@ -6,7 +6,6 @@ import { Address, Cell, TupleBuilder, contractAddress } from '@ton/core';
 import type { ContractProvider } from '@ton/core';
 import { Sale, SaleState } from '../../build/Marketplace/Marketplace_Sale';
 import { Deal, DealState } from '../../build/Marketplace/Marketplace_Deal';
-import { Offer, OfferState } from '../../build/Marketplace/Marketplace_Offer';
 
 export interface NftInfo { index: bigint; collection: Address | null; owner: Address }
 
@@ -17,7 +16,6 @@ export interface ChainReads {
     codeHash(address: Address): Promise<string | null>;
     saleState(address: Address): Promise<SaleState | null>;
     dealState(address: Address): Promise<DealState | null>;
-    offerState(address: Address): Promise<OfferState | null>;
     publicKey(wallet: Address): Promise<string | null>; // 64 hex chars
 }
 
@@ -41,14 +39,13 @@ export const isAnswer = (e: unknown) => /exit_code|exit code/i.test(String((e as
  *  contract change can't silently break listing checks. Saves work on every chat opened. */
 export const SALE_CODE_HASH = '9345e05bbc6fceb38d58bb56212ffa1e7c475d81a1fa5867252fe11e311ecae6';
 
-/** Code hashes of Twinseal's private-deal and offer contracts (a test checks them against the build). */
+/** Code hash of Twinseal's private-deal contract (a test checks it against the build). */
 export const DEAL_CODE_HASH = '9bbe83676f1c1919abe05d7c5356b73640b5f8de3ddf649b1917b631d5c81891';
-export const OFFER_CODE_HASH = '4c644dbbf72b308faae06d9821b9ddb9211cec3f6fa90711ae40d3d5f9673a93';
 
 /**
- * May this chat's seller still write? Yes while the item is in their wallet, in their own genuine
- * Twinseal listing, in a genuine Twinseal private deal between exactly these two people, in a genuine
- * Twinseal offer from this buyer, or already with this buyer (trade done). No once it is anywhere else:
+ * May this chat's seller still write? Yes while the item is in their wallet, in their own genuine open
+ * Twinseal listing, in a genuine open Twinseal private deal between exactly these two people, or already
+ * with this buyer (trade done). No once it is anywhere else:
  * someone who sold or gave the item away must not keep talking to buyers as "the seller" (security
  * review, 11 Dec 2026). The same places as the app's ownership safety stop. "Genuine" = our code, our
  * registry, this item, and the address the registry would derive. A failed read throws ChainUnavailable.
@@ -67,14 +64,13 @@ export async function sellerStillHolds(reads: ChainReads, chat: { nft: string; s
         return !!st && st.deployed && !st.closed && (await genuine(st, Sale.init(st.registry, st.id, st.cfg))) && st.cfg.seller.toRawString() === chat.seller;
     }
     if (code === DEAL_CODE_HASH) {
+        // An open deal between exactly these two people (the seller put the item in; the buyer still has to pay).
         const st = await reads.dealState(info.owner);
-        return !!st && st.deployed && (await genuine(st, Deal.init(st.registry, st.id, st.cfg)))
+        return !!st && st.deployed && !st.closed && (await genuine(st, Deal.init(st.registry, st.id, st.cfg)))
             && st.cfg.seller.toRawString() === chat.seller && st.cfg.buyer.toRawString() === chat.buyer;
     }
-    if (code === OFFER_CODE_HASH) {
-        const st = await reads.offerState(info.owner);
-        return !!st && st.deployed && (await genuine(st, Offer.init(st.registry, st.id, st.cfg))) && st.cfg.buyer.toRawString() === chat.buyer;
-    }
+    // Not an offer: an offer holds the item only for the moment it passes it on to the buyer (it is closed
+    // by then), and it does not record who accepted it, so it can't show this seller is the one (DeepSeek, round 4).
     return false;
 }
 
@@ -207,9 +203,6 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
         },
         async dealState(address) {
             return read('deal state', () => Deal.fromAddress(address).getState(client.provider(address)));
-        },
-        async offerState(address) {
-            return read('offer state', () => Offer.fromAddress(address).getState(client.provider(address)));
         },
         async publicKey(wallet) {
             const r = await run(wallet, 'get_public_key');

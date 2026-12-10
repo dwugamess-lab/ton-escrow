@@ -166,7 +166,11 @@ export function useChatList(enabled: boolean) {
     const [chats, setChats] = useState<ChatSummary[]>([]);
     const [error, setError] = useState('');
     const [loaded, setLoaded] = useState(false);
-    const [more, setMore] = useState(false); // the server sent only the newest chats
+    // The server sends 60 chats a page, newest first. Older pages are added by "Show older chats" and kept
+    // until the next full reload; the 20-second refresh only renews the first page.
+    const first = useRef<{ more: boolean; next: string | null }>({ more: false, next: null });
+    const [older, setOlder] = useState<{ chats: ChatSummary[]; more: boolean; next: string | null }>({ chats: [], more: false, next: null });
+    const [loadingOlder, setLoadingOlder] = useState(false);
     // Someone who never confirmed a wallet for chat has no chats: don't keep asking the server
     // (each ask sends their Telegram login data and costs a request). Opening Chats asks again.
     const noWallet = useRef(false);
@@ -181,13 +185,17 @@ export function useChatList(enabled: boolean) {
             let got = await chatApi().list(since);
             if (got.chats.some((c) => c.preview == null && !prev.some((p) => p.id === c.id))) got = await chatApi().list();
             const list = got.chats;
-            setMore(!!got.more);
+            first.current = { more: !!got.more, next: got.next ?? null };
+            if (!got.more) setOlder({ chats: [], more: false, next: null });
             const next = list.map((c) => (c.preview == null ? { ...c, preview: prev.find((p) => p.id === c.id)?.preview ?? '' } : c));
             have.current = next;
             setChats(next);
             setError('');
         } catch (e) {
-            if (e instanceof ChatError && e.code === 'no-wallet') { noWallet.current = true; have.current = []; setChats([]); setMore(false); setError(''); }
+            if (e instanceof ChatError && e.code === 'no-wallet') {
+                noWallet.current = true; have.current = []; first.current = { more: false, next: null };
+                setChats([]); setOlder({ chats: [], more: false, next: null }); setError('');
+            }
             else setError(chatErrorText(e));
         } finally { setLoaded(true); }
     }, [enabled]);
@@ -199,8 +207,21 @@ export function useChatList(enabled: boolean) {
         const t = setInterval(() => { if (document.visibilityState === 'visible' && !noWallet.current && usedChatHere()) load(); }, 20000);
         return () => clearInterval(t);
     }, [load, enabled]);
-    const unread = chats.reduce((n, c) => n + (c.unread ?? 0), 0);
-    return { chats, error, loaded, load, unread, more };
+    const loadOlder = useCallback(async () => {
+        const cursor = older.chats.length ? older.next : first.current.next;
+        if (!cursor || loadingOlder) return;
+        setLoadingOlder(true);
+        try {
+            const got = await chatApi().list(0, cursor);
+            setOlder((o) => ({ chats: [...o.chats, ...got.chats.filter((c) => !o.chats.some((x) => x.id === c.id))], more: !!got.more, next: got.next ?? null }));
+            setError('');
+        } catch (e) { setError(chatErrorText(e)); } finally { setLoadingOlder(false); }
+    }, [older, loadingOlder]);
+    // A chat from an older page that got a new message is in the first page again: show it once.
+    const all = useMemo(() => [...chats, ...older.chats.filter((o) => !chats.some((c) => c.id === o.id))], [chats, older.chats]);
+    const more = older.chats.length ? older.more : first.current.more;
+    const unread = all.reduce((n, c) => n + (c.unread ?? 0), 0);
+    return { chats: all, error, loaded, load, unread, more, loadOlder, loadingOlder };
 }
 
 export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; list: ReturnType<typeof useChatList>; onOpen: (id: string) => void; onBack: () => void; onTerms: () => void }) {
@@ -255,7 +276,7 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
                 {archived.map(row)}
             </>}
             {ready && list.more && (
-                <div className="small muted">Showing your {list.chats.length} most recent chats. An older chat comes back to the top when someone writes in it, and the "Message seller" button on a listing opens your chat about it.</div>
+                <button className="link left" disabled={list.loadingOlder} onClick={list.loadOlder}>{list.loadingOlder ? 'Loading…' : 'Show older chats'}</button>
             )}
             {ready && <AlertsToggle />}
             {ready && auth.wallet && (
