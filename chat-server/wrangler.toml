@@ -8,7 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 [[d1_databases]]
 binding = "DB"
 database_name = "twinseal-chat"
-database_id = "PASTE_THE_D1_DATABASE_ID_HERE"
+database_id = "8ee796d3-74b5-47b2-be7b-82ea30b19d41"
 
 [vars]
 TON_NETWORK = "mainnet"
