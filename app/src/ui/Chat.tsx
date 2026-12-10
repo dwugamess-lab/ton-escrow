@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
-import { BOT_USERNAME, CHAT_API, CHAIN_ID } from '../config';
+import { BOT_USERNAME, CHAT_API, CHAIN_ID, EXPLORER } from '../config';
 import {
     ChatClient, ChatDetail, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText,
     chatLink, clock, mergeMessages, shortAddr,
@@ -225,7 +225,14 @@ function AlertsToggle() {
 
 // ---------- one chat ----------
 function ShieldIcon() {
-    return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" /></svg>;
+    return <i className="shieldtile" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l7.5 2.8v6c0 4.7-3.2 7.8-7.5 9.2-4.3-1.4-7.5-4.5-7.5-9.2v-6z" /><path d="M9 12l2 2 4-4" /></svg></i>;
+}
+function LockIcon() {
+    return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>;
+}
+/** Corner brackets: only On-chain cards get them, so a real trade never looks like chat. */
+function Brackets() {
+    return <svg className="brk" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke"><path d="M0 16V0h6" vectorEffect="non-scaling-stroke" /><path d="M94 0h6v16" vectorEffect="non-scaling-stroke" /><path d="M100 84v16h-6" vectorEffect="non-scaling-stroke" /><path d="M6 100H0V84" vectorEffect="non-scaling-stroke" /></g></svg>;
 }
 
 type Target = { kind: 'id'; id: string } | { kind: 'item'; item: Address };
@@ -240,9 +247,12 @@ const PRICE_WORD: Record<TradeLite['kind'], string> = { listing: 'asking price',
 function ChainCard({ t }: { t: TradeLite }) {
     return (
         <div className={'chaincard' + (t.open ? '' : ' past')}>
-            <div className="chainlabel">From the blockchain · {KIND_WORD[t.kind]}</div>
-            <div className="row left nowrap"><b className="chainprice">{gramText(t.priceNano)} GRAM</b><span className="small muted">{PRICE_WORD[t.kind]}</span></div>
-            <div className="small muted2">{t.stage}{t.open && t.expiry ? ` · ${timeLeft(t.expiry)}` : ''}</div>
+            <Brackets />
+            <div className="chainlabel"><span className="seal" aria-hidden="true" />On-chain · {KIND_WORD[t.kind]}
+                <a className="ref" href={`${EXPLORER}/${Address.parseRaw(t.address).toString()}`} target="_blank" rel="noreferrer" aria-label="View this trade contract on Tonviewer">
+                    {shortAddr(Address.parseRaw(t.address).toString())}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 16L16 8M9 8h7v7" /></svg></a></div>
+            <div className="amt"><b>{gramText(t.priceNano)}</b><span>GRAM</span><em>{PRICE_WORD[t.kind]}</em></div>
+            <div className="meta">{t.stage}{t.open && t.expiry ? ` · ${timeLeft(t.expiry)}` : ''}</div>
         </div>
     );
 }
@@ -254,9 +264,9 @@ function ProposalCard({ m, role, gram, hours }: { m: ChatMessage; role: 'buyer' 
     const left = timeLeft(ends);
     return (
         <div className={'proposal ' + (m.mine ? 'me' : 'them') + (left === 'expired' ? ' past' : '')}>
-            <div className="chainlabel">Proposal · just talk, nothing locked</div>
-            <div><b>{who} {gram} GRAM</b></div>
-            <div className="small muted2">{left === 'expired' ? 'This proposal has expired' : `Valid ${hours}h · ${left}`} · {clock(m.at)}</div>
+            <div className="chainlabel talk"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true"><path d="M4.5 5.5h15v10h-9l-6 4z" /></svg>Just talk · nothing locked</div>
+            <div className="pv">{who} {gram} <span>GRAM</span></div>
+            <div className="small muted">{left === 'expired' ? 'This proposal has expired' : `Valid ${hours}h · ${left}`} · {clock(m.at)}</div>
         </div>
     );
 }
@@ -464,7 +474,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 <div className="chatbody"><p className="muted">Opening chat…</p></div>
             ) : (<>
                 <div className="chatfeed" ref={feed} aria-live="polite">
-                    <div className="sysline">Messages are just words. Prices and trades only count once they are on the blockchain and you sign in your wallet.</div>
+                    <div className="sysline">Messages are just words. Only On-chain cards are real, and nothing moves until you sign in your wallet.</div>
                     {trades.map((t) => <ChainCard key={t.address} t={t} />)}
                     {!chat.messages.length && <div className="sysline">{role === 'buyer' ? 'Say hello, ask a question, or suggest a price. The seller sees this chat once you write.' : 'No messages yet.'}</div>}
                     {chat.messages.map((m) => {
@@ -487,7 +497,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 ) : (<>
                     {offerNow && onStartEscrow && (hold.state === 'ok' ? (
                         <div className="escrowbar">
-                            <button className="btn" onClick={startEscrow}>Start escrow at {offerNow.gram} GRAM</button>
+                            <button className="btn lockbtn" onClick={startEscrow}><LockIcon />Start escrow at {offerNow.gram} GRAM</button>
                             <div className="small muted center">{role === 'buyer'
                                 ? 'Opens the offer form, filled in. You confirm in your wallet.'
                                 : 'Opens the private deal form, filled in. You confirm in your wallet.'}</div>
