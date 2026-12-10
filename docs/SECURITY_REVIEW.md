@@ -40,6 +40,7 @@ audit, and to support a capped beta until one is done. A professional audit is p
 ## Automated scanners (free)
 
 Both run on every contract change through `.github/workflows/security-scan.yml`.
+The deal chat server and the app have their own free scanners (CodeQL, Semgrep and more): see "Free scanners on the chat server and app" at the end.
 
 | Tool | What it does | Result |
 |---|---|---|
@@ -291,3 +292,19 @@ Accepted risks (written down, not fixed):
 - **Scam detection is a pattern match.** Someone can write an address in words. The app's warnings and Start escrow (which checks everything on the blockchain) are the real protection.
 - **Short bursts.** Every limit counts in fixed time windows, so someone can use one window's allowance at its very end and the next one's at the start (up to twice the limit for a moment). The limits are set with that in mind.
 - **Answers reused for 2 minutes.** After the item leaves the seller, they may still get messages out for up to 2 minutes (the check's answer is reused to save blockchain reads).
+
+## Free scanners on the chat server and app, 11 Dec 2026
+
+After the five-AI review above, every free scanner that fits this code was run on `chat-server/src` and `app/src` (24 TypeScript files), on the whole git history and on the three dependency lists. They now run on every change to `chat-server/`, `app/` or the workflows, and every Monday, through `.github/workflows/chat-security-scan.yml` (first run on commit `11a1d42`). Each job prints its findings into its log (never secret values) and does not fail the run, so a person sorts real problems from false alarms.
+
+| Tool | What it checks | Result |
+|---|---|---|
+| CodeQL 2.27.6 (GitHub), `security-extended` + `security-and-quality` | How data moves from a request to risky places (injection, unsafe HTML, leaks, weak crypto, slow regular expressions); also the GitHub Actions files | 24 of 24 files read. **0 security findings.** 6 tidy-up notes (unused imports): 2 removed; 4 are in files the Tact compiler makes (`app/src/contracts/`), left as made. Workflows: 0 |
+| Semgrep 1.189, community packs `default`, `javascript`, `typescript`, `react`, `nodejs`, `owasp-top-ten`, `cwe-top-25`, `jwt`, `xss`, `secrets`, `github-actions` | Known bad patterns | **0 in the chat server and app code.** 2 in the new workflow (the CodeQL step named by a version tag that can be moved): fixed, now pinned to the exact commit GitHub used |
+| ESLint security rules (`eslint-plugin-security`, `no-unsanitized`, Microsoft SDL, React), lock file in `.github/security/` | Unsafe HTML, `eval`, unsafe regular expressions, weak random numbers, unsafe links | 16 warnings, all false alarms: 12 "object injection" (lookups with fixed keys, array positions or keys the code makes itself, e.g. `{ market: 'Market', … }[tab]`); 4 "unsafe regular expression" (every repeat is bounded or fixed-length, such as `\d{1,9}` or `([0-9a-f]{2})*`, so they run in linear time) |
+| njsscan 1.0.2 (run once here; it skips TypeScript, so it read the compiled JavaScript) | Node.js security patterns | 2 false alarms: a constant named `TG_USERNAMES` (a collection address, not a login name) and `/^\d+$/` (linear) |
+| Gitleaks 8.30.1 and TruffleHog 3.100.1 | Keys, tokens, passwords and recovery phrases in every commit ever made (the repository is public) | **0 in 137 commits on all branches.** Values are never printed, and TruffleHog does not try found keys against live services |
+| npm audit and OSV-Scanner 2.7.1 | Known security holes in the libraries (`package-lock.json`, `app/package-lock.json`, `chat-server/package-lock.json`) | Chat server's own list: 0. **Shipped code:** only zod 3.25.76, inside `@ton/ton`, which the app and the chat server use to read toncenter's answers: GHSA-mrhx-c7xc-m3w5 (memory use while validating very large size-limited lists). Not reachable: `@ton/ton` has no size-limited lists, and the data comes from toncenter, not from people; there is no fixed zod 3. **Build and test tools only** (never reach users): vite 5 and esbuild (holes in the developer's local preview server), elliptic (part of the browser add-ons; checked: not in the built app), protobufjs, glob and jest (contract compiler and tests) |
+| zizmor 1.33.1 | GitHub Actions safety | New workflow: clean. Older workflows, accepted as low: `deploy-pages.yml` gives the Pages permissions to both jobs instead of only the deploy job (testnet page only; a bad build step could change the uploaded files anyway, and the change can't be tried before merging); 6 checkouts leave GitHub's short-lived token in the work folder (it only leaks if that folder is uploaded, which none of them do); 1 note about a value that comes from GitHub's own deploy step |
+
+Result: **no new security problems in the chat server or the app.** The scanners do not replace the line-by-line review above or a professional audit. Owner step (optional, free): in the repository's Settings, Advanced Security, switch on Secret Protection (secret scanning with push protection, which stops a key from being pushed by mistake) and Dependabot alerts; both are off or unknown today.

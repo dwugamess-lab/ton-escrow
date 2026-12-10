@@ -48,13 +48,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - uses: github/codeql-action/init@v4 # zizmor: ignore[unpinned-uses] GitHub's own action, major tag as GitHub's setup uses
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4 (the commit GitHub used for @v4 on 10 Dec 2026)
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended,security-and-quality
           config: ${{ matrix.config }}
-      - uses: github/codeql-action/analyze@v4 # zizmor: ignore[unpinned-uses] GitHub's own action, major tag as GitHub's setup uses
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4 (same commit)
         with:
           category: /language:${{ matrix.language }}
           output: codeql-results
@@ -85,7 +85,7 @@ jobs:
             semgrep scan --metrics=off --disable-version-check --quiet --config "$pack" --json --output "$out" \
               chat-server/src app/src .github/workflows || true
             if [ -s "$out" ]; then
-              echo "== $pack: $(jq '.results | length' "$out") finding(s), $(jq '.errors | length' "$out") error(s)"
+              echo "== $pack: $(jq '.results | length' "$out") finding(s) in $(jq '(.paths.scanned // []) | length' "$out") file(s), $(jq '.errors | length' "$out") error(s)"
             else
               echo "== $pack: no output (rule pack missing or the scan failed)"
             fi
@@ -166,6 +166,9 @@ jobs:
             -L package-lock.json -L app/package-lock.json -L chat-server/package-lock.json > /tmp/osv.json || true
           jq -r '.results[]? | (.source.path | sub(".*/ton-escrow/"; "")) as $s | .packages[]?
             | "\($s)\t\(.package.name)@\(.package.version)\t\([.vulnerabilities[]?.id] | join(","))\tmax severity \([.groups[]?.max_severity] | join(","))"' /tmp/osv.json
+          echo '--- What each advisory is about (and the first fixed version) ---'
+          jq -r '[.results[]?.packages[]?.vulnerabilities[]?] | unique_by(.id)[]
+            | "\(.id)\t\(.summary // "-" | .[0:150])\tfixed in: \([.affected[]?.ranges[]?.events[]? | .fixed // empty] | unique | join(", ") | if . == "" then "no fix yet" else . end)"' /tmp/osv.json
 
   workflows:
     runs-on: ubuntu-24.04

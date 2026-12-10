@@ -203,7 +203,8 @@
       "id": 28,
       "task": "Run every free security scanner on the deal chat server and the app's chat screens, like the contract scanners (CodeQL, Semgrep, ESLint security rules, njsscan, Gitleaks + TruffleHog over the whole git history, npm audit, OSV-Scanner, zizmor), as a GitHub Actions workflow that reruns weekly; sort real problems from false alarms, fix the real ones with tests, then update the security summary shown in the Mini App",
       "test": "Every scanner finding is fixed with a test or written down with the reason it is a false alarm or accepted (docs/SECURITY_REVIEW.md); the workflow runs; npm test passes; app builds; the Mini App's security summary mentions the chat review and scans and still says there is no professional audit",
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): nine free scanners (CodeQL, Semgrep with 11 community packs, ESLint security rules, njsscan, Gitleaks, TruffleHog, npm audit, OSV-Scanner, zizmor) on chat-server/src and app/src (24 files), the whole git history and all three lock files; .github/workflows/chat-security-scan.yml reruns them on every change and weekly. No new security problems in the chat server or the app: every hit was a false alarm or only in build and test tools (reasons in docs/SECURITY_REVIEW.md, 'Free scanners on the chat server and app'). Fixed: CodeQL action pinned to an exact commit, 2 unused imports removed. The Mini App's 'Beta and safety' sheet and the Terms risks now cover the chat review and the scans and still say there is no professional audit. npm test 195 passed; app builds."
     }
   ]
 }
