@@ -126,7 +126,8 @@
       "task": "Build the landing page from docs/LANDING_PAGE_PLAN.md in site/ (plain HTML + CSS, no scripts or trackers, mobile first, app colours), then guide the owner to create the Cloudflare Pages project twinseal-home from site/",
       "test": "Page opens on a phone-sized window with no errors; every link works; no 'TON' where users see the coin and no 'Pactly'; npm test passes; owner confirms the Cloudflare project shows the page",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "2026-12-10: website built in site/ (design 3, the owner's pick from the 5-AI spar; PR 39 merged). Plain HTML + CSS, no scripts, fonts served from the site, strict CSP. Owner created Cloudflare Pages project twinseal-home (build 'exit 0', output 'site'). Checked live at https://twinseal-home.pages.dev: styles, fonts, 3 app screens, poster and 18.5 s video load, no console errors, 16 links (all opened on 9 Dec). npm test 108/108."
     }
   ]
 }
