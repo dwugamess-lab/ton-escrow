@@ -134,7 +134,7 @@
       "task": "Deal chat, landing page: add ONE line under Safety 'Not done yet' on the website (site/): \"Buyer-seller deal chat: being built, not live yet.\" No chat mock-ups or screenshots (5-AI spar 10 Dec)",
       "test": "Line shows on a phone-sized window; no other text changed; npm test passes",
       "done": true,
-      "note": "2026-12-10: added the line as the last row under Safety 'Not done yet' in site/index.html (title only, no mock-ups). Checked at 390x844: visible, styled, no console errors. npm test 108/108."
+      "note": "2026-12-10: added the line as the last row under Safety 'Not done yet' in site/index.html, with the 8/10 draft's sub-line 'Nothing to try yet. It goes live only after a real deal has been tested.' Owner also approved (10 Dec) the 8/10 rewording of the tour note: amber 'Being built' tag, 'Deal chat is being built... It will never be able to move your GRAM.' No mock-ups. Checked at 390x844, no console errors. npm test 108/108."
     },
     {
       "id": 19,
