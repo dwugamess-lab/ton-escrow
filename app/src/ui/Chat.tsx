@@ -517,7 +517,13 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 ) : chat.blockedByMe ? (
                     <div className="chatbar small muted center">You blocked this person. <button className="link" onClick={() => act('unblock')}>Unblock</button></div>
                 ) : (<>
-                    {offerNow && onStartEscrow && (hold.state === 'ok' ? (
+                    {offerNow && onStartEscrow && (hold.state === 'ok' && role === 'seller' && hold.where === 'listing' ? (
+                        // The seller's item sits in their own listing, so a private deal can't take it yet.
+                        <div className="escrowbar">
+                            <button className="btn" disabled>Cancel your listing first</button>
+                            <div className="small muted center">{itemName} is listed{listing ? ` at ${gramText(listing.priceNano)} GRAM` : ''}, so the listing holds it. To sell it to this buyer at {offerNow.gram} GRAM, cancel the listing in My trades (it comes back to your wallet), then tap Start escrow here. Or the buyer can buy it at the listed price.</div>
+                        </div>
+                    ) : hold.state === 'ok' ? (
                         <div className="escrowbar">
                             <button className="btn lockbtn" onClick={startEscrow}><LockIcon />Start escrow at {offerNow.gram} GRAM</button>
                             <div className="small muted center">{role === 'buyer'
