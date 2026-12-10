@@ -9,7 +9,7 @@ import {
     ChatClient, ChatDetail, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText,
     chatLink, clock, mergeMessages, shortAddr,
     ChainItemLike, PROPOSAL_HOURS, TradeLite, cleanGram, formatProposal, gramText, latestProposal, parseProposal,
-    timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent,
+    timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent, ChatAccess, chatAccess,
 } from '../chatCore';
 import { nftData } from '../chain';
 
@@ -17,7 +17,29 @@ const OWNER_CHECK_MS = 30_000;
 import { Monogram, nameOf, useNames } from './common';
 import { inTelegram } from '../tg';
 
-export const chatEnabled = () => !!CHAT_API;
+/** Chat is configured for this app build (the server address is set). */
+export const chatConfigured = () => !!CHAT_API;
+
+// Whether this person may see chat (testing phase: listed testers only). Checked once per app start.
+let access: ChatAccess = CHAT_API ? 'checking' : 'no';
+let probing = false;
+const accessListeners = new Set<() => void>();
+function probeAccess() {
+    if (!CHAT_API || probing) return;
+    probing = true;
+    chatAccess(chatApi(), inTelegram()).then((a) => { access = a; accessListeners.forEach((f) => f()); });
+}
+/** True once the server says this person may use chat. Hidden while checking, so nothing flickers. */
+export function useChatOn(): boolean {
+    const [, bump] = useState(0);
+    useEffect(() => {
+        const f = () => bump((n) => n + 1);
+        accessListeners.add(f);
+        probeAccess();
+        return () => { accessListeners.delete(f); };
+    }, []);
+    return access === 'yes';
+}
 
 let client: ChatClient | null = null;
 export function chatApi(): ChatClient {
@@ -39,9 +61,9 @@ export type ChatAuth = { state: 'checking' | 'out' | 'signing' | 'in' | 'off'; w
  */
 export function useChatAuth(me: string) {
     const [tc] = useTonConnectUI();
-    const [auth, setAuth] = useState<ChatAuth>({ state: chatEnabled() ? 'checking' : 'off', wallet: null, error: '' });
+    const [auth, setAuth] = useState<ChatAuth>({ state: chatConfigured() ? 'checking' : 'off', wallet: null, error: '' });
     const check = useCallback(async () => {
-        if (!chatEnabled()) return;
+        if (!chatConfigured()) return;
         if (!inTelegram()) { setAuth({ state: 'out', wallet: null, error: 'Open Twinseal inside Telegram to use chat.' }); return; }
         try {
             const r = await chatApi().me();

@@ -19,7 +19,23 @@ export interface ChatDetail extends ChatSummary { messages: ChatMessage[]; theyR
 export interface TonProofItem { timestamp: number; domain: { lengthBytes: number; value: string }; payload: string; signature: string }
 
 export class ChatError extends Error {
-    constructor(public status: number, message: string) { super(message); }
+    constructor(public status: number, message: string, public code?: string) { super(message); }
+}
+
+export type ChatAccess = 'checking' | 'yes' | 'no';
+
+/**
+ * Should this person see chat at all? While chat is in its testing phase the server only lets listed
+ * Telegram accounts in; everyone else sees no chat buttons. Any other problem still shows chat,
+ * so the person gets a clear error inside it instead of a feature that silently vanished.
+ */
+export async function chatAccess(c: { me(): Promise<unknown>; health(): Promise<{ testersOnly?: boolean }> }, inTelegram: boolean): Promise<'yes' | 'no'> {
+    try {
+        if (inTelegram) { await c.me(); return 'yes'; }
+        return (await c.health()).testersOnly ? 'no' : 'yes';
+    } catch (e) {
+        return e instanceof ChatError && e.code === 'not-tester' ? 'no' : 'yes';
+    }
 }
 
 export const MAX_MESSAGE = 2000;
@@ -50,11 +66,11 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         } catch { throw new ChatError(0, 'unreachable'); }
         let data: any = null;
         try { data = await res.json(); } catch { /* not JSON */ }
-        if (res.status !== 200) throw new ChatError(res.status, data?.error || 'Something went wrong');
+        if (res.status !== 200) throw new ChatError(res.status, data?.error || 'Something went wrong', typeof data?.code === 'string' ? data.code : undefined);
         return data as T;
     }
     return {
-        health: () => call<{ ok: boolean; paused: boolean; network: string }>('GET', '/health'),
+        health: () => call<{ ok: boolean; paused: boolean; network: string; testersOnly?: boolean }>('GET', '/health'),
         me: () => call<{ wallet: string | null; network: string; paused: boolean; alerts?: boolean }>('GET', '/api/me'),
         setAlerts: (alerts: boolean) => call<{ alerts: boolean }>('POST', '/api/settings', { alerts }),
         proofPayload: () => call<{ payload: string }>('GET', '/api/proof/payload'),
