@@ -11,7 +11,7 @@ export interface ChatSummary {
     createdAt: number;
     lastAt: number;
     unread?: number;
-    preview?: string;
+    preview?: string | null; // null: unchanged since the "since" the app passed (keep the old one)
     archived?: boolean;  // no new message for 30 days: shown under "Archived", still readable
 }
 export interface ChatMessage { id: string; seq: number; mine: boolean; text: string; at: number; hasLink: boolean; hasAddress?: boolean }
@@ -85,7 +85,7 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         proofPayload: () => call<{ payload: string }>('GET', '/api/proof/payload'),
         link: (address: string, proof: TonProofItem, network?: string) => call<{ wallet: string }>('POST', '/api/wallet/link', { address, proof, network }),
         open: (item: string) => call<ChatSummary>('POST', '/api/chats', { item }),
-        list: () => call<{ chats: ChatSummary[] }>('GET', '/api/chats'),
+        list: (since = 0) => call<{ chats: ChatSummary[] }>('GET', `/api/chats${since ? `?since=${since}` : ''}`),
         get: (id: string, after = 0) => call<ChatDetail>('GET', `/api/chats/${encodeURIComponent(id)}${after ? `?after=${after}` : ''}`),
         send: (id: string, text: string) => call<{ id: string; seq: number; at: number; hasLink: boolean; hasAddress?: boolean }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { text }),
         block: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/block`, {}),

@@ -91,7 +91,7 @@ export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Prom
 }
 
 export const MAX_LEN = 2000;
-const MAX_LIST = 100;      // chats in the list (newest first)
+const MAX_LIST = 60;       // chats in the list (newest first); bounds the work of one request
 const HOLD_OK_TTL = 600;   // a "seller still holds the item" answer is reused for 10 minutes
 const HOLD_NO_TTL = 60;    // a "no" for 1 minute (so moving the item back works again soon)
 const MOVE_WINDOW = 7 * DAY; // after the wait, the new account has a week to confirm the wallet again
@@ -459,8 +459,11 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
     // One query for the whole list, last message included (security review, 11 Dec 2026: one query per
     // chat broke the list past ~45 chats, because D1's free plan allows 50 queries per request).
     // A buyer's chat shows up for the seller only once the buyer has written something.
-    async function listChats(req: Request, env: Env) {
+    async function listChats(req: Request, env: Env, url: URL) {
         const w = needWallet(await auth(req, env));
+        // ?since=<newest lastAt the app already has>: previews are decrypted only for chats that changed since
+        // then (the app keeps its copy of the others), so the 20-second refresh costs almost no CPU.
+        const since = Math.min(Math.max(0, parseInt(url.searchParams.get('since') || '0', 10) || 0), 2_000_000_000);
         const { results } = await env.DB.prepare(
             `SELECT c.*, lm.ciphertext AS last_ct, lm.iv AS last_iv, lm.from_wallet AS last_from,
                (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id AND m.from_wallet != ?1
@@ -472,8 +475,9 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         ).bind(w).all<ChatRow & { unread: number; last_ct: string | null; last_iv: string | null; last_from: string | null }>();
         const chats = [];
         for (const c of results) {
-            let preview = '';
-            if (c.last_ct && c.last_iv) {
+            let preview: string | null = '';
+            if (since && c.last_at < since) preview = null; // unchanged: the app keeps the preview it has
+            else if (c.last_ct && c.last_iv) {
                 try { preview = [...(await decryptText(c.last_ct, c.last_iv, env.MSG_KEY))].slice(0, 80).join(''); } catch { preview = '…'; }
                 if (c.last_from === w) preview = 'You: ' + preview;
             }
@@ -671,7 +675,7 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
             if (p === '/api/proof/payload' && M === 'GET') return json(env, req, await proofPayload(req, env));
             if (p === '/api/wallet/link' && M === 'POST') return json(env, req, await linkWallet(req, env, ctx));
             if (p === '/api/settings' && M === 'POST') return json(env, req, await settings(req, env));
-            if (p === '/api/chats' && M === 'GET') return json(env, req, await listChats(req, env));
+            if (p === '/api/chats' && M === 'GET') return json(env, req, await listChats(req, env, url));
             if (p === '/api/chats' && M === 'POST') return json(env, req, await openChat(req, env));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})$/.exec(p)) && M === 'GET') return json(env, req, await getChat(req, env, m[1], url));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/messages$/.exec(p)) && M === 'POST') return json(env, req, await send(req, env, m[1], ctx));

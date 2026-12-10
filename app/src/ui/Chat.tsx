@@ -169,11 +169,22 @@ export function useChatList(enabled: boolean) {
     // Someone who never confirmed a wallet for chat has no chats: don't keep asking the server
     // (each ask sends their Telegram login data and costs a request). Opening Chats asks again.
     const noWallet = useRef(false);
+    const have = useRef<ChatSummary[]>([]);
     const load = useCallback(async () => {
         if (!enabled) return;
         noWallet.current = false;
-        try { setChats((await chatApi().list()).chats); setError(''); } catch (e) {
-            if (e instanceof ChatError && e.code === 'no-wallet') { noWallet.current = true; setChats([]); setError(''); }
+        try {
+            // Ask only for previews that changed since the newest chat we have (the server skips decrypting the rest).
+            const prev = have.current;
+            const since = prev.length ? Math.max(...prev.map((c) => c.lastAt || 0)) : 0;
+            let list = (await chatApi().list(since)).chats;
+            if (list.some((c) => c.preview == null && !prev.some((p) => p.id === c.id))) list = (await chatApi().list()).chats;
+            const next = list.map((c) => (c.preview == null ? { ...c, preview: prev.find((p) => p.id === c.id)?.preview ?? '' } : c));
+            have.current = next;
+            setChats(next);
+            setError('');
+        } catch (e) {
+            if (e instanceof ChatError && e.code === 'no-wallet') { noWallet.current = true; have.current = []; setChats([]); setError(''); }
             else setError(chatErrorText(e));
         } finally { setLoaded(true); }
     }, [enabled]);

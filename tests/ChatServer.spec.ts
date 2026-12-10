@@ -640,6 +640,12 @@ describe('chat server: security review 11 Dec 2026', () => {
         expect(list.data.chats).toHaveLength(7); // the chat with no message yet is not shown to the seller
         expect(list.data.chats.every((c: any) => c.preview === 'hi there' && c.unread === 1)).toBe(true);
         expect((await call(BUYER, 'GET', '/api/chats')).data.chats).toHaveLength(8);
+        // The app's refresh passes the newest time it has: unchanged chats come back without a preview (no decrypting).
+        const newest = Math.max(...list.data.chats.map((c: any) => c.lastAt));
+        const later = await call(SELLER, 'GET', `/api/chats?since=${newest + 1}`);
+        expect(later.data.chats.map((c: any) => c.preview)).toEqual(Array(7).fill(null));
+        expect(later.data.chats.every((c: any) => c.unread === 1)).toBe(true);
+        expect((await call(SELLER, 'GET', `/api/chats?since=${newest}`)).data.chats.some((c: any) => c.preview === 'hi there')).toBe(true);
     });
 
     it('the history check is limited, goes page by page, and refuses a made-up starting point', async () => {
