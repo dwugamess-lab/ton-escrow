@@ -17,7 +17,7 @@ import { loadErrorText } from './errors';
 import { useTgBack } from './tg';
 import { Footer, TermsPage } from './ui/Terms';
 import { knownCollectionName } from './config';
-import { ChatList, ChatScreen, StartEscrow, chatEnabled, useChatList } from './ui/Chat';
+import { ChatList, ChatScreen, StartEscrow, chatConfigured, useChatList, useChatOn } from './ui/Chat';
 import { chatIdFromStart, escrowPrefill } from './chatCore';
 
 type Tab = 'market' | 'sell' | 'trades';
@@ -315,7 +315,7 @@ function Main() {
     const [tab, setTab] = useState<Tab>(startParamDeal() ? 'trades' : 'market');
     const [overlay, setOverlay] = useState<Overlay>(() => {
         if (startOnTerms()) return { kind: 'terms' };
-        const chatId = chatEnabled() ? startParamChat() : null;
+        const chatId = chatConfigured() ? startParamChat() : null;
         return chatId ? { kind: 'chat', id: chatId } : null;
     });
     const [sellKey, setSellKey] = useState(0);
@@ -378,7 +378,8 @@ function Main() {
     const meA = me ? Address.parse(me) : null;
     const halfDone = meA ? items.filter((i) => i.st.kind === 'sale' && i.st.s.cfg.seller.equals(meA) && !i.st.s.active && !i.st.s.closed) : [];
 
-    const chats = useChatList(chatEnabled() && !!me);
+    const chatOn = useChatOn();
+    const chats = useChatList(chatOn && !!me);
     // "Start escrow" in a chat opens the normal trade form, filled in. The user still reviews and signs.
     const startEscrow = (x: StartEscrow, from: Overlay) => {
         window.scrollTo(0, 0);
@@ -395,7 +396,7 @@ function Main() {
     if (overlay?.kind === 'item') {
         const live = items.find((i) => i.c.address.equals(overlay.item.c.address)) ?? overlay.item;
         body = <ItemPage item={live} me={me} names={names} v={checks[live.c.address.toString()]} send={send} onBack={() => setOverlay(null)} rec={rec}
-            onMessage={chatEnabled() && live.st.kind === 'sale' ? () => setOverlay({ kind: 'chatItem', nft: live.st.s.cfg.nft, from: live }) : undefined} />;
+            onMessage={chatOn && live.st.kind === 'sale' ? () => setOverlay({ kind: 'chatItem', nft: live.st.s.cfg.nft, from: live }) : undefined} />;
     } else if (overlay?.kind === 'chats') {
         body = <ChatList me={me} list={chats} onOpen={(id) => setOverlay({ kind: 'chat', id })} onBack={() => { setOverlay(null); chats.load(); }} onTerms={openTerms} />;
     } else if (overlay?.kind === 'chat') {
@@ -421,7 +422,7 @@ function Main() {
     } else if (tab === 'trades') {
         body = (
             <div className="stack">
-                {chatEnabled() && me && (
+                {chatOn && me && (
                     <button className="card chatentry" onClick={() => setOverlay({ kind: 'chats' })}>
                         <span className="grow left"><b>Chats</b><span className="small muted2 block">Talk to the other side of your trades</span></span>
                         {chats.unread > 0 && <span className="badgecount static" aria-label={`${chats.unread} unread messages`}>{chats.unread}</span>}

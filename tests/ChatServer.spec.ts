@@ -11,7 +11,7 @@ import { ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, S
 import { validateInitData, verifyTonProof, rawAddress } from '../chat-server/src/lib';
 import { Sale } from '../build/Marketplace/Marketplace_Sale';
 import { setup, createSale, transferNft } from './helpers';
-import { chatClient, chatErrorText, chatIdFromStart, mergeMessages, ChatError, chatLink } from '../app/src/chatCore';
+import { chatClient, chatErrorText, chatIdFromStart, mergeMessages, ChatError, chatLink, chatAccess } from '../app/src/chatCore';
 
 // ---------- a D1-shaped wrapper around node:sqlite ----------
 function d1(db: DatabaseSync): D1 {
@@ -385,6 +385,52 @@ describe('chat server: listed items (real contracts in a sandbox)', () => {
 });
 
 // ---------- the app's chat client (app/src/chatCore.ts) talking to the real server code ----------
+
+describe('chat server: testers-only phase', () => {
+    it('only listed Telegram accounts get in; nothing is stored about the others', async () => {
+        env.TESTERS = ` ${BUYER}, ${SELLER} ,junk`;
+        expect((await call(null, 'GET', '/health')).data.testersOnly).toBe(true);
+        expect((await link(SELLER, seller)).status).toBe(200);
+        expect((await link(BUYER, buyer)).status).toBe(200);
+        const r = await call(STRANGER, 'GET', '/api/me');
+        expect(r.status).toBe(403);
+        expect(r.data).toEqual({ error: 'Chat is still being tested and is not open yet.', code: 'not-tester' });
+        expect((await call(STRANGER, 'POST', '/api/chats', { item: item.toString() })).data.code).toBe('not-tester');
+        expect((await call(STRANGER, 'GET', '/api/proof/payload')).status).toBe(403);
+        expect(db.prepare('SELECT tg_id FROM users ORDER BY tg_id').all().map((u: any) => Number(u.tg_id))).toEqual([SELLER, BUYER]);
+        // Testers chat normally.
+        const c = await call(BUYER, 'POST', '/api/chats', { item: item.toString() });
+        expect(c.status).toBe(200);
+        expect((await call(BUYER, 'POST', `/api/chats/${c.data.id}/messages`, { text: 'hi' })).status).toBe(200);
+        // A forged login is still refused as before, not told about the testers list.
+        expect((await call(null, 'GET', '/api/me')).status).toBe(401);
+    });
+
+    it('no list (or an empty one) means chat is open to everyone', async () => {
+        for (const v of [undefined, '', ' , ']) {
+            env.TESTERS = v;
+            expect((await call(null, 'GET', '/health')).data.testersOnly).toBe(false);
+            expect((await call(STRANGER, 'GET', '/api/me')).status).toBe(200);
+        }
+    });
+
+    it('the app hides chat only for people the server turns away', async () => {
+        env.TESTERS = String(BUYER);
+        const asUser = (user: number | null) => chatClient('https://chat.example/', () => (user === null ? '' : initData(user)), async (url, init) => {
+            const res = await server.fetch(new Request(url, { ...init, headers: { ...init.headers, Origin: ORIGIN } }), env);
+            return { status: res.status, json: () => res.json() };
+        });
+        expect(await chatAccess(asUser(BUYER), true)).toBe('yes');
+        expect(await chatAccess(asUser(STRANGER), true)).toBe('no');
+        expect(await chatAccess(asUser(null), false)).toBe('no'); // outside Telegram, testers phase: hidden
+        env.TESTERS = '';
+        expect(await chatAccess(asUser(STRANGER), true)).toBe('yes');
+        expect(await chatAccess(asUser(null), false)).toBe('yes'); // open phase: shown, with "open inside Telegram"
+        // Server down or other errors: chat stays visible so the person sees a clear error, not a vanished feature.
+        const down = chatClient('https://chat.example/', () => '', async () => { throw new Error('offline'); });
+        expect(await chatAccess(down, true)).toBe('yes');
+    });
+});
 
 describe('app chat client against the chat server', () => {
     const asUser = (user: number | null) => chatClient('https://chat.example/', () => (user === null ? '' : initData(user)), async (url, init) => {

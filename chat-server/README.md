@@ -19,12 +19,13 @@ blockchain. It only reads the blockchain to check who is who.
 | Tamper evidence | Each message is linked to the one before it (a hash chain). Changing or deleting a message shows up in the "verify" check. |
 | Safety | Block, unblock, report; limits (20 new chats a day, 15 messages a minute, 500 a day); links in messages are flagged so the app can warn. |
 | Kill switch | Set `CHAT_PAUSED` to `1` in the Cloudflare dashboard: nobody can start chats or send messages, and no alerts go out. Reading still works. Trades are not affected. |
+| Testers only (testing phase) | Add a **secret** `TESTERS` in the Cloudflare dashboard (Settings → Variables and Secrets) with a comma list of Telegram user ids. Then only those people can use chat; everyone else is turned away before anything about them is saved, and the app shows them no chat buttons at all. Delete the secret to open chat to everyone. It is a secret, not a `wrangler.toml` value, so a new build does not wipe it and the ids stay out of the public repo. |
 | Message alerts | When someone writes, @TwinsealBot (`BOT_USERNAME`) sends the other person a short note with an "Open chat" button. It never contains the message text. At most one per chat per person every `ALERT_GAP_MINUTES` (10). Each person can turn alerts off in the app (Chats); `ALERTS = "0"` turns them off for everyone. Telegram only delivers to people who have started the bot. |
 | Archive, then delete | A chat with no new message for `ARCHIVE_DAYS` (30) moves to "Archived" in the app: still readable, nothing deleted, and a new message brings it back. Every day at 03:17 UTC (cron trigger) a chat and all its messages are deleted `RETENTION_DAYS` (365) after its last message. Chats someone reported are kept until the owner handles the report (delete the report row in the D1 console). Keep the app's Terms text in step if you change the number. |
 
 ## Not done yet (later items in claude-tasks.json)
 
-- Putting it online (item 20, the owner does this with Claude's step-by-step help).
+- Item 20 is online since 10 Dec 2026: https://twinseal-chat.dwu-gamess.workers.dev (Workers Builds from `main`).
 
 ## Files
 

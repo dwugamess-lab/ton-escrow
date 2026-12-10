@@ -35,6 +35,7 @@ export interface Env {
     ALERT_GAP_MINUTES?: string; // at most one alert per chat per person in this time (default 10)
     ARCHIVE_DAYS?: string;      // a chat with no new message for this many days shows as archived (default 30); still readable
     RETENTION_DAYS?: string;    // delete a chat this many days after its last message (default 365); reported chats are kept
+    TESTERS?: string;           // secret, optional: comma list of Telegram user ids. Set = only these people can use chat (testing phase). Empty = open to all.
 }
 
 /** What a Worker hands to fetch(): lets work (like an alert) finish after the reply is sent. */
@@ -72,7 +73,13 @@ const show = (env: Env, raw: string) => friendly(raw, testnet(env));
 const num = (v: string | undefined, d: number) => (v && /^\d+$/.test(v) ? parseInt(v, 10) : d);
 
 export class HttpError extends Error {
-    constructor(public status: number, message: string) { super(message); }
+    constructor(public status: number, message: string, public code?: string) { super(message); }
+}
+
+/** Telegram ids allowed while chat is in its testing phase, or null when chat is open to everyone. */
+export function testers(env: Env): Set<string> | null {
+    const ids = String(env.TESTERS || '').split(',').map((s) => s.trim()).filter((s) => /^\d+$/.test(s));
+    return ids.length ? new Set(ids) : null;
 }
 
 function cors(env: Env, req: Request): Record<string, string> {
@@ -109,6 +116,9 @@ interface Me { tg: TgUser; wallet: string | null }
 async function auth(req: Request, env: Env): Promise<Me> {
     let tg: TgUser;
     try { tg = await validateInitData(req.headers.get('X-Init-Data'), env.BOT_TOKEN); } catch (e: any) { throw new HttpError(401, e.message); }
+    // Testing phase: people not on the list are turned away before anything about them is stored.
+    const list = testers(env);
+    if (list && !list.has(String(tg.id))) throw new HttpError(403, 'Chat is still being tested and is not open yet.', 'not-tester');
     await env.DB.prepare('INSERT OR IGNORE INTO users (tg_id, created_at) VALUES (?, ?)').bind(tg.id, now()).run();
     const row = await env.DB.prepare('SELECT wallet FROM users WHERE tg_id = ?').bind(tg.id).first<{ wallet: string | null }>();
     return { tg, wallet: row?.wallet ?? null };
@@ -417,7 +427,7 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         if (M === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
         try {
             let m: RegExpExecArray | null;
-            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet' });
+            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env) });
             if (p === '/api/me' && M === 'GET') return json(env, req, await me(req, env));
             if (p === '/api/proof/payload' && M === 'GET') return json(env, req, await proofPayload(req, env));
             if (p === '/api/wallet/link' && M === 'POST') return json(env, req, await linkWallet(req, env));
@@ -432,7 +442,8 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         } catch (e: any) {
             const status = e instanceof HttpError ? e.status : 500;
             if (status === 500) console.log('error', e?.stack || e?.message);
-            return json(env, req, { error: status === 500 ? 'Something went wrong, please try again' : e.message }, status);
+            const code = e instanceof HttpError && e.code ? { code: e.code } : {};
+            return json(env, req, { error: status === 500 ? 'Something went wrong, please try again' : e.message, ...code }, status);
         }
     }
 
