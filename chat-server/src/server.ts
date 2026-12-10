@@ -2,10 +2,10 @@
 // Chat can never move GRAM or items: it has no wallet, no keys and sends no blockchain messages.
 import { Address } from '@ton/core';
 import {
-    rawAddress, friendly, validateInitData, verifyTonProof, chainHash, GENESIS, sha256hex,
-    encryptText, decryptText, hex, LINK_RE, TgUser, TonProof,
+    rawAddress, friendly, validateInitData, verifyTonProof, checkTonProofShape, chainHash, GENESIS, sha256hex,
+    encryptText, decryptText, hex, TgUser, TonProof, cleanText, messageFlags,
 } from './lib';
-import { ChainReads, ChainCheckError, resolveItem } from './chain';
+import { ChainReads, ChainCheckError, ChainUnavailable, resolveItem, sellerStillHolds } from './chain';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
 export interface D1Stmt {
@@ -26,16 +26,23 @@ export interface Env {
     REGISTRY: string;           // Twinseal registry address for this network
     COLLECTIONS: string;        // comma list of collections chat is allowed for
     CHAT_PAUSED?: string;       // "1" = kill switch: nobody can send or start chats
+    CHAT_ANY_ITEM?: string;     // "1" = buyers may open a chat about ANY item in COLLECTIONS. Default: only items in a genuine open Twinseal listing.
     TONCENTER_API_KEY?: string; // secret, optional
     MAX_NEW_CHATS_PER_DAY?: string;
     MAX_MESSAGES_PER_MINUTE?: string;
     MAX_MESSAGES_PER_DAY?: string;
+    MAX_WALLET_LINKS_PER_DAY?: string; // different wallets one Telegram account may confirm per day (default 3)
+    INIT_DATA_MAX_AGE?: string; // seconds a Telegram login stays valid (default 86400 = 24 h, Telegram's usual value)
+    WALLET_MOVE_HOURS?: string; // a wallet already used by another Telegram account moves only after this wait (default 24)
+    MAX_CHAIN_CHECKS_PER_MINUTE?: string; // all blockchain checks together, for everyone (default 40): keeps the shared toncenter key usable
+    REPORT_HOLD_DAYS?: string;  // a reported chat is kept at most this long after the report (default 180), then normal deletion applies
     BOT_USERNAME?: string;      // e.g. "TwinsealBot": alerts link to t.me/<bot>?startapp=chat_<id>. Empty = no alerts.
     ALERTS?: string;            // "0" turns all alerts off
     ALERT_GAP_MINUTES?: string; // at most one alert per chat per person in this time (default 10)
     ARCHIVE_DAYS?: string;      // a chat with no new message for this many days shows as archived (default 30); still readable
     RETENTION_DAYS?: string;    // delete a chat this many days after its last message (default 365); reported chats are kept
     TESTERS?: string;           // secret, optional: comma list of Telegram user ids. Set = only these people can use chat (testing phase). Empty = open to all.
+    REPORTS_TO?: string;        // secret, optional: the owner's Telegram user id. The bot tells them when a chat is reported (never the chat text).
 }
 
 /** What a Worker hands to fetch(): lets work (like an alert) finish after the reply is sent. */
@@ -44,33 +51,71 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 const DAY = 86400;
 
+/** Never let the bot token reach a log line (it sits in every Telegram API URL). */
+export const redact = (s: unknown) => String(s ?? '').replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot<hidden>');
+
 /**
  * Daily clean-up (Cloudflare cron). Quiet chats are archived (see ARCHIVE_DAYS), not deleted. A chat is
  * deleted with all its messages RETENTION_DAYS after its last message, unless someone reported it: those wait until the owner handles the report.
- * Old one-time login codes are removed too.
+ * Also removed: old one-time login codes and rate-limit counters, Telegram accounts with no wallet
+ * linked, wallet links with no chat left that were made more than RETENTION_DAYS ago, reports older
+ * than REPORT_HOLD_DAYS, and expired wallet-move requests.
  */
-export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Promise<{ chats: number }> {
+export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Promise<{ chats: number; users: number }> {
     const cutoff = t - num(env.RETENTION_DAYS, 365) * DAY;
+    // A report holds its chat at most REPORT_HOLD_DAYS (default 180), so reporting can't keep a chat forever
+    // (security review, 11 Dec 2026). The owner handles a report sooner by deleting its row in the D1 console.
+    await env.DB.prepare('DELETE FROM reports WHERE created_at < ?').bind(t - num(env.REPORT_HOLD_DAYS, 180) * DAY).run();
     const old = `SELECT id FROM chats WHERE last_at < ?1 AND id NOT IN (SELECT chat_id FROM reports)`;
     const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${old})`).bind(cutoff).first<{ n: number }>();
+    const gone = `SELECT tg_id FROM users WHERE (wallet IS NULL AND created_at < ?1)
+        OR (wallet IS NOT NULL AND linked_at < ?2 AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.seller = users.wallet OR c.buyer = users.wallet))`;
+    // Chats first, so a wallet whose last chat is deleted today is released today too.
     await env.DB.batch([
         env.DB.prepare(`DELETE FROM messages WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM reads WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM alerts WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM chats WHERE id IN (${old})`).bind(cutoff),
         env.DB.prepare('DELETE FROM proof_payloads WHERE expires_at < ?').bind(t),
+        env.DB.prepare('DELETE FROM limits WHERE at < ?').bind(t - 2 * DAY),
+        env.DB.prepare('DELETE FROM holds WHERE at < ?').bind(t - DAY),
+        env.DB.prepare('DELETE FROM pending_links WHERE at < ?').bind(t - (num(env.WALLET_MOVE_HOURS, 24) * 3600 + MOVE_WINDOW)),
     ]);
-    return { chats: n?.n ?? 0 };
+    const u = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${gone})`).bind(t - DAY, cutoff).first<{ n: number }>();
+    await env.DB.batch([
+        env.DB.prepare(`DELETE FROM settings WHERE tg_id IN (${gone})`).bind(t - DAY, cutoff),
+        env.DB.prepare(`DELETE FROM users WHERE tg_id IN (${gone})`).bind(t - DAY, cutoff),
+        env.DB.prepare('DELETE FROM settings WHERE tg_id NOT IN (SELECT tg_id FROM users)'),
+    ]);
+    return { chats: n?.n ?? 0, users: u?.n ?? 0 };
 }
 
 export const MAX_LEN = 2000;
+const MAX_LIST = 100;      // chats in the list (newest first)
+const HOLD_OK_TTL = 600;   // a "seller still holds the item" answer is reused for 10 minutes
+const HOLD_NO_TTL = 60;    // a "no" for 1 minute (so moving the item back works again soon)
+const MOVE_WINDOW = 7 * DAY; // after the wait, the new account has a week to confirm the wallet again
+const VERIFY_PAGE = 500;   // messages checked per history-check request
 const PROOF_TTL = 900;
+const MAX_BODY = 16_000;
+// Small fixed limits for actions that only write a row (they could otherwise burn the free plan's daily writes).
+const LIMITS = {
+    payload: { n: 10, per: PROOF_TTL },  // wallet sign-in codes per Telegram account per 15 minutes
+    settings: { n: 20, per: 3600 },      // alert switch changes per Telegram account per hour
+    block: { n: 30, per: DAY },          // block + unblock per wallet per day
+    open: { n: 30, per: 3600 },          // "open a chat" requests per Telegram account per hour, counted BEFORE the
+                                         // blockchain lookup, so a loop can't use up the toncenter allowance
+    verify: { n: 10, per: 3600 },        // history checks per Telegram account per hour
+};
 
 const now = () => Math.floor(Date.now() / 1000);
 const newId = () => hex(crypto.getRandomValues(new Uint8Array(12)));
 const testnet = (env: Env) => (env.TON_NETWORK || 'testnet') !== 'mainnet';
 const show = (env: Env, raw: string) => friendly(raw, testnet(env));
 const num = (v: string | undefined, d: number) => (v && /^\d+$/.test(v) ? parseInt(v, 10) : d);
+const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+const moveWait = (env: Env) => num(env.WALLET_MOVE_HOURS, 24) * 3600;
+const hoursText = (sec: number) => { const h = Math.max(1, Math.ceil(sec / 3600)); return h === 1 ? '1 hour' : `${h} hours`; };
 
 export class HttpError extends Error {
     constructor(public status: number, message: string, public code?: string) { super(message); }
@@ -86,8 +131,11 @@ function cors(env: Env, req: Request): Record<string, string> {
     const origin = req.headers.get('Origin') || '';
     const allowed = String(env.FRONTEND_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
     const h: Record<string, string> = {
-        'Access-Control-Allow-Headers': 'Content-Type, X-Init-Data',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Init-Data',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        // Browsers may reuse a preflight answer for this long (Chrome caps it at 2 h, Safari at 10 min).
+        // Without it every call costs two Worker requests out of the free plan's 100,000 a day.
+        'Access-Control-Max-Age': '7200',
         'Vary': 'Origin',
     };
     if (allowed.includes(origin)) h['Access-Control-Allow-Origin'] = origin;
@@ -101,8 +149,10 @@ const json = (env: Env, req: Request, data: unknown, status = 200) =>
     });
 
 async function body(req: Request): Promise<any> {
+    // Refuse big bodies before reading them, when the size is announced.
+    if (Number(req.headers.get('Content-Length') || 0) > MAX_BODY) throw new HttpError(413, 'Request is too large');
     const text = await req.text();
-    if (text.length > 16_000) throw new HttpError(413, 'Request is too large');
+    if (text.length > MAX_BODY) throw new HttpError(413, 'Request is too large');
     try { return JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'Bad request'); }
 }
 
@@ -110,22 +160,56 @@ function paused(env: Env) {
     if (env.CHAT_PAUSED === '1') throw new HttpError(503, 'Chat is paused for maintenance. Your trades are not affected.');
 }
 
+/**
+ * Counts an action against a small fixed-window limit, in one database statement (so parallel
+ * requests can't slip past it). Over the limit it writes nothing and returns false.
+ */
+async function allow(env: Env, key: string, limit: number, windowSec: number, t = now()): Promise<boolean> {
+    const win = Math.floor(t / windowSec);
+    const r = await env.DB.prepare(
+        `INSERT INTO limits (key, win, n, at) VALUES (?1, ?2, 1, ?4)
+         ON CONFLICT(key) DO UPDATE SET n = CASE WHEN limits.win = ?2 THEN limits.n + 1 ELSE 1 END, win = ?2, at = ?4
+         WHERE limits.win != ?2 OR limits.n < ?3`,
+    ).bind(key, win, limit, t).run();
+    return r.meta.changes > 0;
+}
+
 // ---------- who is calling ----------
 interface Me { tg: TgUser; wallet: string | null }
 
+/** Telegram's signed login data. "Authorization: tma <initData>" (Telegram's own convention, and
+ *  Cloudflare's logs hide headers named like that), or the older X-Init-Data header. */
+/**
+ * All blockchain checks together, for everyone: at most MAX_CHAIN_CHECKS_PER_MINUTE (default 40) a minute.
+ * The per-person limits stop one account; this stops many accounts together from using up the shared
+ * toncenter key (security review, 11 Dec 2026). Over the limit, people are asked to try again in a minute.
+ */
+async function chainBudget(env: Env) {
+    if (!(await allow(env, 'chain', num(env.MAX_CHAIN_CHECKS_PER_MINUTE, 40), 60))) {
+        throw new HttpError(503, 'Chat is busy right now. Try again in a minute.', 'busy');
+    }
+}
+
+function initDataOf(req: Request): string | null {
+    const a = req.headers.get('Authorization') || '';
+    if (/^tma\s+/i.test(a)) return a.replace(/^tma\s+/i, '');
+    return req.headers.get('X-Init-Data');
+}
+
 async function auth(req: Request, env: Env): Promise<Me> {
     let tg: TgUser;
-    try { tg = await validateInitData(req.headers.get('X-Init-Data'), env.BOT_TOKEN); } catch (e: any) { throw new HttpError(401, e.message); }
+    try { tg = await validateInitData(initDataOf(req), env.BOT_TOKEN, num(env.INIT_DATA_MAX_AGE, DAY)); } catch (e: any) { throw new HttpError(401, e.message); }
     // Testing phase: people not on the list are turned away before anything about them is stored.
     const list = testers(env);
     if (list && !list.has(String(tg.id))) throw new HttpError(403, 'Chat is still being tested and is not open yet.', 'not-tester');
-    await env.DB.prepare('INSERT OR IGNORE INTO users (tg_id, created_at) VALUES (?, ?)').bind(tg.id, now()).run();
+    // Nothing is stored here: a Telegram account is saved only when it links a wallet (security review,
+    // 11 Dec 2026: before, everyone who opened the app got a row, against the Privacy page).
     const row = await env.DB.prepare('SELECT wallet FROM users WHERE tg_id = ?').bind(tg.id).first<{ wallet: string | null }>();
     return { tg, wallet: row?.wallet ?? null };
 }
 
 function needWallet(me: Me): string {
-    if (!me.wallet) throw new HttpError(403, 'Connect and confirm your wallet first');
+    if (!me.wallet) throw new HttpError(403, 'Connect and confirm your wallet first', 'no-wallet');
     return me.wallet;
 }
 
@@ -144,6 +228,15 @@ async function isBlocked(env: Env, blocker: string, blocked: string) {
     return !!(await env.DB.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(blocker, blocked).first());
 }
 
+/**
+ * Has `blocker` blocked this person? Checks the wallet AND the Telegram account behind it, so a
+ * blocked person can't come back by confirming a different wallet (security review, 11 Dec 2026).
+ */
+async function blockedBy(env: Env, blocker: string, me: Me & { wallet: string }) {
+    if (await isBlocked(env, blocker, me.wallet)) return true;
+    return !!(await env.DB.prepare('SELECT 1 AS x FROM tg_blocks WHERE blocker = ? AND blocked_tg = ?').bind(blocker, me.tg.id).first());
+}
+
 // ---------- handlers ----------
 export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?: FetchLike } = {}) {
     const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
@@ -153,18 +246,44 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         return r ? r.alerts === 1 : true;
     }
 
+    /** One message from @TwinsealBot. Errors are logged without the token and never break the request. */
+    async function botSay(env: Env, chatId: number, text: string, button?: { text: string; url: string }) {
+        try {
+            const res = await doFetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    chat_id: chatId, text, disable_web_page_preview: true,
+                    ...(button ? { reply_markup: { inline_keyboard: [[button]] } } : {}),
+                }),
+            });
+            if (!res.ok) console.log('bot message not delivered', res.status);
+        } catch (e: any) {
+            console.log('bot message failed', redact(e?.message));
+        }
+    }
+    const later = (ctx: Ctx | undefined, job: Promise<unknown>) => (ctx ? ctx.waitUntil(job) : job);
+
     async function me(req: Request, env: Env) {
         const m = await auth(req, env);
+        // Has another Telegram account asked to take this wallet? Then the app asks this person to confirm it again.
+        const asked = m.wallet
+            ? await env.DB.prepare('SELECT at FROM pending_links WHERE wallet = ? AND tg_id != ? AND at > ?').bind(m.wallet, m.tg.id, now() - moveWait(env) - MOVE_WINDOW).first<{ at: number }>()
+            : null;
         return {
             wallet: m.wallet ? show(env, m.wallet) : null, network: testnet(env) ? 'testnet' : 'mainnet', paused: env.CHAT_PAUSED === '1',
             alerts: await alertsOn(env, m.tg.id),
+            moveAsked: !!asked,
         };
     }
 
     async function settings(req: Request, env: Env) {
         const m = await auth(req, env);
+        needWallet(m);
         const { alerts } = await body(req);
         if (typeof alerts !== 'boolean') throw new HttpError(400, 'Bad request');
+        if ((await alertsOn(env, m.tg.id)) === alerts) return { alerts }; // nothing to change, nothing written
+        if (!(await allow(env, `set:${m.tg.id}`, LIMITS.settings.n, LIMITS.settings.per))) throw new HttpError(429, 'Too many changes. Try again in an hour.');
         await env.DB.prepare('INSERT INTO settings (tg_id, alerts) VALUES (?1, ?2) ON CONFLICT(tg_id) DO UPDATE SET alerts = ?2').bind(m.tg.id, alerts ? 1 : 0).run();
         return { alerts };
     }
@@ -187,23 +306,19 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
                  ON CONFLICT(chat_id, wallet) DO UPDATE SET last_at = ?3 WHERE last_at <= ?3 - ?4`,
             ).bind(chatId, to, t, gap).run();
             if (!claimed.meta.changes) return;
-            await doFetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    chat_id: user.tg_id,
-                    text: 'You have a new message in a Twinseal deal chat.\n\nOpen it in the app to read it. Twinseal never asks you to send GRAM or sign anything outside the app. You can turn these alerts off in Chats.',
-                    reply_markup: { inline_keyboard: [[{ text: 'Open chat', url: `https://t.me/${env.BOT_USERNAME}?startapp=chat_${chatId}` }]] },
-                    disable_web_page_preview: true,
-                }),
-            });
+            await botSay(env, user.tg_id,
+                'You have a new message in a Twinseal deal chat.\n\nOpen it in the app to read it. Twinseal never asks you to send GRAM or sign anything outside the app. You can turn these alerts off in Chats.',
+                { text: 'Open chat', url: `https://t.me/${env.BOT_USERNAME}?startapp=chat_${chatId}` });
         } catch (e: any) {
-            console.log('alert failed', e?.message);
+            console.log('alert failed', redact(e?.message));
         }
     }
 
     async function proofPayload(req: Request, env: Env) {
         const m = await auth(req, env);
+        if (!(await allow(env, `pay:${m.tg.id}`, LIMITS.payload.n, LIMITS.payload.per))) {
+            throw new HttpError(429, 'Too many sign-in attempts. Wait 15 minutes, then try again.');
+        }
         const payload = newId() + newId();
         await env.DB.batch([
             env.DB.prepare('DELETE FROM proof_payloads WHERE expires_at < ?').bind(now()),
@@ -212,27 +327,68 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         return { payload };
     }
 
-    async function linkWallet(req: Request, env: Env) {
+    async function linkWallet(req: Request, env: Env, ctx?: Ctx) {
         paused(env);
         const m = await auth(req, env);
         const { address, proof, network } = await body(req);
         const want = testnet(env) ? '-3' : '-239';
         if (network !== undefined && String(network) !== want) throw new HttpError(400, `Please switch your wallet to ${testnet(env) ? 'testnet' : 'mainnet'}`);
         const p = proof as TonProof;
-        if (!p || typeof p.payload !== 'string') throw new HttpError(400, 'Missing wallet proof');
+        // Cheap checks first (shape, website, time, address), then the one-time code, and only then
+        // the blockchain read: a junk request never costs a toncenter call (security review, 11 Dec 2026).
+        try { checkTonProofShape(p, env.FRONTEND_DOMAIN); } catch (e: any) { throw new HttpError(400, e.message); }
+        let raw: string;
+        try { raw = rawAddress(address); } catch (e: any) { throw new HttpError(400, e.message); }
         // Single use: the code is deleted whether or not the proof checks out.
         const del = await env.DB.prepare('DELETE FROM proof_payloads WHERE payload = ? AND tg_id = ? AND expires_at >= ?').bind(p.payload, m.tg.id, now()).run();
         if (del.meta.changes !== 1) throw new HttpError(400, 'Sign-in request expired, try again');
-        let raw: string;
-        try { raw = rawAddress(address); } catch (e: any) { throw new HttpError(400, e.message); }
+        await chainBudget(env);
         const key = await makeReads(env).publicKey(Address.parseRaw(raw));
         if (!key) throw new HttpError(400, 'This wallet is not active yet. Send any transaction from it once, then try again.');
         try { await verifyTonProof({ address: raw, proof: p, publicKeyHex: key, expectedDomain: env.FRONTEND_DOMAIN }); } catch (e: any) { throw new HttpError(400, e.message); }
-        // The latest proven owner gets the wallet; an older link to it is released.
+        // One Telegram account can't hop between many wallets (each new wallet would get fresh daily
+        // limits and a clean block list). Counted only for a proven, different wallet.
+        if (raw !== m.wallet && !(await allow(env, `link:${m.tg.id}`, num(env.MAX_WALLET_LINKS_PER_DAY, 3), DAY))) {
+            throw new HttpError(429, 'You confirmed several wallets today. Try again tomorrow.');
+        }
+        const t = now();
+        const shown = short(show(env, raw));
+        const bot = '@' + (env.BOT_USERNAME || 'TwinsealBot');
+        const prev = await env.DB.prepare('SELECT tg_id FROM users WHERE wallet = ? AND tg_id != ?').bind(raw, m.tg.id).first<{ tg_id: number }>();
+        if (prev) {
+            // The wallet is already used by another Telegram account. A wallet signature proves control of the
+            // wallet, but it can be tricked out of someone on a look-alike site (TON Connect can't stop that).
+            // So the move waits WALLET_MOVE_HOURS (24): the other account is told at once and stops the move by
+            // confirming the wallet again, and this account must confirm once more after the wait
+            // (security review, 11 Dec 2026; before, the wallet and its chats moved at once).
+            const wait = moveWait(env);
+            const asked = await env.DB.prepare('SELECT tg_id, at FROM pending_links WHERE wallet = ?').bind(raw).first<{ tg_id: number; at: number }>();
+            if (!asked || asked.tg_id !== m.tg.id || t - asked.at > wait + MOVE_WINDOW) {
+                await env.DB.prepare('INSERT INTO pending_links (wallet, tg_id, at) VALUES (?1, ?2, ?3) ON CONFLICT(wallet) DO UPDATE SET tg_id = ?2, at = ?3')
+                    .bind(raw, m.tg.id, t).run();
+                if (env.BOT_TOKEN) {
+                    later(ctx, botSay(env, prev.tg_id,
+                        `Security notice: someone confirmed your wallet ${shown} for Twinseal chat from a different Telegram account. They can move its chats there in ${hoursText(wait)}.\n\n` +
+                        `If that was you, ignore this. If not: open Twinseal from ${bot}, go to Chats and tap "Confirm again" at the bottom to stop it, and never connect your wallet on a site you reached from a link. Chat can never move your GRAM or items.`));
+                }
+                throw new HttpError(409, `This wallet is already used for chat by another Telegram account. For your safety it can move to this account after ${hoursText(wait)}, and that account was told. Confirm the wallet here again after that to finish.`, 'wallet-moving');
+            }
+            if (t - asked.at < wait) {
+                throw new HttpError(409, `This wallet is moving to this Telegram account. For your safety that takes ${hoursText(wait)}. Confirm the wallet here again in about ${hoursText(wait - (t - asked.at))}.`, 'wallet-moving');
+            }
+        }
         await env.DB.batch([
             env.DB.prepare('UPDATE users SET wallet = NULL WHERE wallet = ? AND tg_id != ?').bind(raw, m.tg.id),
-            env.DB.prepare('UPDATE users SET wallet = ?, linked_at = ? WHERE tg_id = ?').bind(raw, now(), m.tg.id),
+            env.DB.prepare('INSERT INTO users (tg_id, wallet, linked_at, created_at) VALUES (?1, ?2, ?3, ?3) ON CONFLICT(tg_id) DO UPDATE SET wallet = ?2, linked_at = ?3')
+                .bind(m.tg.id, raw, t),
+            // Confirming a wallet cancels any pending move of it to another account (and a finished move clears it).
+            env.DB.prepare('DELETE FROM pending_links WHERE wallet = ?').bind(raw),
         ]);
+        if (prev && env.BOT_TOKEN) {
+            later(ctx, botSay(env, prev.tg_id,
+                `Your wallet ${shown} now chats on Twinseal from a different Telegram account (asked at least ${hoursText(moveWait(env))} ago, and you were told).\n\n` +
+                `If that was not you: open Twinseal from ${bot}, go to Chats and tap "Confirm wallet" to take it back, and never connect your wallet on a site you reached from a link. Chat can never move your GRAM or items.`));
+        }
         return { wallet: show(env, raw) };
     }
 
@@ -257,6 +413,10 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         const m = await auth(req, env);
         const buyer = needWallet(m);
         const { item } = await body(req);
+        if (!(await allow(env, `open:${m.tg.id}`, LIMITS.open.n, LIMITS.open.per))) {
+            throw new HttpError(429, 'Too many chat requests. Wait a few minutes, then try again.');
+        }
+        await chainBudget(env);
         let resolved;
         try {
             resolved = await resolveItem(makeReads(env), String(item || ''), {
@@ -271,40 +431,54 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         const existing = await env.DB.prepare('SELECT * FROM chats WHERE nft = ? AND seller = ? AND buyer = ?')
             .bind(resolved.nft, resolved.seller, buyer).first<ChatRow>();
         if (existing) return chatView(env, existing, buyer);
-        if (await isBlocked(env, resolved.seller, buyer)) throw new HttpError(403, 'The seller does not accept chats from you');
-        const today = await env.DB.prepare('SELECT COUNT(*) AS n FROM chats WHERE buyer = ? AND created_at > ?').bind(buyer, now() - 86400).first<{ n: number }>();
-        if ((today?.n ?? 0) >= num(env.MAX_NEW_CHATS_PER_DAY, 20)) throw new HttpError(429, 'You started many chats today. Try again tomorrow.');
+        // New chats start from a Twinseal listing (as in the app), so nobody can message every owner
+        // of a username or number through the API. CHAT_ANY_ITEM = "1" allows any item again.
+        if (!resolved.listing && env.CHAT_ANY_ITEM !== '1') throw new HttpError(400, 'Chat starts from a Twinseal listing, and this item is not listed right now.', 'not-listed');
+        if (await blockedBy(env, resolved.seller, { ...m, wallet: buyer })) throw new HttpError(403, 'The seller does not accept chats from you');
+        const limit = num(env.MAX_NEW_CHATS_PER_DAY, 20);
+        const today = await env.DB.prepare('SELECT COUNT(*) AS n FROM chats WHERE buyer = ? AND created_at > ?').bind(buyer, now() - DAY).first<{ n: number }>();
+        if ((today?.n ?? 0) >= limit) throw new HttpError(429, 'You started many chats today. Try again tomorrow.');
+        // The same daily limit also per Telegram account, so switching wallets doesn't reset it.
+        if (!(await allow(env, `new:${m.tg.id}`, limit, DAY))) throw new HttpError(429, 'You started many chats today. Try again tomorrow.');
         const t = now();
-        await env.DB.prepare('INSERT OR IGNORE INTO chats (id, nft, collection, seller, buyer, listing, created_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-            .bind(newId(), resolved.nft, resolved.collection, resolved.seller, buyer, resolved.listing, t, t).run();
+        // The limit is checked again inside the insert itself, so parallel requests can't exceed it.
+        await env.DB.prepare(
+            `INSERT OR IGNORE INTO chats (id, nft, collection, seller, buyer, listing, created_at, last_at)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7
+             WHERE (SELECT COUNT(*) FROM chats WHERE buyer = ?5 AND created_at > ?7 - ${DAY}) < ?8`,
+        ).bind(newId(), resolved.nft, resolved.collection, resolved.seller, buyer, resolved.listing, t, limit).run();
         const c = await env.DB.prepare('SELECT * FROM chats WHERE nft = ? AND seller = ? AND buyer = ?').bind(resolved.nft, resolved.seller, buyer).first<ChatRow>();
-        return chatView(env, c!, buyer);
+        if (!c) throw new HttpError(429, 'You started many chats today. Try again tomorrow.');
+        return chatView(env, c, buyer);
     }
 
     async function lastMessage(env: Env, chatId: string) {
         return env.DB.prepare('SELECT * FROM messages WHERE chat_id = ? ORDER BY seq DESC LIMIT 1').bind(chatId).first<any>();
     }
 
+    // One query for the whole list, last message included (security review, 11 Dec 2026: one query per
+    // chat broke the list past ~45 chats, because D1's free plan allows 50 queries per request).
+    // A buyer's chat shows up for the seller only once the buyer has written something.
     async function listChats(req: Request, env: Env) {
         const w = needWallet(await auth(req, env));
         const { results } = await env.DB.prepare(
-            `SELECT c.*,
+            `SELECT c.*, lm.ciphertext AS last_ct, lm.iv AS last_iv, lm.from_wallet AS last_from,
                (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id AND m.from_wallet != ?1
                   AND m.seq > COALESCE((SELECT last_seq FROM reads r WHERE r.chat_id = c.id AND r.wallet = ?1), 0)) AS unread
-             FROM chats c WHERE c.seller = ?1 OR c.buyer = ?1
-             ORDER BY c.last_at DESC LIMIT 200`,
-        ).bind(w).all<ChatRow & { unread: number }>();
+             FROM chats c
+             LEFT JOIN messages lm ON lm.chat_id = c.id AND lm.seq = (SELECT MAX(seq) FROM messages x WHERE x.chat_id = c.id)
+             WHERE (c.seller = ?1 OR c.buyer = ?1) AND (lm.id IS NOT NULL OR c.seller != ?1)
+             ORDER BY c.last_at DESC LIMIT ${MAX_LIST}`,
+        ).bind(w).all<ChatRow & { unread: number; last_ct: string | null; last_iv: string | null; last_from: string | null }>();
         const chats = [];
         for (const c of results) {
-            const last = await lastMessage(env, c.id);
-            // A buyer's chat shows up for the seller only once the buyer has written something.
-            if (!last && c.seller === w) continue;
             let preview = '';
-            if (last) {
-                try { preview = (await decryptText(last.ciphertext, last.iv, env.MSG_KEY)).slice(0, 80); } catch { preview = '…'; }
-                if (last.from_wallet === w) preview = 'You: ' + preview;
+            if (c.last_ct && c.last_iv) {
+                try { preview = [...(await decryptText(c.last_ct, c.last_iv, env.MSG_KEY))].slice(0, 80).join(''); } catch { preview = '…'; }
+                if (c.last_from === w) preview = 'You: ' + preview;
             }
-            chats.push(chatView(env, c, w, { unread: c.unread, preview }));
+            const { last_ct: _ct, last_iv: _iv, last_from: _from, ...row } = c;
+            chats.push(chatView(env, row, w, { unread: c.unread, preview }));
         }
         return { chats };
     }
@@ -312,20 +486,21 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
     async function getChat(req: Request, env: Env, id: string, url: URL) {
         const w = needWallet(await auth(req, env));
         const c = await chatFor(env, id, w);
-        const after = Math.max(0, parseInt(url.searchParams.get('after') || '0', 10) || 0);
+        const after = Math.min(Math.max(0, parseInt(url.searchParams.get('after') || '0', 10) || 0), 2_000_000_000);
         const { results } = await env.DB.prepare('SELECT * FROM messages WHERE chat_id = ? AND seq > ? ORDER BY seq ASC LIMIT 500').bind(id, after).all<any>();
         const messages = [];
         for (const m of results) {
             let text: string;
             try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { text = '[could not decrypt]'; }
-            messages.push({ id: m.id, seq: m.seq, mine: m.from_wallet === w, text, at: m.created_at, hasLink: LINK_RE.test(text) });
+            messages.push({ id: m.id, seq: m.seq, mine: m.from_wallet === w, text, at: m.created_at, ...messageFlags(text) });
         }
-        const top = results.length ? results[results.length - 1].seq : after;
-        if (top > 0) {
+        // "Read" only covers messages this reply really delivered (a made-up ?after= can't mark
+        // unseen messages as read), and nothing is written when it did not move forward.
+        if (results.length) {
             await env.DB.prepare(
                 `INSERT INTO reads (chat_id, wallet, last_seq) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = MAX(last_seq, ?3)`,
-            ).bind(id, w, top).run();
+                 ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = excluded.last_seq WHERE excluded.last_seq > reads.last_seq`,
+            ).bind(id, w, results[results.length - 1].seq).run();
         }
         const theirRead = await env.DB.prepare('SELECT last_seq FROM reads WHERE chat_id = ? AND wallet = ?').bind(id, other(c, w)).first<{ last_seq: number }>();
         return chatView(env, c, w, {
@@ -336,21 +511,45 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         });
     }
 
+    /** sellerStillHolds, with the answer reused for a few minutes so a busy chat costs few blockchain reads. */
+    async function sellerHolds(env: Env, c: ChatRow): Promise<boolean> {
+        const t = now();
+        const hit = await env.DB.prepare('SELECT ok, at FROM holds WHERE chat_id = ?').bind(c.id).first<{ ok: number; at: number }>();
+        if (hit && t - hit.at < (hit.ok ? HOLD_OK_TTL : HOLD_NO_TTL)) return hit.ok === 1;
+        await chainBudget(env);
+        const ok = await sellerStillHolds(makeReads(env), c, Address.parse(env.REGISTRY));
+        await env.DB.prepare('INSERT INTO holds (chat_id, ok, at) VALUES (?1, ?2, ?3) ON CONFLICT(chat_id) DO UPDATE SET ok = ?2, at = ?3')
+            .bind(c.id, ok ? 1 : 0, t).run();
+        return ok;
+    }
+
     async function send(req: Request, env: Env, id: string, ctx?: Ctx) {
         paused(env);
-        const w = needWallet(await auth(req, env));
+        const m = await auth(req, env);
+        const w = needWallet(m);
         const c = await chatFor(env, id, w);
         const { text } = await body(req);
-        const msg = String(text ?? '').trim();
+        const msg = cleanText(String(text ?? ''));
         if (!msg) throw new HttpError(400, 'Message is empty');
         if (msg.length > MAX_LEN) throw new HttpError(400, `Message is too long (max ${MAX_LEN} characters)`);
-        if (await isBlocked(env, other(c, w), w)) throw new HttpError(403, 'This person does not accept messages from you');
-        if (await isBlocked(env, w, other(c, w))) throw new HttpError(403, 'You blocked this person. Unblock them to write.');
+        const o = other(c, w);
+        if (await blockedBy(env, o, { ...m, wallet: w })) throw new HttpError(403, 'This person does not accept messages from you');
+        if (await isBlocked(env, w, o)) throw new HttpError(403, 'You blocked this person. Unblock them to write.');
+        if (w === c.seller && !(await sellerHolds(env, c))) {
+            throw new HttpError(403, "You no longer hold this item (it is not in your wallet, your Twinseal listing or a Twinseal deal), so you can't write in this chat.", 'not-holder');
+        }
         const t = now();
-        const perMin = await env.DB.prepare('SELECT COUNT(*) AS n FROM messages WHERE from_wallet = ? AND created_at > ?').bind(w, t - 60).first<{ n: number }>();
-        if ((perMin?.n ?? 0) >= num(env.MAX_MESSAGES_PER_MINUTE, 15)) throw new HttpError(429, 'Slow down a little, then try again');
-        const perDay = await env.DB.prepare('SELECT COUNT(*) AS n FROM messages WHERE from_wallet = ? AND created_at > ?').bind(w, t - 86400).first<{ n: number }>();
-        if ((perDay?.n ?? 0) >= num(env.MAX_MESSAGES_PER_DAY, 500)) throw new HttpError(429, 'Daily message limit reached. Try again tomorrow.');
+        const perMinute = num(env.MAX_MESSAGES_PER_MINUTE, 15);
+        const perDay = num(env.MAX_MESSAGES_PER_DAY, 500);
+        const tooFast = async () => ((await env.DB.prepare('SELECT COUNT(*) AS n FROM messages WHERE from_wallet = ? AND created_at > ?').bind(w, t - 60).first<{ n: number }>())?.n ?? 0) >= perMinute;
+        const tooMany = async () => ((await env.DB.prepare('SELECT COUNT(*) AS n FROM messages WHERE from_wallet = ? AND created_at > ?').bind(w, t - DAY).first<{ n: number }>())?.n ?? 0) >= perDay;
+        const limited = async () => {
+            if (await tooFast()) throw new HttpError(429, 'Slow down a little, then try again');
+            if (await tooMany()) throw new HttpError(429, 'Daily message limit reached. Try again tomorrow.');
+        };
+        await limited();
+        // The daily limit also per Telegram account, so switching wallets doesn't reset it.
+        if (!(await allow(env, `msg:${m.tg.id}`, perDay, DAY))) throw new HttpError(429, 'Daily message limit reached. Try again tomorrow.');
 
         const { ciphertext, iv } = await encryptText(msg, env.MSG_KEY);
         const bodyHash = await sha256hex(msg);
@@ -361,53 +560,93 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
             const prevHash = last?.hash ?? GENESIS;
             const hash = await chainHash({ prevHash, id: msgId, chatId: id, seq, from: w, createdAt: t, bodyHash });
             try {
+                // The limits are checked again inside the insert, so parallel requests can't slip past
+                // them; the other two writes only happen if the message was really saved.
                 await env.DB.batch([
                     env.DB.prepare(
                         `INSERT INTO messages (id, chat_id, seq, from_wallet, ciphertext, iv, body_hash, prev_hash, hash, created_at)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    ).bind(msgId, id, seq, w, ciphertext, iv, bodyHash, prevHash, hash, t),
-                    env.DB.prepare('UPDATE chats SET last_at = ? WHERE id = ?').bind(t, id),
+                         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+                         WHERE (SELECT COUNT(*) FROM messages WHERE from_wallet = ?4 AND created_at > ?10 - 60) < ?11
+                           AND (SELECT COUNT(*) FROM messages WHERE from_wallet = ?4 AND created_at > ?10 - ${DAY}) < ?12`,
+                    ).bind(msgId, id, seq, w, ciphertext, iv, bodyHash, prevHash, hash, t, perMinute, perDay),
+                    env.DB.prepare('UPDATE chats SET last_at = ?1 WHERE id = ?2 AND EXISTS (SELECT 1 FROM messages WHERE id = ?3)').bind(t, id, msgId),
                     env.DB.prepare(
-                        `INSERT INTO reads (chat_id, wallet, last_seq) VALUES (?1, ?2, ?3)
-                         ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = MAX(last_seq, ?3)`,
-                    ).bind(id, w, seq),
+                        `INSERT INTO reads (chat_id, wallet, last_seq) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?4)
+                         ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)`,
+                    ).bind(id, w, seq, msgId),
                 ]);
-                const job = alert(env, id, other(c, w));
-                if (ctx) ctx.waitUntil(job); else await job;
-                return { id: msgId, seq, at: t, hasLink: LINK_RE.test(msg) };
             } catch (e: any) {
                 if (!String(e?.message).includes('UNIQUE')) throw e; // someone else took this place in the chat; retry
+                continue;
             }
+            if (!(await env.DB.prepare('SELECT 1 AS x FROM messages WHERE id = ?').bind(msgId).first())) {
+                await limited(); // a parallel request used up the limit
+                throw new HttpError(429, 'Slow down a little, then try again');
+            }
+            later(ctx, alert(env, id, o));
+            return { id: msgId, seq, at: t, ...messageFlags(msg) };
         }
         throw new HttpError(503, 'Chat is busy, please try again');
     }
 
-    async function action(req: Request, env: Env, id: string, act: string) {
+    async function action(req: Request, env: Env, id: string, act: string, ctx?: Ctx) {
         const w = needWallet(await auth(req, env));
         const c = await chatFor(env, id, w);
         const o = other(c, w);
+        if (act === 'block' || act === 'unblock') {
+            if (!(await allow(env, `blk:${w}`, LIMITS.block.n, LIMITS.block.per))) throw new HttpError(429, 'Too many changes today. Try again tomorrow.');
+        }
         if (act === 'block') {
-            await env.DB.prepare('INSERT OR IGNORE INTO blocks (blocker, blocked, created_at) VALUES (?, ?, ?)').bind(w, o, now()).run();
+            await env.DB.batch([
+                env.DB.prepare('INSERT OR IGNORE INTO blocks (blocker, blocked, created_at) VALUES (?, ?, ?)').bind(w, o, now()),
+                // Also the Telegram account behind that wallet (kept on the server only, never shown to anyone).
+                env.DB.prepare('INSERT OR IGNORE INTO tg_blocks (blocker, blocked_tg, wallet, created_at) SELECT ?1, tg_id, ?3, ?2 FROM users WHERE wallet = ?3').bind(w, now(), o),
+            ]);
         } else if (act === 'unblock') {
-            await env.DB.prepare('DELETE FROM blocks WHERE blocker = ? AND blocked = ?').bind(w, o).run();
+            await env.DB.batch([
+                env.DB.prepare('DELETE FROM blocks WHERE blocker = ? AND blocked = ?').bind(w, o),
+                // By the blocked wallet, so it also works after that person moved on to another wallet.
+                env.DB.prepare('DELETE FROM tg_blocks WHERE blocker = ?1 AND (wallet = ?2 OR blocked_tg IN (SELECT tg_id FROM users WHERE wallet = ?2))').bind(w, o),
+            ]);
         } else if (act === 'report') {
             const { reason } = await body(req);
-            const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > ?').bind(w, now() - 86400).first<{ n: number }>();
+            const t = now();
+            const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > ?').bind(w, t - DAY).first<{ n: number }>();
             if ((recent?.n ?? 0) >= 20) throw new HttpError(429, 'Too many reports today');
-            await env.DB.prepare('INSERT INTO reports (id, chat_id, reporter, reason, created_at) VALUES (?, ?, ?, ?, ?)')
-                .bind(newId(), id, w, String(reason ?? '').slice(0, 500), now()).run();
+            // One report per chat per person per day is enough; a repeat is accepted but not stored again.
+            const r = await env.DB.prepare(
+                `INSERT INTO reports (id, chat_id, reporter, reason, created_at) SELECT ?1, ?2, ?3, ?4, ?5
+                 WHERE NOT EXISTS (SELECT 1 FROM reports WHERE chat_id = ?2 AND reporter = ?3 AND created_at > ?5 - ${DAY})`,
+            ).bind(newId(), id, w, cleanText(String(reason ?? '')).slice(0, 500), t).run();
+            const owner = String(env.REPORTS_TO || '').trim();
+            if (r.meta.changes && /^\d+$/.test(owner) && env.BOT_TOKEN) {
+                later(ctx, botSay(env, Number(owner), `A Twinseal deal chat was reported (chat ${id}). Read the report in the Cloudflare D1 console (table reports). The chat is kept until the report row is deleted.`));
+            }
         }
         return { ok: true };
     }
 
-    /** Recomputes the hash chain: proves no message in this chat was changed, removed or reordered. */
-    async function verify(req: Request, env: Env, id: string) {
-        const w = needWallet(await auth(req, env));
+    /**
+     * Recomputes a chat's hash chain, VERIFY_PAGE messages per request (pass ?after=<count>&head=<hash>
+     * from the previous answer to continue). What it can show: a message that was edited, taken out of
+     * the middle or moved, by someone who did not also rebuild the chain. What it can NOT show: that the
+     * newest messages were deleted, or a chain rebuilt by someone with write access to the database.
+     * It is a tamper hint, not proof (security review, 11 Dec 2026). The app does not call it yet.
+     */
+    async function verify(req: Request, env: Env, id: string, url: URL) {
+        const m0 = await auth(req, env);
+        const w = needWallet(m0);
         await chatFor(env, id, w);
-        const { results } = await env.DB.prepare('SELECT * FROM messages WHERE chat_id = ? ORDER BY seq ASC').bind(id).all<any>();
-        let prev = GENESIS;
-        let n = 0;
-        for (const m of results) {
+        if (!(await allow(env, `ver:${m0.tg.id}`, LIMITS.verify.n, LIMITS.verify.per))) throw new HttpError(429, 'Too many checks. Try again in an hour.');
+        const after = Math.min(Math.max(0, parseInt(url.searchParams.get('after') || '0', 10) || 0), 2_000_000_000);
+        const head = url.searchParams.get('head') || '';
+        if (after > 0 && !/^[0-9a-f]{64}$/.test(head)) throw new HttpError(400, 'Pass head= from the previous check');
+        const { results } = await env.DB.prepare('SELECT * FROM messages WHERE chat_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?')
+            .bind(id, after, VERIFY_PAGE + 1).all<any>();
+        const page = results.slice(0, VERIFY_PAGE);
+        let prev = after > 0 ? head : GENESIS;
+        let n = after;
+        for (const m of page) {
             n++;
             if (m.seq !== n || m.prev_hash !== prev) return { ok: false, count: n - 1, problem: `Message ${n} is missing or out of place` };
             let text: string;
@@ -417,7 +656,7 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
             if (h !== m.hash) return { ok: false, count: n - 1, problem: `Message ${n} was altered` };
             prev = m.hash;
         }
-        return { ok: true, count: n, head: prev };
+        return { ok: true, count: n, head: prev, more: results.length > VERIFY_PAGE };
     }
 
     async function route(req: Request, env: Env, ctx?: Ctx): Promise<Response> {
@@ -430,18 +669,20 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
             if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env) });
             if (p === '/api/me' && M === 'GET') return json(env, req, await me(req, env));
             if (p === '/api/proof/payload' && M === 'GET') return json(env, req, await proofPayload(req, env));
-            if (p === '/api/wallet/link' && M === 'POST') return json(env, req, await linkWallet(req, env));
+            if (p === '/api/wallet/link' && M === 'POST') return json(env, req, await linkWallet(req, env, ctx));
             if (p === '/api/settings' && M === 'POST') return json(env, req, await settings(req, env));
             if (p === '/api/chats' && M === 'GET') return json(env, req, await listChats(req, env));
             if (p === '/api/chats' && M === 'POST') return json(env, req, await openChat(req, env));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})$/.exec(p)) && M === 'GET') return json(env, req, await getChat(req, env, m[1], url));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/messages$/.exec(p)) && M === 'POST') return json(env, req, await send(req, env, m[1], ctx));
-            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/verify$/.exec(p)) && M === 'GET') return json(env, req, await verify(req, env, m[1]));
-            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/(block|unblock|report)$/.exec(p)) && M === 'POST') return json(env, req, await action(req, env, m[1], m[2]));
+            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/verify$/.exec(p)) && M === 'GET') return json(env, req, await verify(req, env, m[1], url));
+            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/(block|unblock|report)$/.exec(p)) && M === 'POST') return json(env, req, await action(req, env, m[1], m[2], ctx));
             return json(env, req, { error: 'Not found' }, 404);
         } catch (e: any) {
+            // A blockchain read that failed is "try again", never a verdict about the item or wallet.
+            if (e instanceof ChainUnavailable) return json(env, req, { error: e.message, code: 'chain-unavailable' }, 503);
             const status = e instanceof HttpError ? e.status : 500;
-            if (status === 500) console.log('error', e?.stack || e?.message);
+            if (status === 500) console.log('error', redact(e?.stack || e?.message));
             const code = e instanceof HttpError && e.code ? { code: e.code } : {};
             return json(env, req, { error: status === 500 ? 'Something went wrong, please try again' : e.message, ...code }, status);
         }

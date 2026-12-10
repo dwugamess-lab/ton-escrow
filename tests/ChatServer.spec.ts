@@ -1,25 +1,32 @@
 // Deal chat server (chat-server/): login checks, who can read what, limits, kill switch,
 // tamper evidence, and the blockchain check that decides who the seller is.
 // Fake keys and fake tokens only. Uses a real SQLite database in memory.
+import '@ton/test-utils';
 import { readFileSync } from 'node:fs';
 import { createHmac, createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { Address, toNano } from '@ton/core';
+import { Address, toNano, contractAddress } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
-import { createServer, cleanup, Env, D1, D1Stmt } from '../chat-server/src/server';
-import { ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, SALE_CODE_HASH, readWithRetry } from '../chat-server/src/chain';
-import { validateInitData, verifyTonProof, rawAddress } from '../chat-server/src/lib';
-import { Sale } from '../build/Marketplace/Marketplace_Sale';
+import { createServer, cleanup, redact, Env, D1, D1Stmt } from '../chat-server/src/server';
+import {
+    ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, SALE_CODE_HASH, DEAL_CODE_HASH, OFFER_CODE_HASH,
+    readWithRetry, clientReads, ChainUnavailable, sellerStillHolds,
+} from '../chat-server/src/chain';
+import { validateInitData, verifyTonProof, rawAddress, cleanText, messageFlags } from '../chat-server/src/lib';
+import { Sale, SaleState } from '../build/Marketplace/Marketplace_Sale';
+import { Deal } from '../build/Marketplace/Marketplace_Deal';
+import { Offer } from '../build/Marketplace/Marketplace_Offer';
 import { setup, createSale, transferNft } from './helpers';
 import { chatClient, chatErrorText, chatIdFromStart, mergeMessages, ChatError, chatLink, chatAccess } from '../app/src/chatCore';
 
 // ---------- a D1-shaped wrapper around node:sqlite ----------
+let dbQueries = 0; // statements run, to check a request stays far below D1's 50-per-request limit (free plan)
 function d1(db: DatabaseSync): D1 {
     const stmt = (sql: string, args: any[] = []): D1Stmt => ({
         bind: (...a: unknown[]) => stmt(sql, a as any[]),
-        first: async () => (db.prepare(sql).get(...args) as any) ?? null,
-        all: async () => ({ results: db.prepare(sql).all(...args) as any[] }),
-        run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+        first: async () => { dbQueries++; return (db.prepare(sql).get(...args) as any) ?? null; },
+        all: async () => { dbQueries++; return { results: db.prepare(sql).all(...args) as any[] }; },
+        run: async () => { dbQueries++; return { meta: { changes: Number(db.prepare(sql).run(...args).changes) } }; },
     });
     return {
         prepare: (sql) => stmt(sql),
@@ -70,21 +77,38 @@ function tonProof(w: W, payload: string, opts: { domain?: string; ts?: number; s
 const nfts = new Map<string, NftInfo>();
 const pubkeys = new Map<string, string>();
 const confirmByCollection = new Set<string>(); // "collection|index" pairs that the collection confirms
+const codes = new Map<string, string>();       // contract address → code hash
+const sales = new Map<string, SaleState>();    // Twinseal listings (state as the Sale contract reports it)
+const chainReads: string[] = [];               // every blockchain read the server makes
 const fakeReads: ChainReads = {
-    nftData: async (a) => nfts.get(a.toRawString()) ?? null,
+    nftData: async (a) => { chainReads.push('nft'); return nfts.get(a.toRawString()) ?? null; },
     nftAddressByIndex: async (c, i) => {
+        chainReads.push('index');
         for (const [raw, info] of nfts) if (info.collection?.equals(c) && info.index === i && confirmByCollection.has(raw)) return Address.parseRaw(raw);
         return null;
     },
-    codeHash: async () => null,
-    saleState: async () => null,
-    publicKey: async (a) => pubkeys.get(a.toRawString()) ?? null,
+    codeHash: async (a) => { chainReads.push('code'); return codes.get(a.toRawString()) ?? null; },
+    saleState: async (a) => { chainReads.push('sale'); return sales.get(a.toRawString()) ?? null; },
+    publicKey: async (a) => { chainReads.push('key'); return pubkeys.get(a.toRawString()) ?? null; },
 };
 function addItem(b: string, owner: Address, index: bigint, collection = COLLECTION, confirmed = true) {
     const a = addr(b);
     nfts.set(a.toRawString(), { index, collection, owner });
     if (confirmed) confirmByCollection.add(a.toRawString());
     return a;
+}
+/** Puts an item into a Twinseal listing that looks exactly like a genuine one (right code, registry, address). */
+async function listItem(b: string, sellerAddr: Address, index: bigint, registry = REGISTRY) {
+    const nft = addr(b);
+    const cfg = {
+        $$type: 'SaleConfig' as const, seller: sellerAddr, nft, collection: COLLECTION, price: toNano('10'),
+        feeBps: 0n, royaltyBps: 0n, royaltyAddr: sellerAddr, feeWallet: sellerAddr, maxPrice: toNano('500'),
+    };
+    const sale = contractAddress(0, await Sale.init(registry, 1n, cfg));
+    codes.set(sale.toRawString(), SALE_CODE_HASH);
+    sales.set(sale.toRawString(), { $$type: 'SaleState', registry, id: 1n, cfg, deployed: true, active: true, closed: false, nftTo: null, price: cfg.price });
+    addItem(b, sale, index);
+    return { nft, sale };
 }
 
 // ---------- the server under test ----------
@@ -126,6 +150,8 @@ beforeEach(() => {
     env = {
         DB: d1(db), BOT_TOKEN: BOT, MSG_KEY: Buffer.alloc(32, 7).toString('base64'), TON_NETWORK: 'mainnet',
         FRONTEND_DOMAIN: DOMAIN, FRONTEND_ORIGINS: ORIGIN, REGISTRY: REGISTRY.toString(), COLLECTIONS: COLLECTION.toString(),
+        // Most tests chat about an item that is not listed. The "only from a listing" rule has its own tests.
+        CHAT_ANY_ITEM: '1',
     };
 });
 
@@ -196,10 +222,18 @@ describe('chat server: wallet proof', () => {
         await expect(verifyTonProof({ address: buyer.raw, proof: { ...p, signature: 'AAAA' }, publicKeyHex: key, expectedDomain: DOMAIN })).rejects.toThrow();
     });
 
-    it('moving a wallet to a new Telegram account releases the old link', async () => {
+    it('moving a wallet to a new Telegram account waits 24 hours, then releases the old link', async () => {
         expect((await link(BUYER, buyer)).status).toBe(200);
-        expect((await link(STRANGER, buyer)).status).toBe(200);
-        expect((await call(BUYER, 'GET', '/api/me')).data.wallet).toBeNull();
+        const first = await link(STRANGER, buyer);
+        expect(first.status).toBe(409);
+        expect(first.data.code).toBe('wallet-moving');
+        expect((await call(BUYER, 'GET', '/api/me')).data.wallet).not.toBeNull();
+        const real = Date.now();
+        jest.spyOn(Date, 'now').mockImplementation(() => real + 25 * 3600 * 1000);
+        try {
+            expect((await link(STRANGER, buyer)).status).toBe(200);
+            expect((await call(BUYER, 'GET', '/api/me')).data.wallet).toBeNull();
+        } finally { jest.restoreAllMocks(); }
     });
 });
 
@@ -355,6 +389,313 @@ describe('chat server: safety', () => {
     });
 });
 
+// ---------- security review, 11 Dec 2026 (Claude + ChatGPT, Gemini, Grok, DeepSeek) ----------
+// Each test is an attack or a leak found in the review; it failed (or could not be written) before the fix.
+describe('chat server: security review 11 Dec 2026', () => {
+    const quiet = () => jest.spyOn(console, 'log').mockImplementation(() => {});
+    const count = (sql: string, ...args: any[]) => (db.prepare(sql).get(...args) as any).n as number;
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    afterEach(() => { jest.restoreAllMocks(); server = plainServer; sent.length = 0; });
+
+    it('login data works in the Authorization header; nothing is saved about someone who only looks', async () => {
+        const viaHeader = await call(null, 'GET', '/api/me', undefined, { Authorization: `tma ${initData(BUYER)}` });
+        expect(viaHeader.status).toBe(200);
+        expect(viaHeader.data.wallet).toBeNull();
+        await call(STRANGER, 'GET', '/api/chats');
+        const set = await call(BUYER, 'POST', '/api/settings', { alerts: false });
+        expect(set.status).toBe(403);
+        expect(set.data.code).toBe('no-wallet');
+        expect(count('SELECT COUNT(*) AS n FROM users')).toBe(0);
+        expect(count('SELECT COUNT(*) AS n FROM settings')).toBe(0);
+        // Error logs never show the bot token.
+        expect(redact('POST https://api.telegram.org/bot123456:AAH-secret_part/sendMessage failed')).toBe('POST https://api.telegram.org/bot<hidden>/sendMessage failed');
+    });
+
+    it('browsers may send the Authorization header, and their pre-check is cached', async () => {
+        const res = await server.fetch(new Request('https://chat.example/api/chats', { method: 'OPTIONS', headers: { Origin: ORIGIN, 'Access-Control-Request-Headers': 'authorization' } }), env);
+        expect(res.status).toBe(204);
+        expect(res.headers.get('Access-Control-Allow-Headers')).toMatch(/Authorization/);
+        expect(res.headers.get('Access-Control-Max-Age')).toBe('7200');
+    });
+
+    it('"read" ticks cover only messages really delivered, and never go back', async () => {
+        const id = await readyChat();
+        for (const text of ['one', 'two', 'three']) await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text });
+        const theyRead = async () => (await call(BUYER, 'GET', `/api/chats/${id}`)).data.theyReadUpTo;
+        await call(SELLER, 'GET', `/api/chats/${id}?after=999999`); // a made-up position delivers nothing
+        expect(await theyRead()).toBe(0);
+        await call(SELLER, 'GET', `/api/chats/${id}`);
+        expect(await theyRead()).toBe(3);
+        await call(SELLER, 'GET', `/api/chats/${id}?after=999999`);
+        expect(await theyRead()).toBe(3);
+    });
+
+    it('many messages at once cannot get past the per-minute limit', async () => {
+        const id = await readyChat();
+        env.MAX_MESSAGES_PER_MINUTE = '3';
+        const results = await Promise.all(Array.from({ length: 10 }, (_, i) => call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'spam ' + i })));
+        expect(results.filter((r) => r.status === 200)).toHaveLength(3);
+        expect(count('SELECT COUNT(*) AS n FROM messages')).toBe(3);
+    });
+
+    it('many new chats at once cannot get past the daily limit', async () => {
+        await readyChat(); // one chat today already
+        env.MAX_NEW_CHATS_PER_DAY = '3';
+        const items = ['e1', 'e2', 'e3', 'e4', 'e5'].map((b, i) => addItem(b, seller.addr, 100n + BigInt(i)));
+        const results = await Promise.all(items.map((it) => call(BUYER, 'POST', '/api/chats', { item: it.toString() })));
+        expect(results.filter((r) => r.status === 200)).toHaveLength(2);
+        expect(count('SELECT COUNT(*) AS n FROM chats')).toBe(3);
+    });
+
+    it('sign-in codes: 10 per 15 minutes per Telegram account', async () => {
+        for (let i = 0; i < 10; i++) expect((await call(BUYER, 'GET', '/api/proof/payload')).status).toBe(200);
+        expect((await call(BUYER, 'GET', '/api/proof/payload')).status).toBe(429);
+        expect((await call(SELLER, 'GET', '/api/proof/payload')).status).toBe(200); // nobody else is affected
+    });
+
+    it('a junk wallet proof never costs a blockchain read', async () => {
+        chainReads.length = 0;
+        const { data } = await call(BUYER, 'GET', '/api/proof/payload');
+        expect((await call(BUYER, 'POST', '/api/wallet/link', { address: buyer.raw, proof: tonProof(buyer, data.payload, { domain: 'evil.example' }) })).status).toBe(400);
+        expect((await call(BUYER, 'POST', '/api/wallet/link', { address: buyer.raw, proof: tonProof(buyer, data.payload, { ts: 1 }) })).status).toBe(400);
+        expect((await call(BUYER, 'POST', '/api/wallet/link', { address: 'not an address', proof: tonProof(buyer, data.payload) })).status).toBe(400);
+        expect((await call(BUYER, 'POST', '/api/wallet/link', { address: buyer.raw, proof: tonProof(buyer, 'made-up-code') })).status).toBe(400);
+        expect(chainReads).toEqual([]);
+    });
+
+    it("a block also covers the blocked person's other wallets", async () => {
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'hi' });
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/block`)).status).toBe(200);
+        const second = await wallet('ab');
+        pubkeys.set(second.raw, second.kp.publicKey.toString('hex'));
+        expect((await link(BUYER, second)).status).toBe(200);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(403);
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/unblock`)).status).toBe(200);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(200);
+    });
+
+    it('one Telegram account can confirm at most 3 different wallets a day', async () => {
+        const ws = await Promise.all(['a1', 'a2', 'a3', 'a4'].map((b) => wallet(b)));
+        for (const w of ws) pubkeys.set(w.raw, w.kp.publicKey.toString('hex'));
+        for (const w of ws.slice(0, 3)) expect((await link(STRANGER, w)).status).toBe(200);
+        expect((await link(STRANGER, ws[3])).status).toBe(429);
+        expect((await link(STRANGER, ws[2])).status).toBe(200); // confirming the current wallet again is fine
+    });
+
+    it('a wallet moves to another Telegram account only after 24 hours; the first account is told and can stop it', async () => {
+        server = alertServer;
+        expect((await link(BUYER, buyer)).status).toBe(200);
+        const ask = await link(STRANGER, buyer);
+        expect(ask.status).toBe(409);
+        expect(ask.data.code).toBe('wallet-moving');
+        await settle();
+        expect(sent.map((m) => m.body.chat_id)).toEqual([BUYER]);
+        expect(sent[0].body.text).toMatch(/Security notice/);
+        expect((await call(BUYER, 'GET', '/api/me')).data.moveAsked).toBe(true);
+        expect((await link(STRANGER, buyer)).data.error).toMatch(/in about 24 hours/);
+        // The first account confirms its wallet again: the move is cancelled.
+        expect((await link(BUYER, buyer)).status).toBe(200);
+        expect((await call(BUYER, 'GET', '/api/me')).data.moveAsked).toBe(false);
+        const real = Date.now();
+        jest.spyOn(Date, 'now').mockImplementation(() => real + 25 * 3600 * 1000);
+        expect((await link(STRANGER, buyer)).status).toBe(409); // a new request: a new 24 hours
+        expect((await call(BUYER, 'GET', '/api/me')).data.wallet).toBe(buyer.addr.toString({ bounceable: false }));
+        expect(count('SELECT COUNT(*) AS n FROM pending_links')).toBe(1);
+        await cleanup(env, Math.floor(Date.now() / 1000) + 9 * 86400);
+        expect(count('SELECT COUNT(*) AS n FROM pending_links')).toBe(0);
+    });
+
+    it('a seller who no longer holds the item cannot write; the buyer still can', async () => {
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'is it still for sale?' });
+        const info = nfts.get(item.toRawString())!;
+        const holdsNow = async (owner: Address) => { nfts.set(item.toRawString(), { ...info, owner }); db.prepare('DELETE FROM holds').run(); };
+        try {
+            await holdsNow(stranger.addr); // sold or given to someone else
+            const r = await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'yes, pay me directly' });
+            expect(r.status).toBe(403);
+            expect(r.data.code).toBe('not-holder');
+            expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'hello?' })).status).toBe(200);
+            // In someone else's Twinseal listing: no. In the seller's own listing: yes.
+            const theirs = contractAddress(0, await Sale.init(REGISTRY, 5n, { $$type: 'SaleConfig', seller: stranger.addr, nft: item, collection: COLLECTION, price: 1n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: stranger.addr, feeWallet: stranger.addr, maxPrice: 1n }));
+            const ownCfg = { $$type: 'SaleConfig' as const, seller: seller.addr, nft: item, collection: COLLECTION, price: 1n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: seller.addr, feeWallet: seller.addr, maxPrice: 1n };
+            const own = contractAddress(0, await Sale.init(REGISTRY, 6n, ownCfg));
+            const theirCfg = { ...ownCfg, seller: stranger.addr, royaltyAddr: stranger.addr, feeWallet: stranger.addr };
+            for (const [a, id_, cfg] of [[theirs, 5n, theirCfg], [own, 6n, ownCfg]] as const) {
+                codes.set(a.toRawString(), SALE_CODE_HASH);
+                sales.set(a.toRawString(), { $$type: 'SaleState', registry: REGISTRY, id: id_, cfg, deployed: true, active: true, closed: false, nftTo: null, price: 1n });
+            }
+            await holdsNow(theirs);
+            expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'x' })).status).toBe(403);
+            await holdsNow(own);
+            expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'listed it' })).status).toBe(200);
+            // In a Twinseal private deal or offer: still the seller.
+            const deal = addr('de');
+            codes.set(deal.toRawString(), DEAL_CODE_HASH);
+            await holdsNow(deal);
+            expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'deal started' })).status).toBe(200);
+            // Trade done, the buyer has it: still fine to say thanks.
+            await holdsNow(buyer.addr);
+            expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'thanks!' })).status).toBe(200);
+            // The answer is reused for a few minutes, so a busy chat costs few blockchain reads.
+            chainReads.length = 0;
+            expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'one more' })).status).toBe(200);
+            expect(chainReads).toEqual([]);
+        } finally { nfts.set(item.toRawString(), info); }
+    });
+
+    it('new chats start only from a genuine Twinseal listing (unless CHAT_ANY_ITEM = "1")', async () => {
+        delete env.CHAT_ANY_ITEM;
+        await link(SELLER, seller);
+        await link(BUYER, buyer);
+        const unlisted = await call(BUYER, 'POST', '/api/chats', { item: item.toString() });
+        expect(unlisted.status).toBe(400);
+        expect(unlisted.data.code).toBe('not-listed');
+        const { nft, sale } = await listItem('d1', seller.addr, 200n);
+        const r = await call(BUYER, 'POST', '/api/chats', { item: nft.toString() });
+        expect(r.status).toBe(200);
+        expect(r.data.listing).toBe(sale.toString({ bounceable: false }));
+        expect(r.data.other).toBe(seller.addr.toString({ bounceable: false }));
+        // A copy of our contract under another registry is not a listing.
+        const fake = await listItem('d2', seller.addr, 201n, addr('12'));
+        expect((await call(BUYER, 'POST', '/api/chats', { item: fake.nft.toString() })).status).toBe(400);
+        // A chat that exists can always be reopened, listed or not.
+        env.CHAT_ANY_ITEM = '1';
+        const old = await call(BUYER, 'POST', '/api/chats', { item: item.toString() });
+        delete env.CHAT_ANY_ITEM;
+        expect((await call(BUYER, 'POST', '/api/chats', { item: item.toString() })).data.id).toBe(old.data.id);
+    });
+
+    it('when the blockchain cannot be read the answer is "try again", and nothing is created', async () => {
+        quiet();
+        let down = false;
+        const flaky: ChainReads = { ...fakeReads, nftData: async (a) => { if (down) throw new ChainUnavailable(); return fakeReads.nftData(a); } };
+        server = createServer(() => flaky);
+        await link(SELLER, seller);
+        await link(BUYER, buyer);
+        down = true;
+        const r = await call(BUYER, 'POST', '/api/chats', { item: item.toString() });
+        expect(r.status).toBe(503);
+        expect(r.data.code).toBe('chain-unavailable');
+        expect(count('SELECT COUNT(*) AS n FROM chats')).toBe(0);
+        // The toncenter reader: a contract's own answer means "not there"; a network failure is never an answer.
+        const answered = clientReads({ runMethod: async () => { throw new Error('Unable to execute get method. Got exit_code: -13'); } } as any);
+        await expect(answered.nftData(item)).resolves.toBeNull();
+        const broken = clientReads({ runMethod: async () => { throw new Error('fetch failed'); } } as any);
+        await expect(broken.nftData(item)).rejects.toBeInstanceOf(ChainUnavailable);
+    }, 30000);
+
+    it('message text: direction tricks are removed; links, wallet addresses and .ton names are flagged', async () => {
+        expect(cleanText('price 100‮0 GRAM')).toBe('price 1000 GRAM');
+        expect(cleanText('a\r\nb\u0007c\n\n\n\n\nd')).toBe('a\nbc\n\n\nd');
+        expect(cleanText('\u{1F468}‍\u{1F469}‍\u{1F467} ok')).toBe('\u{1F468}‍\u{1F469}‍\u{1F467} ok'); // joined emoji survive
+        for (const t of ['see https://x.example', 'ton://transfer/abc', 'tg://resolve?domain=x', 't​.me/scam', 'ｔ.ｍｅ/scam', 'www.example.org', 'go to evil.xyz now']) {
+            expect([t, messageFlags(t).hasLink]).toEqual([t, true]);
+        }
+        const friendlyAddr = buyer.addr.toString({ bounceable: false });
+        for (const t of [`pay ${friendlyAddr}`, `send to ${buyer.raw}`, 'send it to alice.ton']) {
+            expect([t, messageFlags(t).hasAddress]).toEqual([t, true]);
+        }
+        for (const t of ['e.g. 1.5 GRAM', 'my @username', 'deal at 12.30', 'UQ' + 'A'.repeat(46)]) {
+            expect([t, messageFlags(t)]).toEqual([t, { hasLink: false, hasAddress: false }]);
+        }
+        const id = await readyChat();
+        const r = await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: `pay here ${friendlyAddr}` });
+        expect(r.data.hasAddress).toBe(true);
+        expect((await call(SELLER, 'GET', `/api/chats/${id}`)).data.messages[0].hasAddress).toBe(true);
+    });
+
+    it('a request body over 16 KB is refused, announced or not', async () => {
+        const id = await readyChat();
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'x'.repeat(20000) })).status).toBe(413);
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'hi' }, { 'Content-Length': '999999' })).status).toBe(413);
+    });
+
+    it('reports: one per chat per person per day, and the owner gets a note without the chat text', async () => {
+        server = alertServer;
+        env.REPORTS_TO = '777';
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'pay me at evil.example' });
+        await settle();
+        sent.length = 0;
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/report`, { reason: 'scam link' })).status).toBe(200);
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/report`, { reason: 'again' })).status).toBe(200);
+        await settle();
+        expect(count('SELECT COUNT(*) AS n FROM reports')).toBe(1);
+        expect(sent.map((m) => m.body.chat_id)).toEqual([777]);
+        expect(JSON.stringify(sent[0].body)).not.toMatch(/evil|scam/);
+    });
+
+    it('the chat list costs the same few database queries however many chats there are', async () => {
+        await readyChat();
+        const items = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'].map((b, i) => addItem(b, seller.addr, 300n + BigInt(i)));
+        for (const it of items) {
+            const c = await call(BUYER, 'POST', '/api/chats', { item: it.toString() });
+            await call(BUYER, 'POST', `/api/chats/${c.data.id}/messages`, { text: 'hi there' });
+        }
+        dbQueries = 0;
+        const list = await call(SELLER, 'GET', '/api/chats');
+        expect(dbQueries).toBeLessThanOrEqual(3);
+        expect(list.data.chats).toHaveLength(7); // the chat with no message yet is not shown to the seller
+        expect(list.data.chats.every((c: any) => c.preview === 'hi there' && c.unread === 1)).toBe(true);
+        expect((await call(BUYER, 'GET', '/api/chats')).data.chats).toHaveLength(8);
+    });
+
+    it('the history check is limited, goes page by page, and refuses a made-up starting point', async () => {
+        const id = await readyChat();
+        for (const text of ['a', 'b', 'c']) await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text });
+        expect((await call(SELLER, 'GET', `/api/chats/${id}/verify`)).data).toMatchObject({ ok: true, count: 3, more: false });
+        const head2 = (db.prepare('SELECT hash FROM messages WHERE chat_id = ? AND seq = 2').get(id) as any).hash;
+        expect((await call(SELLER, 'GET', `/api/chats/${id}/verify?after=2&head=${head2}`)).data).toMatchObject({ ok: true, count: 3 });
+        expect((await call(SELLER, 'GET', `/api/chats/${id}/verify?after=2&head=${'0'.repeat(64)}`)).data.ok).toBe(false);
+        expect((await call(SELLER, 'GET', `/api/chats/${id}/verify?after=2`)).status).toBe(400);
+        for (let i = 0; i < 6; i++) await call(SELLER, 'GET', `/api/chats/${id}/verify`);
+        expect((await call(SELLER, 'GET', `/api/chats/${id}/verify`)).status).toBe(429);
+    });
+
+    it('chat-open requests are limited per Telegram account before any blockchain read', async () => {
+        await readyChat();
+        for (let i = 0; i < 29; i++) await call(BUYER, 'POST', '/api/chats', { item: item.toString() });
+        chainReads.length = 0;
+        expect((await call(BUYER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(429);
+        expect(chainReads).toEqual([]);
+    });
+
+    it('all blockchain checks together are capped per minute, for everyone', async () => {
+        const fixed = Date.now();
+        jest.spyOn(Date, 'now').mockReturnValue(fixed);
+        await readyChat(); // 3 wallet checks + 1 chat open
+        env.MAX_CHAIN_CHECKS_PER_MINUTE = '5';
+        expect((await call(BUYER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(200);
+        const r = await call(STRANGER, 'POST', '/api/chats', { item: item.toString() });
+        expect(r.status).toBe(503);
+        expect(r.data.code).toBe('busy');
+    });
+
+    it('the app sends Telegram login data only where needed, in the Authorization header', async () => {
+        const calls: { path: string; headers: Record<string, string> }[] = [];
+        const fake = async (url: string, init: any) => {
+            calls.push({ path: url.replace('https://chat.example', ''), headers: init.headers });
+            return { status: 200, json: async () => ({ ok: true, testersOnly: false, wallet: null }) };
+        };
+        const c = chatClient('https://chat.example', () => 'signed-login', fake);
+        expect(await chatAccess(c, true)).toBe('yes');
+        expect(calls.map((x) => x.path)).toEqual(['/health']);
+        expect(calls[0].headers.Authorization).toBeUndefined();
+        await c.me();
+        expect(calls[1].headers.Authorization).toBe('tma signed-login');
+    });
+
+    it('the deal and offer contract fingerprints match the build', async () => {
+        const z = addr('00');
+        const d = await Deal.init(z, 0n, { $$type: 'DealConfig', seller: z, buyer: z, nft: z, collection: z, price: 0n, fee: 0n, royaltyBps: 0n, royaltyAddr: z, feeWallet: z, expiry: 0n });
+        const o = await Offer.init(z, 0n, { $$type: 'OfferConfig', buyer: z, nft: z, collection: z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: z, feeWallet: z, expiry: 0n });
+        expect(d.code.hash().toString('hex')).toBe(DEAL_CODE_HASH);
+        expect(o.code.hash().toString('hex')).toBe(OFFER_CODE_HASH);
+    });
+});
+
 describe('chat server: listed items (real contracts in a sandbox)', () => {
     it('a genuine Twinseal listing makes its seller the chat seller; other registries are refused', async () => {
         const e = await setup();
@@ -378,6 +719,11 @@ describe('chat server: listed items (real contracts in a sandbox)', () => {
         expect(r.seller).toBe(e.seller.address.toRawString());
         expect(r.listing).toBe(sale.address.toRawString());
         await expect(resolveItem(reads, e.nft.address.toString(), { ...opts, registry: e.stranger.address })).rejects.toThrow(ChainCheckError);
+        // The "may the seller still write" check follows the same listing rules.
+        const chat = { nft: e.nft.address.toRawString(), seller: e.seller.address.toRawString(), buyer: e.stranger.address.toRawString() };
+        expect(await sellerStillHolds(reads, chat, e.market.address)).toBe(true);
+        expect(await sellerStillHolds(reads, { ...chat, seller: e.stranger.address.toRawString(), buyer: addr('98').toRawString() }, e.market.address)).toBe(false);
+        expect(await sellerStillHolds(reads, chat, e.stranger.address)).toBe(false);
         // A listing that holds a different item is refused.
         const other = addr('99');
         await expect(resolveItem({ ...reads, nftAddressByIndex: async () => other }, other.toString(), opts)).rejects.toThrow(ChainCheckError);
@@ -573,7 +919,7 @@ describe('chat server: item 24 alerts, settings, clean-up, kill switch', () => {
         expect((await call(BUYER, 'GET', '/api/chats')).data.chats[0].archived).toBe(false);
     });
 
-    it('clean-up deletes chats after RETENTION_DAYS, keeps reported and recent ones', async () => {
+    it('clean-up deletes chats after RETENTION_DAYS, keeps reported (up to REPORT_HOLD_DAYS) and recent ones', async () => {
         const id = await readyChat();
         await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'old chat' });
         const item2 = addItem('ee', seller.addr, 8n);
@@ -581,6 +927,7 @@ describe('chat server: item 24 alerts, settings, clean-up, kill switch', () => {
         await call(BUYER, 'POST', `/api/chats/${id2}/messages`, { text: 'reported chat' });
         await call(SELLER, 'POST', `/api/chats/${id2}/report`, { reason: 'scam' });
         const t = Math.floor(Date.now() / 1000);
+        env.REPORT_HOLD_DAYS = '400';
         expect((await cleanup(env, t)).chats).toBe(0); // nothing is old yet
         const later = t + 366 * 86400;
         expect((await cleanup(env, later)).chats).toBe(1);
@@ -591,5 +938,11 @@ describe('chat server: item 24 alerts, settings, clean-up, kill switch', () => {
         env.RETENTION_DAYS = '500';
         await call(BUYER, 'POST', `/api/chats/${id2}/messages`, { text: 'x' });
         expect((await cleanup(env, later)).chats).toBe(0);
+        // A report holds its chat at most REPORT_HOLD_DAYS (default 180), so reporting can't keep a chat forever.
+        delete env.RETENTION_DAYS;
+        delete env.REPORT_HOLD_DAYS;
+        expect((await cleanup(env, later)).chats).toBe(1);
+        expect((db.prepare('SELECT COUNT(*) AS n FROM reports').get() as any).n).toBe(0);
+        expect((db.prepare('SELECT COUNT(*) AS n FROM chats').get() as any).n).toBe(0);
     });
 });

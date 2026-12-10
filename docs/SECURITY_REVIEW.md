@@ -233,3 +233,36 @@ For each race fix, a test was written that sets up the exact message order on a 
 Result: 105 tests and 300 fuzz runs per contract pass. Testing also found duplicated test blocks in `FiveAiReview.spec.ts`; they were removed, which accounts for the earlier count of 109.
 
 **What this is, and is not.** These are reviews by AI systems, guided by the developer. They are not a professional audit, and agreement among models does not prove the absence of bugs. A human audit is still planned before the beta's limits are raised.
+
+## Deal chat server review: five-AI spar (Claude, ChatGPT, Gemini, Grok, DeepSeek), 11 Dec 2026
+
+Scope: `chat-server/` (Cloudflare Worker `twinseal-chat`, D1) and the app's chat client (`app/src/chatCore.ts`, `app/src/ui/Chat.tsx`) at commit `58f440e`. Focus: login, who can read which chat, spam limits, data leaks. Claude read every line first and wrote 15 findings; the four other AIs got the full code and the findings, attacked it, and argued until they agreed. The chat server has no wallet and no keys and never sends anything to the blockchain, so **no finding could move GRAM or items**. Chat stayed limited to the testers list during the review. Tests: `tests/ChatServer.spec.ts`, section "security review 11 Dec 2026" (one test per attack).
+
+| ID (found by) | Severity | Finding | Status |
+|---|---|---|---|
+| C1 (Claude, DeepSeek) | High | Telegram login data (valid 24 h) was sent in a header that Cloudflare's automatic request logs record, so anyone who could read the logs could act as that person in chat for a day | Fixed: request logs off (`invocation_logs = false`), login data moved to `Authorization: tma …` (a header Cloudflare hides), bot token removed from every error log |
+| C2 (Claude, DeepSeek, Gemini, ChatGPT) | Medium | A wallet proof made a wallet move to the newest Telegram account at once. A proof tricked out of someone on a look-alike site (TON Connect cannot stop this) silently took over their chats | Fixed: a wallet already in use moves only after 24 h; the first account is told by the bot at once and stops it by confirming again ("Confirm again" in Chats, red notice in the app); the new account must confirm a second time after the wait |
+| C3 (Claude, ChatGPT, Gemini) | Medium | Anyone could start a chat with the owner of any username or number through the API (phishing at scale) | Fixed: new chats only from a genuine open Twinseal listing; `CHAT_ANY_ITEM = "1"` allows any item |
+| C4 (Gemini, ChatGPT, DeepSeek) | Medium | A seller who sold or gave the item away kept writing to buyers as "the seller" (only the app's screen warned) | Fixed: before a seller's message the server checks the item is in their wallet, their own genuine listing, a Twinseal deal or offer, or already with this buyer (answer reused 10 min) |
+| C5 (Claude, Grok, Gemini) | Medium | Spam limits were checked before the insert, so many requests at once got past them | Fixed: limits checked inside the insert itself; fixed-window counters for everything else |
+| C6 (ChatGPT, Gemini, Grok) | Medium | Limits were per wallet, so one Telegram account could reset them by switching wallets; a blocked person could come back with a new wallet | Fixed: limits also per Telegram account (sign-in codes, chat opens, new chats, messages, history checks, at most 3 new wallets a day); a block also covers the Telegram account |
+| C7 (Claude, Grok, Gemini, ChatGPT) | Medium | A failed blockchain read counted as an answer (a listed item's "seller" became the listing contract; a real item looked fake) | Fixed: a failed read answers "try again" (503) and nothing is saved |
+| C8 (DeepSeek, Gemini, ChatGPT) | Medium | Blockchain lookups ran before any limit, so a loop could use up the toncenter allowance | Fixed: per-account limits first, cheap proof checks before the key lookup, and a global cap (`MAX_CHAIN_CHECKS_PER_MINUTE`, 40) |
+| C9 (Gemini) | Medium | The chat list ran one database query per chat; D1's free plan allows 50 per request, so the list broke above ~45 chats. The history check had no bound | Fixed: one query for the list (max 100 chats), message key imported once, history check paged (500) and limited (10 an hour) |
+| C10 (Claude) | Medium | Read ticks could be set for messages never delivered (`?after=` far ahead) | Fixed: only up to the last message actually returned, never backwards |
+| C11 (ChatGPT) | Low | A report kept a chat forever (no limit), against the 1-year promise | Fixed: a report holds its chat at most 180 days (`REPORT_HOLD_DAYS`) |
+| C12 (Claude) | Low | Hidden text-direction characters could disguise an address or a price; link check missed `ton://`, `tg://`, zero-width and full-width tricks; wallet addresses were not flagged | Fixed: such characters removed; better link check; addresses and `.ton` names flagged and the app warns "Never send GRAM straight to an address from chat" |
+| C13 (Claude) | Low | Every person who opened the app got a database row, against the Privacy page | Fixed: a row only once a wallet is confirmed; old rows cleaned up |
+| C14 (DeepSeek, ChatGPT) | Low | The hash chain was described as proof that nothing was removed; it cannot show deletion of the newest messages, and a database writer can rebuild it | Fixed: described as a tamper hint, not proof |
+| C15 (Claude, test) | Low | Unblocking failed once the blocked person had switched wallets | Fixed |
+| C16 (Claude) | Low | No request size limit | Fixed: 16 KB |
+| C17 (Claude) | Info | Reports reached nobody; every call cost two requests (browser pre-check) | Fixed: optional secret `REPORTS_TO` (the owner's Telegram ID) gets a note without the chat text; pre-check cached 2 h |
+
+Accepted risks (written down, not fixed):
+- **Look-alike sites (TON Connect proof relay).** A fake site can still get a wallet to sign our sign-in code. Since C2 it needs two such signatures 24 hours apart, and the wallet's current account is warned in between. Chat can never move GRAM or items.
+- **Not end-to-end encrypted.** Whoever runs the server (or has the database plus the `MSG_KEY` secret) can read messages. The app says so.
+- **24-hour Telegram login.** Telegram's signed login data stays valid 24 h (`INIT_DATA_MAX_AGE`). With logs off, the remaining places to steal it are the person's own device or Telegram itself.
+- **Shared toncenter key.** The chat server uses the app's toncenter key, which is built into the public app, so anyone can use up its rate limit without our server. A separate key for the chat server is an owner step.
+- **Free plan capacity.** Cloudflare's free plan (100,000 requests a day, 10 ms CPU per request, D1 limits) can be used up by someone with many Telegram accounts. Then chat stops until 00:00 UTC; trades are not affected. The $5 Workers Paid plan is recommended before opening chat to everyone.
+- **Scam detection is a pattern match.** Someone can write an address in words. The app's warnings and Start escrow (which checks everything on the blockchain) are the real protection.
+- **Deal/offer check is by contract type.** While an item sits in any Twinseal deal or offer contract, its chat seller may still write; the app shows the exact state of that deal.

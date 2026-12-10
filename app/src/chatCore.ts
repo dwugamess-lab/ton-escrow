@@ -14,7 +14,7 @@ export interface ChatSummary {
     preview?: string;
     archived?: boolean;  // no new message for 30 days: shown under "Archived", still readable
 }
-export interface ChatMessage { id: string; seq: number; mine: boolean; text: string; at: number; hasLink: boolean }
+export interface ChatMessage { id: string; seq: number; mine: boolean; text: string; at: number; hasLink: boolean; hasAddress?: boolean }
 export interface ChatDetail extends ChatSummary { messages: ChatMessage[]; theyReadUpTo: number; blockedByMe: boolean; paused: boolean }
 export interface TonProofItem { timestamp: number; domain: { lengthBytes: number; value: string }; payload: string; signature: string }
 
@@ -28,11 +28,15 @@ export type ChatAccess = 'checking' | 'yes' | 'no';
  * Should this person see chat at all? While chat is in its testing phase the server only lets listed
  * Telegram accounts in; everyone else sees no chat buttons. Any other problem still shows chat,
  * so the person gets a clear error inside it instead of a feature that silently vanished.
+ * Asks the public health check first: once chat is open to everyone, opening the app sends nothing
+ * about the person to the chat server (security review, 11 Dec 2026).
  */
 export async function chatAccess(c: { me(): Promise<unknown>; health(): Promise<{ testersOnly?: boolean }> }, inTelegram: boolean): Promise<'yes' | 'no'> {
     try {
-        if (inTelegram) { await c.me(); return 'yes'; }
-        return (await c.health()).testersOnly ? 'no' : 'yes';
+        if (!(await c.health()).testersOnly) return 'yes';
+        if (!inTelegram) return 'no';
+        await c.me();
+        return 'yes';
     } catch (e) {
         return e instanceof ChatError && e.code === 'not-tester' ? 'no' : 'yes';
     }
@@ -55,12 +59,17 @@ export type FetchLike = (url: string, init: { method: string; headers: Record<st
 
 export function chatClient(base: string, initData: () => string, fetchImpl: FetchLike) {
     const root = base.replace(/\/$/, '');
-    async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+    async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signedIn = true): Promise<T> {
         let res;
+        // Telegram's signed login data goes in "Authorization: tma ..." (Telegram's convention; hosting
+        // logs hide headers named like that). The public health check gets nothing about the person.
+        const headers: Record<string, string> = {};
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        if (signedIn) headers['Authorization'] = `tma ${initData()}`;
         try {
             res = await fetchImpl(root + path, {
                 method,
-                headers: { 'Content-Type': 'application/json', 'X-Init-Data': initData() },
+                headers,
                 body: body === undefined ? undefined : JSON.stringify(body),
             });
         } catch { throw new ChatError(0, 'unreachable'); }
@@ -70,15 +79,15 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         return data as T;
     }
     return {
-        health: () => call<{ ok: boolean; paused: boolean; network: string; testersOnly?: boolean }>('GET', '/health'),
-        me: () => call<{ wallet: string | null; network: string; paused: boolean; alerts?: boolean }>('GET', '/api/me'),
+        health: () => call<{ ok: boolean; paused: boolean; network: string; testersOnly?: boolean }>('GET', '/health', undefined, false),
+        me: () => call<{ wallet: string | null; network: string; paused: boolean; alerts?: boolean; moveAsked?: boolean }>('GET', '/api/me'),
         setAlerts: (alerts: boolean) => call<{ alerts: boolean }>('POST', '/api/settings', { alerts }),
         proofPayload: () => call<{ payload: string }>('GET', '/api/proof/payload'),
         link: (address: string, proof: TonProofItem, network?: string) => call<{ wallet: string }>('POST', '/api/wallet/link', { address, proof, network }),
         open: (item: string) => call<ChatSummary>('POST', '/api/chats', { item }),
         list: () => call<{ chats: ChatSummary[] }>('GET', '/api/chats'),
         get: (id: string, after = 0) => call<ChatDetail>('GET', `/api/chats/${encodeURIComponent(id)}${after ? `?after=${after}` : ''}`),
-        send: (id: string, text: string) => call<{ id: string; seq: number; at: number; hasLink: boolean }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { text }),
+        send: (id: string, text: string) => call<{ id: string; seq: number; at: number; hasLink: boolean; hasAddress?: boolean }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { text }),
         block: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/block`, {}),
         unblock: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/unblock`, {}),
         report: (id: string, reason: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/report`, { reason }),

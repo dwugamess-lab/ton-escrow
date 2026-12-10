@@ -10,14 +10,16 @@ blockchain. It only reads the blockchain to check who is who.
 
 | Part | What it does |
 |---|---|
-| Telegram login | Every request carries Telegram's signed login data. The server checks the signature with the bot token. |
-| Wallet sign-in | The user's wallet signs a one-time code (TON Connect "ton_proof"). The wallet's key comes from the blockchain, never from the user. No money moves. |
-| One chat per item, seller and buyer | The buyer opens a chat about an item. **The seller is worked out from the blockchain**: the item's owner, or the seller written in a genuine Twinseal listing. Nobody can choose who they chat with. |
+| Telegram login | Every request carries Telegram's signed login data in the `Authorization: tma …` header. The server checks the signature with the bot token. It is valid for `INIT_DATA_MAX_AGE` seconds (default 24 h). Nothing about a person is saved until they confirm a wallet. |
+| Wallet sign-in | The user's wallet signs a one-time code (TON Connect "ton_proof"). The code is tied to the Telegram account that asked for it, works once and expires after 15 minutes. The wallet's key comes from the blockchain, never from the user. No money moves. If a different Telegram account later confirms the same wallet, the wallet moves there and the old account gets a security notice from the bot. One Telegram account can confirm at most `MAX_WALLET_LINKS_PER_DAY` (3) different wallets a day. |
+| One chat per item, seller and buyer | The buyer opens a chat about an item. **The seller is worked out from the blockchain**: the item's owner, or the seller written in a genuine Twinseal listing. Nobody can choose who they chat with. New chats start only from an open Twinseal listing (as in the app), so nobody can message every owner of a username through the API; `CHAT_ANY_ITEM = "1"` allows any item. If the blockchain can't be reached, the answer is "try again" (503) and nothing is created. |
 | Only Telegram usernames and numbers | The item must be in an allowed collection, and the collection must confirm the item. |
 | Privacy | Only the two people in a chat can open it. Anyone else gets "Chat not found". |
 | Storage | Messages are encrypted with a server key before they are saved. **This is not end-to-end encryption**: whoever runs the server can technically read them. The app must say so. |
-| Tamper evidence | Each message is linked to the one before it (a hash chain). Changing or deleting a message shows up in the "verify" check. |
-| Safety | Block, unblock, report; limits (20 new chats a day, 15 messages a minute, 500 a day); links in messages are flagged so the app can warn. |
+| Tamper hint (not proof) | Each message is linked to the one before it (a hash chain). The "verify" check notices a message that was edited, taken out of the middle or moved by someone who did not also rebuild the chain. It can **not** notice that the newest messages were deleted, and anyone with write access to the database could rebuild the whole chain. So it is a hint, not proof. |
+| Safety | Block, unblock, report. A block covers the other person's wallet **and** their Telegram account, so a second wallet does not get around it. Limits: 20 new chats a day (per wallet and per Telegram account), 30 chat-open requests an hour, 15 messages a minute, 500 a day, 10 sign-in codes per 15 minutes, 20 reports a day. Limits are checked inside the database write itself, so many requests at once can't get past them. Control characters and text-direction tricks are removed from messages. Links and wallet addresses (also `.ton` names) are flagged, and under an address from the other person the app shows: "Never send GRAM straight to an address from chat. Only Start escrow protects your money." |
+| Reports | Saved in the `reports` table. If the **secret** `REPORTS_TO` holds the owner's Telegram user id, the bot tells the owner that a chat was reported (never the chat text). |
+| Logs | Cloudflare's automatic request logs are **off** (`invocation_logs = false`), because they record request headers, and the Telegram login data in them would let someone act as that person for up to a day. Error logs never contain the bot token. |
 | Kill switch | Set `CHAT_PAUSED` to `1` in the Cloudflare dashboard: nobody can start chats or send messages, and no alerts go out. Reading still works. Trades are not affected. |
 | Testers only (testing phase) | Add a **secret** `TESTERS` in the Cloudflare dashboard (Settings → Variables and Secrets) with a comma list of Telegram user ids. Then only those people can use chat; everyone else is turned away before anything about them is saved, and the app shows them no chat buttons at all. Delete the secret to open chat to everyone. It is a secret, not a `wrangler.toml` value, so a new build does not wipe it and the ids stay out of the public repo. |
 | Message alerts | When someone writes, @TwinsealBot (`BOT_USERNAME`) sends the other person a short note with an "Open chat" button. It never contains the message text. At most one per chat per person every `ALERT_GAP_MINUTES` (10). Each person can turn alerts off in the app (Chats); `ALERTS = "0"` turns them off for everyone. Telegram only delivers to people who have started the bot. |
@@ -50,7 +52,7 @@ Cloudflare builds it from GitHub, like the app (Workers & Pages → twinseal-cha
 
 ## API (for the app)
 
-All calls send the header `X-Init-Data` (Telegram's `initData`).
+All calls send the header `Authorization: tma <initData>` (Telegram's `initData`). The older `X-Init-Data` header still works.
 
 | Call | What |
 |---|---|
@@ -64,7 +66,7 @@ All calls send the header `X-Init-Data` (Telegram's `initData`).
 | `GET /api/chats/:id?after=N` | Messages after number N |
 | `POST /api/chats/:id/messages` `{text}` | Send a message (max 2000 characters) |
 | `POST /api/chats/:id/block`, `/unblock`, `/report` `{reason}` | Safety |
-| `GET /api/chats/:id/verify` | Check the hash chain |
+| `GET /api/chats/:id/verify?after=N&head=H` | Check the hash chain, 500 messages per call (continue with `count` and `head` from the last answer while `more` is true). 10 an hour. |
 
 ## Building
 

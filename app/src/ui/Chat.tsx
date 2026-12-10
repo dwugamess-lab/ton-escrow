@@ -6,7 +6,7 @@ import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
 import { BOT_USERNAME, CHAT_API, CHAIN_ID, EXPLORER } from '../config';
 import {
-    ChatClient, ChatDetail, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText,
+    ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText,
     chatLink, clock, mergeMessages, shortAddr,
     ChainItemLike, PROPOSAL_HOURS, TradeLite, cleanGram, formatProposal, gramText, latestProposal, parseProposal,
     timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent, ChatAccess, chatAccess,
@@ -50,9 +50,14 @@ export function chatApi(): ChatClient {
 }
 
 const SEEN_KEY = 'twinseal_chat_intro_v1';
+// Set once this device has confirmed a wallet for chat. Until then the app never contacts the chat
+// server in the background, so people who don't use chat send it nothing (security review, 11 Dec 2026).
+const LINKED_KEY = 'twinseal_chat_linked_v1';
+const markLinked = () => { try { localStorage.setItem(LINKED_KEY, '1'); } catch { /* storage unavailable */ } };
+const usedChatHere = () => { try { return localStorage.getItem(LINKED_KEY) === '1'; } catch { return false; } };
 
 // ---------- wallet sign-in for chat (TON Connect ton_proof) ----------
-export type ChatAuth = { state: 'checking' | 'out' | 'signing' | 'in' | 'off'; wallet: string | null; error: string };
+export type ChatAuth = { state: 'checking' | 'out' | 'signing' | 'in' | 'off'; wallet: string | null; error: string; moveAsked?: boolean };
 
 /**
  * Chat needs to know which wallet you are. Your wallet signs a one-time code (no
@@ -67,7 +72,8 @@ export function useChatAuth(me: string) {
         if (!inTelegram()) { setAuth({ state: 'out', wallet: null, error: 'Open Twinseal inside Telegram to use chat.' }); return; }
         try {
             const r = await chatApi().me();
-            setAuth({ state: r.wallet ? 'in' : 'out', wallet: r.wallet, error: '' });
+            if (r.wallet) markLinked();
+            setAuth({ state: r.wallet ? 'in' : 'out', wallet: r.wallet, error: '', moveAsked: !!r.moveAsked });
         } catch (e) { setAuth({ state: 'out', wallet: null, error: chatErrorText(e) }); }
     }, []);
     useEffect(() => { check(); }, [check]);
@@ -94,7 +100,8 @@ export function useChatAuth(me: string) {
             const tp = wallet?.connectItems?.tonProof;
             if (!tp || !('proof' in tp)) throw new Error('noproof');
             const r = await chatApi().link(wallet.account.address, tp.proof, wallet.account.chain ?? CHAIN_ID);
-            setAuth({ state: 'in', wallet: r.wallet, error: '' });
+            markLinked();
+            setAuth({ state: 'in', wallet: r.wallet, error: '', moveAsked: false });
         } catch (e: any) {
             const msg = e?.message === 'closed' ? 'Nothing was signed. The wallet list was closed.'
                 : e?.message === 'noproof' ? 'Your wallet connected but did not sign the chat code. Try again, or try another wallet app.'
@@ -139,7 +146,7 @@ export function BeforeYouChat({ onClose, onTerms }: { onClose: () => void; onTer
                 <div className="small muted">Four things to know. You'll see this once. Tap (i) to read it again.</div>
                 {point(1, 'good', "Chat can't move money.", 'Only your wallet can, after you check and sign.')}
                 {point(2, 'good', 'Staff never appear here.', 'We never ask you to send GRAM or sign anything outside the app. Anyone who does is a scammer.')}
-                {point(3, 'warn', 'Not end-to-end encrypted.', 'Only you and the other person see this chat in the app, but our server can technically access messages.')}
+                {point(3, 'warn', 'Not end-to-end encrypted.', 'Only you and the other person see this chat in the app. They see your wallet address, never your Telegram name. Our server can technically access messages.')}
                 {point(4, 'warn', 'Kept up to one year.', 'A chat with no new message for 30 days moves to Archived (still readable). It is deleted one year after its last message.')}
                 <button className="btn" onClick={onClose}>I understand</button>
                 <button className="link" onClick={onTerms}>Read the Privacy page</button>
@@ -159,14 +166,23 @@ export function useChatList(enabled: boolean) {
     const [chats, setChats] = useState<ChatSummary[]>([]);
     const [error, setError] = useState('');
     const [loaded, setLoaded] = useState(false);
+    // Someone who never confirmed a wallet for chat has no chats: don't keep asking the server
+    // (each ask sends their Telegram login data and costs a request). Opening Chats asks again.
+    const noWallet = useRef(false);
     const load = useCallback(async () => {
         if (!enabled) return;
-        try { setChats((await chatApi().list()).chats); setError(''); } catch (e) { setError(chatErrorText(e)); } finally { setLoaded(true); }
+        noWallet.current = false;
+        try { setChats((await chatApi().list()).chats); setError(''); } catch (e) {
+            if (e instanceof ChatError && e.code === 'no-wallet') { noWallet.current = true; setChats([]); setError(''); }
+            else setError(chatErrorText(e));
+        } finally { setLoaded(true); }
     }, [enabled]);
     useEffect(() => {
-        load();
         if (!enabled) return;
-        const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 20000);
+        // Background refresh (for the unread badge) only on a device that has used chat; the Chats
+        // screen still loads the list when someone opens it.
+        if (usedChatHere()) load();
+        const t = setInterval(() => { if (document.visibilityState === 'visible' && !noWallet.current && usedChatHere()) load(); }, 20000);
         return () => clearInterval(t);
     }, [load, enabled]);
     const unread = chats.reduce((n, c) => n + (c.unread ?? 0), 0);
@@ -201,6 +217,13 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
             <div className="safetyline small"><ShieldIcon /> Staff never ask you to send GRAM. Chat can't move money.</div>
             {!me && <p className="muted">Connect your wallet to see your chats.</p>}
             {me && !ready && <SignInCard auth={auth} sameWallet={sameWallet} onSignIn={signIn} me={me} />}
+            {ready && auth.moveAsked && (
+                <div className="warnc small stack" role="alert">
+                    <b>Another Telegram account asked to use your chat wallet.</b>
+                    <span>If that was not you, tap Confirm again now: it keeps your wallet and chats here. Never connect your wallet on a site you reached from a link.</span>
+                    <button className="btn" disabled={auth.state === 'signing'} onClick={signIn}>Confirm again</button>
+                </div>
+            )}
             {ready && list.error && <div className="warnc small" role="alert">{list.error} <button className="link" onClick={list.load}>Try again</button></div>}
             {ready && list.loaded && !list.chats.some((c) => !c.archived) && !list.error && (
                 <div className="card stack center">
@@ -218,6 +241,10 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
                 {archived.map(row)}
             </>}
             {ready && <AlertsToggle />}
+            {ready && auth.wallet && (
+                <div className="small muted center">Chat wallet {shortAddr(auth.wallet)} · <button className="link" disabled={auth.state === 'signing'} onClick={signIn}>Confirm again</button></div>
+            )}
+            {ready && auth.error && <div className="warnc small" role="alert">{auth.error}</div>}
             <button className="link" onClick={onTerms}>How chat works and what we keep</button>
         </div>
     );
@@ -363,7 +390,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         try {
             const r = await chatApi().send(id, t);
             if (!proposal) setText('');
-            const mine: ChatMessage = { id: r.id, seq: r.seq, mine: true, text: t, at: r.at, hasLink: r.hasLink };
+            const mine: ChatMessage = { id: r.id, seq: r.seq, mine: true, text: t, at: r.at, hasLink: r.hasLink, hasAddress: r.hasAddress };
             setChat((c) => (c ? { ...c, messages: mergeMessages(c.messages, [mine]) } : c));
             lastSeq.current = Math.max(lastSeq.current, r.seq);
             return true;
@@ -506,6 +533,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                         <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them')}>
                             <span className="btext">{m.text}</span>
                             <span className="btime">{clock(m.at)}{m.mine && chat.theyReadUpTo >= m.seq ? ' · read' : ''}</span>
+                            {m.hasAddress && !m.mine && <span className="linkwarn">Never send GRAM straight to an address from chat. Only Start escrow protects your money.</span>}
                             {m.hasLink && !m.mine && <span className="linkwarn">Careful with links. Never connect your wallet or sign on another site.</span>}
                         </div>
                         );

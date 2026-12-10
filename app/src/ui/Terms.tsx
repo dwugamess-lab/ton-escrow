@@ -6,10 +6,11 @@
 import { BETA_CAP_TEXT, BOT_USERNAME, NETWORK, APP_NAME, CHAT_API } from '../config';
 
 const CHAT = !!CHAT_API;
-const UPDATED = CHAT ? '10 December 2026' : '8 December 2026';
+const UPDATED = CHAT ? '11 December 2026' : '8 December 2026';
 /** Keep in step with ARCHIVE_DAYS and RETENTION_DAYS in chat-server/wrangler.toml. */
 const CHAT_ARCHIVE_DAYS = 30;
 const CHAT_KEEP_DAYS = 365;
+const CHAT_REPORT_DAYS = 180;
 const REPO = 'https://github.com/dwugamess-lab/ton-escrow';
 const REPORT_URL = `${REPO}/security/advisories/new`;
 const ISSUES_URL = `${REPO}/issues`;
@@ -95,18 +96,22 @@ export function TermsPage({ onBack }: { onBack: () => void }) {
                     <ul className="tlist">
                         <li>your Telegram user ID, and the wallet address you linked by signing a one-time code in your wallet (no transaction, no cost);</li>
                         <li>each chat: the item, the seller's and buyer's wallet addresses and times;</li>
-                        <li>your messages, what you have read, who you blocked, reports you sent, and whether you want message alerts.</li>
+                        <li>your messages, what you have read, who you blocked, reports you sent, and whether you want message alerts;</li>
+                        <li>if someone blocks you: that block, with your wallet and your Telegram user ID, so it still holds if you switch wallets;</li>
+                        <li>short-lived counters that limit spam (deleted within 2 days), and short-lived notes: whether a seller still holds the item (deleted within a day) and requests to move a wallet to another Telegram account (deleted within 8 days).</li>
                     </ul>
-                    <p><b>Only you and the other party can see a chat in the app. It is not end-to-end encrypted:</b> messages are encrypted on our server with our key, so our server can technically access them. We only look at a chat when someone reports it, or if the law requires it. Never share your recovery words in chat.</p>
-                    <p><b>How long we keep it:</b> a chat with no new message for {CHAT_ARCHIVE_DAYS} days is archived: it moves out of your chat list into Archived, and both of you can still read it. A chat and its messages are deleted automatically one year ({CHAT_KEEP_DAYS} days) after its last message. A chat someone reported is kept until we have handled the report; after that the same rule applies.</p>
+                    <p>To check it is you, the app sends Telegram's signed login data (your Telegram user ID, name and username) to the chat server, but only once you use chat. While chat is still being tested, the app also sends it when it opens, to ask whether you are a tester; nothing is saved for people who are not. The server keeps only the ID, and its request logs are switched off.</p>
+                    <p>If a wallet is already used for chat by another Telegram account, it moves to a new account only after 24 hours, and the first account is told by our bot and can stop it. This protects you if someone tricks your wallet into signing on a look-alike site.</p>
+                    <p><b>Only you and the other party can see a chat in the app.</b> The other person sees your wallet address, never your Telegram name, username or ID. <b>It is not end-to-end encrypted:</b> messages are encrypted on our server with our key, so our server can technically access them. We only look at a chat when someone reports it, or if the law requires it. Never share your recovery words in chat.</p>
+                    <p><b>How long we keep it:</b> a chat with no new message for {CHAT_ARCHIVE_DAYS} days is archived: it moves out of your chat list into Archived, and both of you can still read it. A chat and its messages are deleted automatically one year ({CHAT_KEEP_DAYS} days) after its last message. A chat someone reported is kept until we have handled the report, at most {CHAT_REPORT_DAYS} days after the report; after that the same rule applies. The link between your Telegram user ID and your wallet is deleted once it is more than a year old and none of your chats are left.</p>
                     <p><b>Message alerts:</b> {bot} can send you a short note when someone writes to you. It never contains the message itself. Turn alerts off any time under Chats.</p>
                     <p className="small muted2">Chat can never move GRAM or items, and nothing said in chat changes a trade. Prices and trades only count once they are on the blockchain and you sign in your wallet.</p>
                 </>}
-                <p><b>On your own device</b>, the app keeps two small settings in your browser storage: that you have seen the beta notice, and how you like the item list shown. Clearing the app's data removes them.</p>
-                <p><b>On the blockchain</b>, which is public and permanent: your wallet address, the items you trade, the prices and the times. Anyone can see these, and nobody can delete them. We do not link wallet addresses to Telegram accounts.</p>
+                <p><b>On your own device</b>, the app keeps {CHAT ? 'a few' : 'two'} small settings in your browser storage: that you have seen the beta notice, and how you like the item list shown{CHAT ? ', and, if you use chat, that you have seen the chat notice and confirmed a wallet for chat on this device' : ''}. Clearing the app's data removes them.</p>
+                <p><b>On the blockchain</b>, which is public and permanent: your wallet address, the items you trade, the prices and the times. Anyone can see these, and nobody can delete them. {CHAT ? 'Apart from the deal chat (only if you use it, see above), we do not link wallet addresses to Telegram accounts.' : 'We do not link wallet addresses to Telegram accounts.'}</p>
                 <p><b>Services the app talks to</b>, each with its own privacy policy:</p>
                 <ul className="tlist">
-                    <li>Telegram, which opens the app. The app does not send your Telegram name or ID anywhere.</li>
+                    <li>Telegram, which opens the app. {CHAT ? 'Apart from the deal chat (see above), the app does not send your Telegram name or ID anywhere.' : 'The app does not send your Telegram name or ID anywhere.'}</li>
                     <li>Your wallet app, through TON Connect, to show what you are asked to sign.</li>
                     <li>toncenter.com, which the app asks for blockchain data, including your wallet's items once you connect.</li>
                     <li>{HOST}, which hosts the app. Like any website host, it may keep standard access logs.</li>
