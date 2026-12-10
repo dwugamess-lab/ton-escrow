@@ -206,3 +206,11 @@ header { justify-content: space-between; margin-bottom: 8px; }
 .plusbtn { flex: none; }
 .sheet .chip:not(.on) { background: var(--card); }
 .chip.on .muted { color: inherit; opacity: .8; }
+
+/* Deal chat: ownership safety stop and chain status line (item 23) */
+.stopcard { margin-top: 8px; border-radius: 16px; background: #3a1e22; border: 1px solid #b5484f; color: #f2d7d9; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.stoptitle { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 15px; color: #ffb3b8; }
+.stopcard .muted2 { color: #c4ced8; }
+@media (prefers-color-scheme: light) { .stopcard { background: #fdecee; border-color: #d9737a; color: #5a1a20; } .stoptitle { color: #a3242d; } .stopcard .muted2 { color: #5a3a3e; } }
+.chainstatus { padding: 6px 2px 0; font-size: 12px; }
+.escrowbar .link { padding: 0; }

@@ -9,8 +9,11 @@ import {
     ChatClient, ChatDetail, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText,
     chatLink, clock, mergeMessages, shortAddr,
     ChainItemLike, PROPOSAL_HOURS, TradeLite, cleanGram, formatProposal, gramText, latestProposal, parseProposal,
-    timeLeft, tradeFromChain, tradesForChat,
+    timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent,
 } from '../chatCore';
+import { nftData } from '../chain';
+
+const OWNER_CHECK_MS = 30_000;
 import { Monogram, nameOf, useNames } from './common';
 import { inTelegram } from '../tg';
 
@@ -230,9 +233,11 @@ function niceGram(nano: bigint): string {
     return gramText(((nano + step / 2n) / step) * step);
 }
 
-export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow }: {
+export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, onStale }: {
     me: string; target: Target; onBack: () => void; onTerms: () => void;
     items?: ChainItemLike[]; onStartEscrow?: (s: StartEscrow) => void;
+    /** Ask the app to re-read the market, e.g. the item moved into a trade we haven't seen yet. */
+    onStale?: () => void;
 }) {
     const { auth, sameWallet, signIn } = useChatAuth(me);
     const ready = auth.state === 'in' && (sameWallet || !me);
@@ -318,15 +323,41 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow }
     const left = Math.max(0, MAX_MESSAGE - text.length);
 
     // Cards from the blockchain: this item's Twinseal trades between exactly these two people.
-    const trades = useMemo(() => {
-        if (!chat || !items || !me) return [];
+    const pair = useMemo(() => {
+        if (!chat || !me) return null;
         try {
             const mine = Address.parse(me).toRawString();
             const other = Address.parse(chat.other).toRawString();
-            const key = { nft: Address.parse(chat.item).toRawString(), seller: chat.role === 'seller' ? mine : other, buyer: chat.role === 'buyer' ? mine : other };
-            return tradesForChat(key, items.map((i) => tradeFromChain(i))).slice(0, 3);
-        } catch { return []; }
-    }, [chat?.item, chat?.other, chat?.role, items, me]);
+            return { nft: Address.parse(chat.item).toRawString(), seller: chat.role === 'seller' ? mine : other, buyer: chat.role === 'buyer' ? mine : other };
+        } catch { return null; }
+    }, [chat?.item, chat?.other, chat?.role, me]);
+    // Every verified Twinseal trade on this item (any people): needed to tell "in the seller's own listing" from "gone".
+    const itemTrades = useMemo(() => (pair && items ? items.map((i) => tradeFromChain(i)).filter((t) => t.nft === pair.nft) : []), [pair, items]);
+    const trades = useMemo(() => (pair ? tradesForChat(pair, itemTrades).slice(0, 3) : []), [pair, itemTrades]);
+    const lastEvent = lastChainEvent(trades);
+
+    // Ownership safety stop: read the item's current owner from the NFT itself, now and every 30 s.
+    const [owner, setOwner] = useState<{ raw: string | null; at: number } | undefined>(undefined);
+    const [checkNo, setCheckNo] = useState(0);
+    useEffect(() => {
+        if (!chat?.item) return;
+        let live = true;
+        const run = async () => {
+            if (document.visibilityState !== 'visible') return;
+            const info = await nftData(Address.parse(chat.item)).catch(() => null);
+            if (live) setOwner({ raw: info ? info.owner.toRawString() : null, at: Math.floor(Date.now() / 1000) });
+        };
+        run();
+        const t = setInterval(run, OWNER_CHECK_MS);
+        return () => { live = false; clearInterval(t); };
+    }, [chat?.item, checkNo]);
+    const hold: Holding = pair ? holding(owner === undefined ? undefined : owner.raw, pair, itemTrades) : { state: 'checking' };
+    const [why, setWhy] = useState(false);
+    // The item may have just gone into a brand-new Twinseal listing the app hasn't read yet: re-read once per new owner.
+    const staleAsked = useRef('');
+    useEffect(() => {
+        if (hold.state === 'stopped' && owner?.raw && staleAsked.current !== owner.raw) { staleAsked.current = owner.raw; onStale?.(); }
+    }, [hold.state, owner?.raw]);
     const listing = trades.find((t) => t.kind === 'listing' && t.open);
     const offerNow = latestProposal(chat?.messages ?? []);
 
@@ -349,7 +380,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow }
         if (await send(formatProposal(g, pHours))) setProposing(false);
     };
     const startEscrow = () => {
-        if (!chat || !offerNow || !onStartEscrow || !role) return;
+        if (!chat || !offerNow || !onStartEscrow || !role || hold.state !== 'ok') return;
         onStartEscrow({ role, nft: Address.parse(chat.item), other: Address.parse(chat.other), gram: offerNow.gram });
     };
     return (
@@ -372,6 +403,24 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow }
                 </div>
             )}
             <div className="safetyline small"><ShieldIcon /> Staff never ask you to send GRAM. Chat can't move money.</div>
+            {chat && hold.state === 'stopped' && (
+                <div className="stopcard" role="alert">
+                    <div className="stoptitle"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8 8l8 8" /></svg>
+                        {hold.why === 'other-deal'
+                            ? (role === 'buyer' ? `Stopped: the seller locked ${itemName} in a deal with someone else` : `Stopped: ${itemName} is locked in your deal with someone else`)
+                            : (role === 'buyer' ? `Stopped: the seller no longer holds ${itemName}` : `Stopped: ${itemName} is no longer in your wallet`)}</div>
+                    <div className="small">{role === 'buyer'
+                        ? `The blockchain shows it is no longer with the seller (checked ${owner ? clock(owner.at) : 'just now'}). Start escrow is off, so you don't lock GRAM for an item they can't deliver.`
+                        : `The blockchain shows it is no longer with you (checked ${owner ? clock(owner.at) : 'just now'}). Start escrow is off. If the item comes back to this wallet, it turns on again by itself.`}</div>
+                    {role === 'buyer' && <div className="small muted2">Nothing was taken from you. If the seller says "just pay me directly", don't.</div>}
+                </div>
+            )}
+            {chat && (
+                <div className="chainstatus small muted" aria-live="polite">
+                    {lastEvent ? <>Last confirmed blockchain event: {lastEvent.text} (created {clock(lastEvent.at)})</> : 'No Twinseal trade on the blockchain yet between you two for this item.'}
+                    {owner && <> · item checked {clock(owner.at)}</>}
+                </div>
+            )}
 
             {!ready ? (
                 <div className="chatbody"><SignInCard auth={auth} sameWallet={sameWallet} onSignIn={signIn} me={me} />{!me && <p className="muted">Connect your wallet first (top right).</p>}</div>
@@ -402,14 +451,25 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow }
                 ) : chat.blockedByMe ? (
                     <div className="chatbar small muted center">You blocked this person. <button className="link" onClick={() => act('unblock')}>Unblock</button></div>
                 ) : (<>
-                    {offerNow && onStartEscrow && (
+                    {offerNow && onStartEscrow && (hold.state === 'ok' ? (
                         <div className="escrowbar">
                             <button className="btn" onClick={startEscrow}>Start escrow at {offerNow.gram} GRAM</button>
                             <div className="small muted center">{role === 'buyer'
                                 ? 'Opens the offer form, filled in. You confirm in your wallet.'
                                 : 'Opens the private deal form, filled in. You confirm in your wallet.'}</div>
                         </div>
-                    )}
+                    ) : hold.state === 'stopped' ? (
+                        <div className="escrowbar">
+                            <button className="btn" disabled>Start escrow is off</button>
+                            <div className="small muted center"><button className="link" aria-expanded={why} onClick={() => setWhy(!why)}>Why did this stop?</button> · <button className="link" onClick={() => setReporting(true)}>Report {role === 'buyer' ? 'seller' : 'buyer'}</button></div>
+                            {why && <div className="small muted2">Before a trade starts, Twinseal checks on the blockchain that the seller still holds the item: in their wallet, in their own Twinseal listing, or in a private deal with you. Right now it is somewhere else. Chat messages can't change this check.</div>}
+                        </div>
+                    ) : (
+                        <div className="escrowbar">
+                            <button className="btn" disabled>{hold.state === 'checking' ? 'Checking who holds the item…' : 'Start escrow is waiting'}</button>
+                            {hold.state === 'unknown' && <div className="small muted center">Couldn't read the blockchain just now. <button className="link" onClick={() => setCheckNo((n) => n + 1)}>Check again</button></div>}
+                        </div>
+                    ))}
                     <form className="chatbar" onSubmit={(e) => { e.preventDefault(); send(); }}>
                         <button type="button" className="iconbtn plusbtn" aria-label="Suggest a price" onClick={openPropose}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
                         <label className="sr" htmlFor="chatmsg">Message</label>

@@ -1,7 +1,7 @@
 // Item 22: chat cards come from the blockchain, proposals are only talk, and "Start escrow" prefills.
 import { Address, toNano } from '@ton/core';
 import {
-    ChainItemLike, ChatMessage, cleanGram, escrowPrefill, formatProposal, gramText, latestProposal, parseProposal,
+    ChainItemLike, ChatMessage, cleanGram, escrowPrefill, holding, lastChainEvent, formatProposal, gramText, latestProposal, parseProposal,
     timeLeft, tradeFromChain, tradesForChat,
 } from '../app/src/chatCore';
 
@@ -113,5 +113,43 @@ describe('Start escrow prefill', () => {
         const p = parseProposal(formatProposal(typed, 6))!;
         const filled = escrowPrefill('buyer', p.gram, item, other).price;
         expect(toNano(filled)).toBe(12_500_000_000n);
+    });
+});
+
+describe('item 23: ownership safety stop', () => {
+    const LISTING = a(10), DEAL = a(12);
+    const trades = (list: ChainItemLike[]) => list.map((i) => tradeFromChain(i, NOW));
+    it('still checking, or the chain could not be read: never "ok"', () => {
+        expect(holding(undefined, key, [])).toEqual({ state: 'checking' });
+        expect(holding(null, key, [])).toEqual({ state: 'unknown' });
+    });
+    it('in the seller\'s wallet: ok', () => {
+        expect(holding(SELLER.toRawString(), key, [])).toEqual({ state: 'ok', where: 'wallet' });
+    });
+    it('in the seller\'s own open listing: ok', () => {
+        expect(holding(LISTING.toRawString(), key, trades([sale({ addr: LISTING })]))).toEqual({ state: 'ok', where: 'listing' });
+    });
+    it('in someone else\'s listing, or a closed listing: stopped', () => {
+        expect(holding(LISTING.toRawString(), key, trades([sale({ addr: LISTING, seller: STRANGER })]))).toEqual({ state: 'stopped', why: 'moved' });
+        expect(holding(LISTING.toRawString(), key, trades([sale({ addr: LISTING, closed: true })]))).toEqual({ state: 'stopped', why: 'moved' });
+    });
+    it('locked in a deal with this buyer: ok; with another buyer: stopped', () => {
+        expect(holding(DEAL.toRawString(), key, trades([deal({ dep: true })]))).toEqual({ state: 'ok', where: 'deal' });
+        expect(holding(DEAL.toRawString(), key, trades([deal({ dep: true, buyer: STRANGER })]))).toEqual({ state: 'stopped', why: 'other-deal' });
+    });
+    it('in another wallet (sold or sent away): stopped', () => {
+        expect(holding(STRANGER.toRawString(), key, [])).toEqual({ state: 'stopped', why: 'moved' });
+        expect(holding(BUYER.toRawString(), key, [])).toEqual({ state: 'stopped', why: 'moved' });
+    });
+    it('a trade for a different item at that address does not count', () => {
+        expect(holding(LISTING.toRawString(), key, trades([sale({ addr: LISTING, nft: OTHER_NFT })]))).toEqual({ state: 'stopped', why: 'moved' });
+    });
+});
+
+describe('item 23: last confirmed blockchain event', () => {
+    it('none yet', () => expect(lastChainEvent([])).toBeNull());
+    it('the newest verified trade, with its price and stage from the contract', () => {
+        const t = [tradeFromChain(sale({ at: 100 }), NOW), tradeFromChain(deal({ dep: true }), NOW)];
+        expect(lastChainEvent(t)).toEqual({ text: 'Private deal at 400 GRAM, item locked, waiting for payment', at: 300 });
     });
 });
