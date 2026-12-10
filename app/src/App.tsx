@@ -401,11 +401,11 @@ function Main() {
     } else if (overlay?.kind === 'chat') {
         const here = overlay;
         body = <ChatScreen key={overlay.id} me={me} target={{ kind: 'id', id: overlay.id }} onBack={() => { setOverlay({ kind: 'chats' }); chats.load(); }} onTerms={openTerms}
-            items={items} onStartEscrow={(x) => startEscrow(x, here)} />;
+            items={items} onStartEscrow={(x) => startEscrow(x, here)} onStale={reload} />;
     } else if (overlay?.kind === 'chatItem') {
         const here = overlay;
         body = <ChatScreen key={overlay.nft.toString()} me={me} target={{ kind: 'item', item: overlay.nft }} onBack={() => setOverlay({ kind: 'item', item: overlay.from })} onTerms={openTerms}
-            items={items} onStartEscrow={(x) => startEscrow(x, here)} />;
+            items={items} onStartEscrow={(x) => startEscrow(x, here)} onStale={reload} />;
     } else if (overlay?.kind === 'record') {
         body = <RecordPage rec={rec} names={names} updated={updated} onBack={() => setOverlay(null)} />;
     } else if (overlay?.kind === 'terms') {

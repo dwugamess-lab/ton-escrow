@@ -168,7 +168,8 @@
       "id": 23,
       "task": "Deal chat chain status: 'Last confirmed blockchain event' line from verified chain data only (reuse chain.ts), and the ownership safety stop (if the item changes owner, 'Start escrow' turns off)",
       "test": "New tests for the status line and the safety stop; app builds; npm test passes",
-      "done": false
+      "done": true,
+      "note": "Dec 10: chat reads the item's current owner from the NFT itself (chain.ts nftData) on open and every 30 s. The seller still holds it if it is in their wallet, their own open Twinseal listing, or an open private deal with this buyer; otherwise a red 'Stopped' card shows and Start escrow turns off (Why did this stop? + Report), and the app re-reads the market once in case it is a brand-new listing. While checking or if the chain can't be read, Start escrow waits (Check again). Status line: 'Last confirmed blockchain event' from verified trades only, plus the time the item was checked. 9 new tests in tests/ChatCards.spec.ts; npm test 156 pass; app builds."
     },
     {
       "id": 24,

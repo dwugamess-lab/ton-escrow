@@ -203,3 +203,38 @@ export function escrowPrefill(role: 'buyer' | 'seller', gram: string, item: stri
     { form: 'offer'; item: string; price: string } | { form: 'private'; item: string; buyer: string; price: string } {
     return role === 'buyer' ? { form: 'offer', item, price: gram } : { form: 'private', item, buyer: other, price: gram };
 }
+
+// ---------- ownership safety stop and the chain status line (item 23) ----------
+export type Holding =
+    | { state: 'checking' }
+    | { state: 'unknown' }                                   // the blockchain could not be read just now
+    | { state: 'ok'; where: 'wallet' | 'listing' | 'deal' }  // the seller still holds it (maybe locked in their own Twinseal trade)
+    | { state: 'stopped'; why: 'moved' | 'other-deal' };
+
+/**
+ * Does the chat's seller still hold the item? Only the item's current owner (read from the NFT
+ * itself) and verified Twinseal trades count. If it sits in the seller's own open listing, or in an
+ * open private deal between exactly these two people, it still counts as theirs. Anything else
+ * turns "Start escrow" off, so nobody locks GRAM for an item the other side can't deliver.
+ */
+export function holding(owner: string | null | undefined, chat: { nft: string; seller: string; buyer: string }, trades: TradeLite[]): Holding {
+    if (owner === undefined) return { state: 'checking' };
+    if (owner === null) return { state: 'unknown' };
+    if (owner === chat.seller) return { state: 'ok', where: 'wallet' };
+    const t = trades.find((x) => x.address === owner && x.nft === chat.nft && x.open);
+    if (t?.kind === 'listing' && t.seller === chat.seller) return { state: 'ok', where: 'listing' };
+    if (t?.kind === 'deal' && t.seller === chat.seller) {
+        return t.buyer === chat.buyer ? { state: 'ok', where: 'deal' } : { state: 'stopped', why: 'other-deal' };
+    }
+    return { state: 'stopped', why: 'moved' };
+}
+
+const EVENT_WORD: Record<TradeLite['kind'], string> = { listing: 'Listing', offer: 'Offer', deal: 'Private deal' };
+
+/** "Last confirmed blockchain event" for this chat, from verified trades only (never from chat text). */
+export function lastChainEvent(trades: TradeLite[]): { text: string; at: number } | null {
+    const newest = [...trades].sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (!newest) return null;
+    return { text: `${EVENT_WORD[newest.kind]} at ${gramText(newest.priceNano)} GRAM, ${newest.stage.toLowerCase()}`, at: newest.createdAt };
+}
+
