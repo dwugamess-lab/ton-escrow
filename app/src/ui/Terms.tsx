@@ -1,9 +1,15 @@
 // Terms & Privacy screen. Plain words, and only what is true of this build:
 // no server, no accounts, no analytics. Keep it in step with the code: if the app
 // starts storing or sending anything new, say so here and change UPDATED.
-import { BETA_CAP_TEXT, BOT_USERNAME, NETWORK, APP_NAME } from '../config';
+// The deal chat (item 24) is the one exception: when it is switched on (VITE_CHAT_API),
+// this page describes its server and what it keeps.
+import { BETA_CAP_TEXT, BOT_USERNAME, NETWORK, APP_NAME, CHAT_API } from '../config';
 
-const UPDATED = '8 December 2026';
+const CHAT = !!CHAT_API;
+const UPDATED = CHAT ? '10 December 2026' : '8 December 2026';
+/** Keep in step with ARCHIVE_DAYS and RETENTION_DAYS in chat-server/wrangler.toml. */
+const CHAT_ARCHIVE_DAYS = 30;
+const CHAT_KEEP_DAYS = 365;
 const REPO = 'https://github.com/dwugamess-lab/ton-escrow';
 const REPORT_URL = `${REPO}/security/advisories/new`;
 const ISSUES_URL = `${REPO}/issues`;
@@ -30,7 +36,9 @@ export function TermsPage({ onBack }: { onBack: () => void }) {
                 <b>The short version</b>
                 <ul className="tlist">
                     <li>{APP_NAME} never holds your item or your GRAM. Each trade is its own smart contract.</li>
-                    <li>We have no accounts, no database and no tracking. We store nothing about you.</li>
+                    {CHAT
+                        ? <li>We have no accounts and no tracking. The only thing we store is the optional deal chat: who is in each chat and the messages (see 5).</li>
+                        : <li>We have no accounts, no database and no tracking. We store nothing about you.</li>}
                     <li>Everything you do on the blockchain is public and permanent.</li>
                     <li>This is a beta that has <b>not been professionally audited</b>. Use small amounts.</li>
                 </ul>
@@ -79,7 +87,21 @@ export function TermsPage({ onBack }: { onBack: () => void }) {
             </Section>
 
             <Section id="t-privacy" title="5. Privacy: what is (and is not) stored">
-                <p><b>{APP_NAME} stores nothing about you.</b> There is no sign-up, no server of ours, no database, no cookies and no analytics. The app's security settings block outside scripts, so no tracker can run in it.</p>
+                {CHAT
+                    ? <p><b>Apart from the deal chat below, {APP_NAME} stores nothing about you.</b> There is no sign-up, no cookies and no analytics. The app's security settings block outside scripts, so no tracker can run in it.</p>
+                    : <p><b>{APP_NAME} stores nothing about you.</b> There is no sign-up, no server of ours, no database, no cookies and no analytics. The app's security settings block outside scripts, so no tracker can run in it.</p>}
+                {CHAT && <>
+                    <p id="t-chat"><b>Deal chat (only if you use it).</b> Chat lets the buyer and seller of one item talk inside {APP_NAME}. It runs on our chat server at Cloudflare (Workers and D1 database). When you use it, the server stores:</p>
+                    <ul className="tlist">
+                        <li>your Telegram user ID, and the wallet address you linked by signing a one-time code in your wallet (no transaction, no cost);</li>
+                        <li>each chat: the item, the seller's and buyer's wallet addresses and times;</li>
+                        <li>your messages, what you have read, who you blocked, reports you sent, and whether you want message alerts.</li>
+                    </ul>
+                    <p><b>Only you and the other party can see a chat in the app. It is not end-to-end encrypted:</b> messages are encrypted on our server with our key, so our server can technically access them. We only look at a chat when someone reports it, or if the law requires it. Never share your recovery words in chat.</p>
+                    <p><b>How long we keep it:</b> a chat with no new message for {CHAT_ARCHIVE_DAYS} days is archived: it moves out of your chat list into Archived, and both of you can still read it. A chat and its messages are deleted automatically one year ({CHAT_KEEP_DAYS} days) after its last message, so always at least 90 days after any trade agreed in it has closed. A chat someone reported is kept until we have handled the report; after that the same rule applies.</p>
+                    <p><b>Message alerts:</b> {bot} can send you a short note when someone writes to you. It never contains the message itself. Turn alerts off any time under Chats.</p>
+                    <p className="small muted2">Chat can never move GRAM or items, and nothing said in chat changes a trade. Prices and trades only count once they are on the blockchain and you sign in your wallet.</p>
+                </>}
                 <p><b>On your own device</b>, the app keeps two small settings in your browser storage: that you have seen the beta notice, and how you like the item list shown. Clearing the app's data removes them.</p>
                 <p><b>On the blockchain</b>, which is public and permanent: your wallet address, the items you trade, the prices and the times. Anyone can see these, and nobody can delete them. We do not link wallet addresses to Telegram accounts.</p>
                 <p><b>Services the app talks to</b>, each with its own privacy policy:</p>
@@ -89,6 +111,7 @@ export function TermsPage({ onBack }: { onBack: () => void }) {
                     <li>toncenter.com, which the app asks for blockchain data, including your wallet's items once you connect.</li>
                     <li>{HOST}, which hosts the app. Like any website host, it may keep standard access logs.</li>
                     <li>tonviewer.com, only if you tap a link to it.</li>
+                    {CHAT && <li>Cloudflare, which runs the chat server, and Telegram, which delivers message alerts.</li>}
                 </ul>
                 <p className="small muted2">These services can see your internet address (IP), as any website can.</p>
             </Section>

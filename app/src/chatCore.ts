@@ -12,6 +12,7 @@ export interface ChatSummary {
     lastAt: number;
     unread?: number;
     preview?: string;
+    archived?: boolean;  // no new message for 30 days: shown under "Archived", still readable
 }
 export interface ChatMessage { id: string; seq: number; mine: boolean; text: string; at: number; hasLink: boolean }
 export interface ChatDetail extends ChatSummary { messages: ChatMessage[]; theyReadUpTo: number; blockedByMe: boolean; paused: boolean }
@@ -54,7 +55,8 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
     }
     return {
         health: () => call<{ ok: boolean; paused: boolean; network: string }>('GET', '/health'),
-        me: () => call<{ wallet: string | null; network: string; paused: boolean }>('GET', '/api/me'),
+        me: () => call<{ wallet: string | null; network: string; paused: boolean; alerts?: boolean }>('GET', '/api/me'),
+        setAlerts: (alerts: boolean) => call<{ alerts: boolean }>('POST', '/api/settings', { alerts }),
         proofPayload: () => call<{ payload: string }>('GET', '/api/proof/payload'),
         link: (address: string, proof: TonProofItem, network?: string) => call<{ wallet: string }>('POST', '/api/wallet/link', { address, proof, network }),
         open: (item: string) => call<ChatSummary>('POST', '/api/chats', { item }),

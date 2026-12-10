@@ -67,3 +67,16 @@ CREATE TABLE IF NOT EXISTS reports (
   reason     TEXT,
   created_at INTEGER NOT NULL
 );
+
+-- Item 24: "new message" alerts from the bot. One row per Telegram user who changed the setting.
+CREATE TABLE IF NOT EXISTS settings (
+  tg_id  INTEGER PRIMARY KEY,
+  alerts INTEGER NOT NULL DEFAULT 1   -- 1 = send "new message" alerts, 0 = don't
+);
+-- When each person was last alerted about each chat (so a busy chat sends one alert, not fifty).
+CREATE TABLE IF NOT EXISTS alerts (
+  chat_id TEXT NOT NULL,
+  wallet  TEXT NOT NULL,
+  last_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, wallet)
+);

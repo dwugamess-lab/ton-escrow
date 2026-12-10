@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
-import { BOT_USERNAME, CHAT_API, CHAIN_ID } from '../config';
+import { BOT_USERNAME, CHAT_API, CHAIN_ID, EXPLORER } from '../config';
 import {
     ChatClient, ChatDetail, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText,
     chatLink, clock, mergeMessages, shortAddr,
@@ -157,6 +157,22 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
     useEffect(() => { if (ready) list.load(); }, [ready]);
     const nfts = useMemo(() => list.chats.map((c) => Address.parse(c.item)), [list.chats.map((c) => c.id).join(',')]);
     const names = useNames(nfts);
+    const [showArchived, setShowArchived] = useState(false);
+    const archived = list.chats.filter((c) => c.archived);
+    const row = (c: ChatSummary) => {
+        const n = nameOf(names, Address.parse(c.item));
+        return (
+            <button key={c.id} className={'card chatrow' + (c.archived ? ' archived' : '')} onClick={() => onOpen(c.id)}>
+                <Monogram name={n} size={40} />
+                <span className="grow left">
+                    <span className="row"><b className="ellipsis">{n}</b><span className="small muted">{c.lastAt ? clock(c.lastAt) : ''}</span></span>
+                    <span className="row"><span className="small muted2 ellipsis">{c.preview || 'No messages yet'}</span>
+                        {(c.unread ?? 0) > 0 && <span className="badgecount static" aria-label={`${c.unread} unread`}>{c.unread}</span>}</span>
+                    <span className={'pill ' + (c.role === 'buyer' ? 'blue' : 'green')}>{c.role === 'buyer' ? 'Buying' : 'Selling'}</span>
+                </span>
+            </button>
+        );
+    };
     return (
         <div className="stack">
             <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Chats</div>
@@ -164,34 +180,59 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
             {!me && <p className="muted">Connect your wallet to see your chats.</p>}
             {me && !ready && <SignInCard auth={auth} sameWallet={sameWallet} onSignIn={signIn} me={me} />}
             {ready && list.error && <div className="warnc small" role="alert">{list.error} <button className="link" onClick={list.load}>Try again</button></div>}
-            {ready && list.loaded && !list.chats.length && !list.error && (
+            {ready && list.loaded && !list.chats.some((c) => !c.archived) && !list.error && (
                 <div className="card stack center">
-                    <b>No chats yet</b>
+                    <b>{archived.length ? 'No recent chats' : 'No chats yet'}</b>
                     <div className="small muted2">Open a listing in the Market and tap "Message seller" to ask a question or agree a price. Sellers see your chat once you write.</div>
                 </div>
             )}
-            {ready && list.chats.map((c) => {
-                const n = nameOf(names, Address.parse(c.item));
-                return (
-                    <button key={c.id} className="card chatrow" onClick={() => onOpen(c.id)}>
-                        <Monogram name={n} size={40} />
-                        <span className="grow left">
-                            <span className="row"><b className="ellipsis">{n}</b><span className="small muted">{c.lastAt ? clock(c.lastAt) : ''}</span></span>
-                            <span className="row"><span className="small muted2 ellipsis">{c.preview || 'No messages yet'}</span>
-                                {(c.unread ?? 0) > 0 && <span className="badgecount static" aria-label={`${c.unread} unread`}>{c.unread}</span>}</span>
-                            <span className={'pill ' + (c.role === 'buyer' ? 'blue' : 'green')}>{c.role === 'buyer' ? 'Buying' : 'Selling'}</span>
-                        </span>
-                    </button>
-                );
-            })}
+            {ready && list.chats.filter((c) => !c.archived).map(row)}
+            {ready && archived.length > 0 && (
+                <button className="link left" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
+                    {showArchived ? 'Hide archived chats' : `Archived chats (${archived.length})`}</button>
+            )}
+            {ready && showArchived && <>
+                <div className="small muted">Chats with no new message for 30 days. You can still read them; a new message brings a chat back.</div>
+                {archived.map(row)}
+            </>}
+            {ready && <AlertsToggle />}
             <button className="link" onClick={onTerms}>How chat works and what we keep</button>
+        </div>
+    );
+}
+
+/** "New message" alerts from the bot: on by default, one switch to turn them off. */
+function AlertsToggle() {
+    const [on, setOn] = useState<boolean | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState('');
+    useEffect(() => { chatApi().me().then((r) => setOn(r.alerts !== false)).catch(() => setOn(null)); }, []);
+    if (on === null) return null;
+    const flip = async () => {
+        setBusy(true); setErr('');
+        try { setOn((await chatApi().setAlerts(!on)).alerts); } catch (e) { setErr(chatErrorText(e)); } finally { setBusy(false); }
+    };
+    return (
+        <div className="card stack">
+            <label className="row left alertrow">
+                <span className="grow"><b>Message alerts</b><span className="small muted2 block">{BOT_USERNAME ? `@${BOT_USERNAME}` : 'The bot'} tells you when someone writes. Alerts never show the message itself.</span></span>
+                <input type="checkbox" role="switch" className="switch" checked={on} disabled={busy} onChange={flip} aria-label="Message alerts" />
+            </label>
+            {err && <div className="warnc small">{err}</div>}
         </div>
     );
 }
 
 // ---------- one chat ----------
 function ShieldIcon() {
-    return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" /></svg>;
+    return <i className="shieldtile" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l7.5 2.8v6c0 4.7-3.2 7.8-7.5 9.2-4.3-1.4-7.5-4.5-7.5-9.2v-6z" /><path d="M9 12l2 2 4-4" /></svg></i>;
+}
+function LockIcon() {
+    return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>;
+}
+/** Corner brackets: only On-chain cards get them, so a real trade never looks like chat. */
+function Brackets() {
+    return <svg className="brk" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke"><path d="M0 16V0h6" vectorEffect="non-scaling-stroke" /><path d="M94 0h6v16" vectorEffect="non-scaling-stroke" /><path d="M100 84v16h-6" vectorEffect="non-scaling-stroke" /><path d="M6 100H0V84" vectorEffect="non-scaling-stroke" /></g></svg>;
 }
 
 type Target = { kind: 'id'; id: string } | { kind: 'item'; item: Address };
@@ -206,9 +247,12 @@ const PRICE_WORD: Record<TradeLite['kind'], string> = { listing: 'asking price',
 function ChainCard({ t }: { t: TradeLite }) {
     return (
         <div className={'chaincard' + (t.open ? '' : ' past')}>
-            <div className="chainlabel">From the blockchain · {KIND_WORD[t.kind]}</div>
-            <div className="row left nowrap"><b className="chainprice">{gramText(t.priceNano)} GRAM</b><span className="small muted">{PRICE_WORD[t.kind]}</span></div>
-            <div className="small muted2">{t.stage}{t.open && t.expiry ? ` · ${timeLeft(t.expiry)}` : ''}</div>
+            <Brackets />
+            <div className="chainlabel"><span className="seal" aria-hidden="true" />On-chain · {KIND_WORD[t.kind]}
+                <a className="ref" href={`${EXPLORER}/${Address.parseRaw(t.address).toString()}`} target="_blank" rel="noreferrer" aria-label="View this trade contract on Tonviewer">
+                    {shortAddr(Address.parseRaw(t.address).toString())}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 16L16 8M9 8h7v7" /></svg></a></div>
+            <div className="amt"><b>{gramText(t.priceNano)}</b><span>GRAM</span><em>{PRICE_WORD[t.kind]}</em></div>
+            <div className="meta">{t.stage}{t.open && t.expiry ? ` · ${timeLeft(t.expiry)}` : ''}</div>
         </div>
     );
 }
@@ -220,9 +264,9 @@ function ProposalCard({ m, role, gram, hours }: { m: ChatMessage; role: 'buyer' 
     const left = timeLeft(ends);
     return (
         <div className={'proposal ' + (m.mine ? 'me' : 'them') + (left === 'expired' ? ' past' : '')}>
-            <div className="chainlabel">Proposal · just talk, nothing locked</div>
-            <div><b>{who} {gram} GRAM</b></div>
-            <div className="small muted2">{left === 'expired' ? 'This proposal has expired' : `Valid ${hours}h · ${left}`} · {clock(m.at)}</div>
+            <div className="chainlabel talk"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true"><path d="M4.5 5.5h15v10h-9l-6 4z" /></svg>Just talk · nothing locked</div>
+            <div className="pv">{who} {gram} <span>GRAM</span></div>
+            <div className="small muted">{left === 'expired' ? 'This proposal has expired' : `Valid ${hours}h · ${left}`} · {clock(m.at)}</div>
         </div>
     );
 }
@@ -430,7 +474,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 <div className="chatbody"><p className="muted">Opening chat…</p></div>
             ) : (<>
                 <div className="chatfeed" ref={feed} aria-live="polite">
-                    <div className="sysline">Messages are just words. Prices and trades only count once they are on the blockchain and you sign in your wallet.</div>
+                    <div className="sysline">Messages are just words. Only On-chain cards are real, and nothing moves until you sign in your wallet.</div>
                     {trades.map((t) => <ChainCard key={t.address} t={t} />)}
                     {!chat.messages.length && <div className="sysline">{role === 'buyer' ? 'Say hello, ask a question, or suggest a price. The seller sees this chat once you write.' : 'No messages yet.'}</div>}
                     {chat.messages.map((m) => {
@@ -453,7 +497,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 ) : (<>
                     {offerNow && onStartEscrow && (hold.state === 'ok' ? (
                         <div className="escrowbar">
-                            <button className="btn" onClick={startEscrow}>Start escrow at {offerNow.gram} GRAM</button>
+                            <button className="btn lockbtn" onClick={startEscrow}><LockIcon />Start escrow at {offerNow.gram} GRAM</button>
                             <div className="small muted center">{role === 'buyer'
                                 ? 'Opens the offer form, filled in. You confirm in your wallet.'
                                 : 'Opens the private deal form, filled in. You confirm in your wallet.'}</div>

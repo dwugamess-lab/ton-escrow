@@ -214,3 +214,67 @@ header { justify-content: space-between; margin-bottom: 8px; }
 @media (prefers-color-scheme: light) { .stopcard { background: #fdecee; border-color: #d9737a; color: #5a1a20; } .stoptitle { color: #a3242d; } .stopcard .muted2 { color: #5a3a3e; } }
 .chainstatus { padding: 6px 2px 0; font-size: 12px; }
 .escrowbar .link { padding: 0; }
+
+/* Deal chat: message alerts switch (item 24) */
+.alertrow { gap: 12px; align-items: center; cursor: pointer; }
+.switch { appearance: none; -webkit-appearance: none; flex: none; width: 48px; height: 28px; border-radius: 999px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; margin: 0; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(20px); }
+.switch:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.switch:disabled { opacity: .6; }
+.chatrow.archived { opacity: .75; }
+
+/* ===== Deal chat, level 10 look (Kave's pick, 10 Dec). Built from the app's theme colours, so it
+   follows Telegram's light or dark theme by itself. Brackets and the seal appear ONLY on On-chain cards. */
+.chatwrap, .chatwrap ~ .modal, .stack:has(> .chatrow), .stack:has(> .safetyline) {
+    --chainbg: color-mix(in srgb, var(--link) 9%, var(--card));
+    --chainline: color-mix(in srgb, var(--link) 28%, transparent);
+    --hair: color-mix(in srgb, var(--text) 8%, transparent);
+    --seal: color-mix(in srgb, var(--ok) 70%, #3ee0b0);
+    --lift: 0 1px 2px rgba(0,0,0,.18), 0 4px 12px -6px rgba(0,0,0,.25);
+}
+.chatwrap { font-variant-numeric: tabular-nums; }
+.chathead { border-bottom: 0; box-shadow: inset 0 -1px 0 var(--hair); }
+.iconbtn { transition: transform .12s, background .12s; }
+.iconbtn:active { transform: scale(.96); background: var(--hair); }
+.safetyline { color: var(--muted2); font-size: 13px; }
+.shieldtile { flex: none; width: 24px; height: 24px; border-radius: 8px; background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); display: grid; place-items: center; }
+.chatfeed > * { animation: chatin .16s cubic-bezier(.2,.7,.3,1) backwards; }
+@keyframes chatin { from { opacity: 0; transform: translateY(4px); } }
+.sysline { background: none; padding: 2px 10px; }
+.bubble { box-shadow: 0 1px 1px rgba(0,0,0,.12); line-height: 20px; }
+.bubble.them { box-shadow: 0 1px 1px rgba(0,0,0,.12), inset 0 0 0 1px var(--hair); }
+
+/* On-chain card: corner brackets + seal */
+.chaincard { position: relative; border: 0; border-radius: 16px; padding: 12px 16px; gap: 0;
+    background: linear-gradient(color-mix(in srgb, var(--link) 6%, var(--chainbg)), var(--chainbg) 60%);
+    box-shadow: inset 0 0 0 1px var(--chainline), var(--lift); }
+.chaincard .brk { position: absolute; inset: 5px; width: calc(100% - 10px); height: calc(100% - 10px); overflow: visible; pointer-events: none; color: var(--link); }
+.chaincard.past { opacity: .7; }
+.chaincard.past .brk, .chaincard.past .seal { filter: grayscale(1); }
+.chainlabel { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: .01em; text-transform: none; color: var(--link); }
+.seal { flex: none; width: 11px; height: 11px; transform: rotate(45deg); border-radius: 2px; background: var(--seal); position: relative; margin: 0 1px; }
+.seal::after { content: ''; position: absolute; inset: 3px; border-radius: 1px; background: var(--chainbg); }
+.chaincard .ref { margin-left: auto; display: flex; align-items: center; gap: 4px; font: 500 12px/16px ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted2); text-decoration: none; }
+.chaincard .amt { display: flex; align-items: baseline; gap: 6px; margin-top: 8px; }
+.chaincard .amt b { font-size: 28px; line-height: 32px; font-weight: 650; letter-spacing: -.035em; }
+.chaincard .amt span { font-size: 15px; font-weight: 600; color: var(--muted2); }
+.chaincard .amt em { font-style: normal; margin-left: auto; font-size: 13px; color: var(--muted); }
+.chaincard .meta { font-size: 13px; line-height: 16px; color: var(--muted); margin-top: 8px; padding-top: 8px; box-shadow: inset 0 1px 0 var(--chainline); }
+
+/* Just talk: dashed well, speech icon, no brackets, no seal */
+.proposal { border: 1.5px dashed color-mix(in srgb, var(--muted) 70%, transparent); background: color-mix(in srgb, var(--bg2) 70%, transparent); box-shadow: inset 0 1px 2px rgba(0,0,0,.12); padding: 12px 16px; max-width: 86%; }
+.chainlabel.talk { color: var(--muted); font-weight: 500; }
+.proposal .pv { font-size: 17px; line-height: 22px; font-weight: 600; margin-top: 6px; letter-spacing: -.01em; }
+.proposal .pv span { color: var(--muted2); font-weight: 500; }
+
+/* Start escrow and composer */
+.escrowbar .btn { min-height: 52px; border-radius: 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 1px 2px rgba(0,0,0,.25); transition: transform .12s; }
+.lockbtn { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.escrowbar .btn:not(:disabled):active { transform: scale(.98); }
+.chatbar { box-shadow: inset 0 1px 0 var(--hair); padding-top: 12px; align-items: center; }
+.plusbtn { border-radius: 50%; background: var(--bg2); color: var(--link); box-shadow: inset 0 0 0 1px var(--hair); }
+.chatin { background: var(--bg2); box-shadow: inset 0 0 0 1px var(--hair); }
+.stopcard, .chaincard, .proposal, .escrowbar { animation: chatin .16s cubic-bezier(.2,.7,.3,1) backwards; }
+@media (prefers-reduced-motion: reduce) { .chatfeed > *, .stopcard, .chaincard, .proposal, .escrowbar { animation: none; } .iconbtn, .escrowbar .btn { transition: none; } }

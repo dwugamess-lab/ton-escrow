@@ -22,8 +22,21 @@ CHAT_PAUSED = "0"
 MAX_NEW_CHATS_PER_DAY = "20"
 MAX_MESSAGES_PER_MINUTE = "15"
 MAX_MESSAGES_PER_DAY = "500"
+# "New message" alerts come from this bot (it must be the bot whose token is BOT_TOKEN). "0" in ALERTS turns them off.
+BOT_USERNAME = "TwinsealBot"
+ALERTS = "1"
+ALERT_GAP_MINUTES = "10"
+# A chat with no new message for ARCHIVE_DAYS moves to "Archived" (still readable, nothing deleted).
+# A chat and its messages are deleted RETENTION_DAYS after the last message (reported chats are kept).
+# Keep app/src/ui/Terms.tsx in step if you change either number.
+ARCHIVE_DAYS = "30"
+RETENTION_DAYS = "365"
+
+# Daily clean-up at 03:17 UTC (free plan includes cron triggers).
+[triggers]
+crons = ["17 3 * * *"]
 
 # Secrets (Cloudflare dashboard → Workers & Pages → twinseal-chat → Settings → Variables and Secrets):
-#   BOT_TOKEN          @TwinsealBot's token from @BotFather (only used to check Telegram logins)
+#   BOT_TOKEN          @TwinsealBot's token from @BotFather (checks Telegram logins, sends "new message" alerts)
 #   MSG_KEY            32 random bytes in base64 (encrypts messages at rest; losing it makes old messages unreadable)
 #   TONCENTER_API_KEY  optional, a separate key from the app's

@@ -18,7 +18,7 @@ export interface D1 { prepare(sql: string): D1Stmt; batch(stmts: D1Stmt[]): Prom
 
 export interface Env {
     DB: D1;
-    BOT_TOKEN: string;          // secret: @TwinsealBot token, only used to check Telegram logins
+    BOT_TOKEN: string;          // secret: @TwinsealBot token: checks Telegram logins and sends "new message" alerts
     MSG_KEY: string;            // secret: 32 random bytes, base64, encrypts messages at rest
     TON_NETWORK?: string;       // "mainnet" | "testnet"
     FRONTEND_DOMAIN: string;    // domain the wallet proof must name, e.g. twinseal.pages.dev
@@ -30,6 +30,36 @@ export interface Env {
     MAX_NEW_CHATS_PER_DAY?: string;
     MAX_MESSAGES_PER_MINUTE?: string;
     MAX_MESSAGES_PER_DAY?: string;
+    BOT_USERNAME?: string;      // e.g. "TwinsealBot": alerts link to t.me/<bot>?startapp=chat_<id>. Empty = no alerts.
+    ALERTS?: string;            // "0" turns all alerts off
+    ALERT_GAP_MINUTES?: string; // at most one alert per chat per person in this time (default 10)
+    ARCHIVE_DAYS?: string;      // a chat with no new message for this many days shows as archived (default 30); still readable
+    RETENTION_DAYS?: string;    // delete a chat this many days after its last message (default 365); reported chats are kept
+}
+
+/** What a Worker hands to fetch(): lets work (like an alert) finish after the reply is sent. */
+export interface Ctx { waitUntil(p: Promise<unknown>): void }
+export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+
+const DAY = 86400;
+
+/**
+ * Daily clean-up (Cloudflare cron). Quiet chats are archived (see ARCHIVE_DAYS), not deleted. A chat is
+ * deleted with all its messages RETENTION_DAYS after its last message, unless someone reported it: those wait until the owner handles the report.
+ * Old one-time login codes are removed too.
+ */
+export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Promise<{ chats: number }> {
+    const cutoff = t - num(env.RETENTION_DAYS, 365) * DAY;
+    const old = `SELECT id FROM chats WHERE last_at < ?1 AND id NOT IN (SELECT chat_id FROM reports)`;
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${old})`).bind(cutoff).first<{ n: number }>();
+    await env.DB.batch([
+        env.DB.prepare(`DELETE FROM messages WHERE chat_id IN (${old})`).bind(cutoff),
+        env.DB.prepare(`DELETE FROM reads WHERE chat_id IN (${old})`).bind(cutoff),
+        env.DB.prepare(`DELETE FROM alerts WHERE chat_id IN (${old})`).bind(cutoff),
+        env.DB.prepare(`DELETE FROM chats WHERE id IN (${old})`).bind(cutoff),
+        env.DB.prepare('DELETE FROM proof_payloads WHERE expires_at < ?').bind(t),
+    ]);
+    return { chats: n?.n ?? 0 };
 }
 
 export const MAX_LEN = 2000;
@@ -105,10 +135,61 @@ async function isBlocked(env: Env, blocker: string, blocked: string) {
 }
 
 // ---------- handlers ----------
-export function createServer(makeReads: (env: Env) => ChainReads) {
+export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?: FetchLike } = {}) {
+    const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
+
+    async function alertsOn(env: Env, tgId: number) {
+        const r = await env.DB.prepare('SELECT alerts FROM settings WHERE tg_id = ?').bind(tgId).first<{ alerts: number }>();
+        return r ? r.alerts === 1 : true;
+    }
+
     async function me(req: Request, env: Env) {
         const m = await auth(req, env);
-        return { wallet: m.wallet ? show(env, m.wallet) : null, network: testnet(env) ? 'testnet' : 'mainnet', paused: env.CHAT_PAUSED === '1' };
+        return {
+            wallet: m.wallet ? show(env, m.wallet) : null, network: testnet(env) ? 'testnet' : 'mainnet', paused: env.CHAT_PAUSED === '1',
+            alerts: await alertsOn(env, m.tg.id),
+        };
+    }
+
+    async function settings(req: Request, env: Env) {
+        const m = await auth(req, env);
+        const { alerts } = await body(req);
+        if (typeof alerts !== 'boolean') throw new HttpError(400, 'Bad request');
+        await env.DB.prepare('INSERT INTO settings (tg_id, alerts) VALUES (?1, ?2) ON CONFLICT(tg_id) DO UPDATE SET alerts = ?2').bind(m.tg.id, alerts ? 1 : 0).run();
+        return { alerts };
+    }
+
+    /**
+     * "New message" alert through the bot. It never contains the message text (no scam links in
+     * notifications, and less to leak), only a button that opens the chat inside Twinseal.
+     * Skipped when alerts are off (for everyone or for this person), chat is paused, or this person
+     * was alerted about this chat in the last few minutes. Telegram errors are ignored: the message is saved anyway.
+     */
+    async function alert(env: Env, chatId: string, to: string) {
+        try {
+            if (env.ALERTS === '0' || env.CHAT_PAUSED === '1' || !env.BOT_USERNAME || !env.BOT_TOKEN) return;
+            const user = await env.DB.prepare('SELECT tg_id FROM users WHERE wallet = ?').bind(to).first<{ tg_id: number }>();
+            if (!user || !(await alertsOn(env, user.tg_id))) return;
+            const t = now();
+            const gap = num(env.ALERT_GAP_MINUTES, 10) * 60;
+            const claimed = await env.DB.prepare(
+                `INSERT INTO alerts (chat_id, wallet, last_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(chat_id, wallet) DO UPDATE SET last_at = ?3 WHERE last_at <= ?3 - ?4`,
+            ).bind(chatId, to, t, gap).run();
+            if (!claimed.meta.changes) return;
+            await doFetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    chat_id: user.tg_id,
+                    text: 'You have a new message in a Twinseal deal chat.\n\nOpen it in the app to read it. Twinseal never asks you to send GRAM or sign anything outside the app. You can turn these alerts off in Chats.',
+                    reply_markup: { inline_keyboard: [[{ text: 'Open chat', url: `https://t.me/${env.BOT_USERNAME}?startapp=chat_${chatId}` }]] },
+                    disable_web_page_preview: true,
+                }),
+            });
+        } catch (e: any) {
+            console.log('alert failed', e?.message);
+        }
     }
 
     async function proofPayload(req: Request, env: Env) {
@@ -155,6 +236,8 @@ export function createServer(makeReads: (env: Env) => ChainReads) {
             other: show(env, other(c, w)),
             createdAt: c.created_at,
             lastAt: c.last_at,
+            // Quiet chats move to "Archived" in the app. Nothing is deleted; a new message brings the chat back.
+            archived: c.last_at < now() - num(env.ARCHIVE_DAYS, 30) * DAY,
             ...extra,
         };
     }
@@ -243,7 +326,7 @@ export function createServer(makeReads: (env: Env) => ChainReads) {
         });
     }
 
-    async function send(req: Request, env: Env, id: string) {
+    async function send(req: Request, env: Env, id: string, ctx?: Ctx) {
         paused(env);
         const w = needWallet(await auth(req, env));
         const c = await chatFor(env, id, w);
@@ -279,6 +362,8 @@ export function createServer(makeReads: (env: Env) => ChainReads) {
                          ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = MAX(last_seq, ?3)`,
                     ).bind(id, w, seq),
                 ]);
+                const job = alert(env, id, other(c, w));
+                if (ctx) ctx.waitUntil(job); else await job;
                 return { id: msgId, seq, at: t, hasLink: LINK_RE.test(msg) };
             } catch (e: any) {
                 if (!String(e?.message).includes('UNIQUE')) throw e; // someone else took this place in the chat; retry
@@ -325,7 +410,7 @@ export function createServer(makeReads: (env: Env) => ChainReads) {
         return { ok: true, count: n, head: prev };
     }
 
-    async function route(req: Request, env: Env): Promise<Response> {
+    async function route(req: Request, env: Env, ctx?: Ctx): Promise<Response> {
         const url = new URL(req.url);
         const p = url.pathname;
         const M = req.method;
@@ -336,10 +421,11 @@ export function createServer(makeReads: (env: Env) => ChainReads) {
             if (p === '/api/me' && M === 'GET') return json(env, req, await me(req, env));
             if (p === '/api/proof/payload' && M === 'GET') return json(env, req, await proofPayload(req, env));
             if (p === '/api/wallet/link' && M === 'POST') return json(env, req, await linkWallet(req, env));
+            if (p === '/api/settings' && M === 'POST') return json(env, req, await settings(req, env));
             if (p === '/api/chats' && M === 'GET') return json(env, req, await listChats(req, env));
             if (p === '/api/chats' && M === 'POST') return json(env, req, await openChat(req, env));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})$/.exec(p)) && M === 'GET') return json(env, req, await getChat(req, env, m[1], url));
-            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/messages$/.exec(p)) && M === 'POST') return json(env, req, await send(req, env, m[1]));
+            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/messages$/.exec(p)) && M === 'POST') return json(env, req, await send(req, env, m[1], ctx));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/verify$/.exec(p)) && M === 'GET') return json(env, req, await verify(req, env, m[1]));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/(block|unblock|report)$/.exec(p)) && M === 'POST') return json(env, req, await action(req, env, m[1], m[2]));
             return json(env, req, { error: 'Not found' }, 404);
@@ -350,5 +436,9 @@ export function createServer(makeReads: (env: Env) => ChainReads) {
         }
     }
 
-    return { fetch: route };
+    return {
+        fetch: route,
+        // Daily clean-up, run by the cron trigger in wrangler.toml.
+        scheduled: async (_event: unknown, env: Env, ctx: Ctx) => { ctx.waitUntil(cleanup(env).then((r) => console.log('cleanup', r))); },
+    };
 }
