@@ -4,7 +4,8 @@
   "description": "Twinseal deal chat server (Cloudflare Worker). Tests live in ../tests/ChatServer.spec.ts and run with the root npm test.",
   "scripts": {
     "check": "wrangler deploy --dry-run --outdir dist",
-    "db:init": "wrangler d1 execute twinseal-chat --remote --file=schema.sql"
+    "db:init": "wrangler d1 execute twinseal-chat --remote --file=schema.sql",
+    "deploy:ci": "node scripts/deploy.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

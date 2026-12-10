@@ -34,11 +34,19 @@ blockchain. It only reads the blockchain to check who is who.
 - `schema.sql`: the database tables. `wrangler.toml`: settings (nothing secret).
 - Tests: `../tests/ChatServer.spec.ts`, run by `npm test` in the repo root (fake keys only).
 
-## Secrets (owner only, pasted into the Cloudflare dashboard, never into chat or files)
+## Secrets
 
-- `BOT_TOKEN`: @TwinsealBot's token.
-- `MSG_KEY`: 32 random bytes in base64. **Losing it makes old messages unreadable; leaking it exposes them.**
+- `BOT_TOKEN`: @TwinsealBot's token. **The owner pastes it into the Cloudflare dashboard** (never into chat or files).
+- `MSG_KEY`: made automatically by `scripts/deploy.mjs` on the first deploy (32 random bytes), stored only as a
+  Cloudflare secret, never shown, never in the database. It is never replaced once set. There is no copy:
+  if it is deleted, old messages become unreadable (they show "[could not decrypt]"); new ones work with a new key.
 - `TONCENTER_API_KEY` (optional): a separate key, not the app's.
+
+## How it is deployed
+
+Cloudflare builds it from GitHub, like the app (Workers & Pages → twinseal-chat):
+- Root directory: empty (repo root). Build command: `npm ci && npm run build && cd chat-server && npm ci`.
+- Deploy command: `cd chat-server && npm run deploy:ci` (tables, upload, first-time message key).
 
 ## API (for the app)
 
