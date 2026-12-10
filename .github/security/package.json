@@ -1,0 +1,13 @@
+{
+  "name": "twinseal-security-lint",
+  "private": true,
+  "description": "Lint tools for .github/workflows/chat-security-scan.yml (eslint.security.cjs). Not part of the app or the chat server.",
+  "devDependencies": {
+    "@microsoft/eslint-plugin-sdl": "1.1.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-no-unsanitized": "4.1.5",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-security": "4.2.1",
+    "typescript-eslint": "8.75.0"
+  }
+}
