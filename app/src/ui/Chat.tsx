@@ -140,7 +140,7 @@ export function BeforeYouChat({ onClose, onTerms }: { onClose: () => void; onTer
                 {point(1, 'good', "Chat can't move money.", 'Only your wallet can, after you check and sign.')}
                 {point(2, 'good', 'Staff never appear here.', 'We never ask you to send GRAM or sign anything outside the app. Anyone who does is a scammer.')}
                 {point(3, 'warn', 'Not end-to-end encrypted.', 'Only you and the other person see this chat in the app, but our server can technically access messages.')}
-                {point(4, 'warn', 'Kept 90 days.', 'Messages are deleted 90 days after the deal closes.')}
+                {point(4, 'warn', 'Kept up to one year.', 'A chat with no new message for 30 days moves to Archived (still readable). It is deleted one year after its last message.')}
                 <button className="btn" onClick={onClose}>I understand</button>
                 <button className="link" onClick={onTerms}>Read the Privacy page</button>
             </div>
