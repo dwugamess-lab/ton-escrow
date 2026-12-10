@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Address, toNano } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { createServer, cleanup, Env, D1, D1Stmt } from '../chat-server/src/server';
-import { ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, SALE_CODE_HASH } from '../chat-server/src/chain';
+import { ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, SALE_CODE_HASH, readWithRetry } from '../chat-server/src/chain';
 import { validateInitData, verifyTonProof, rawAddress } from '../chat-server/src/lib';
 import { Sale } from '../build/Marketplace/Marketplace_Sale';
 import { setup, createSale, transferNft } from './helpers';
@@ -385,6 +385,31 @@ describe('chat server: listed items (real contracts in a sandbox)', () => {
 });
 
 // ---------- the app's chat client (app/src/chatCore.ts) talking to the real server code ----------
+
+describe('chat server: blockchain reads retry', () => {
+    const quiet = () => jest.spyOn(console, 'log').mockImplementation(() => {});
+    it('retries "too many requests" and network errors, then succeeds', async () => {
+        const log = quiet();
+        let n = 0;
+        const r = await readWithRetry('t', async () => { n++; if (n < 3) throw Object.assign(new Error('429'), { response: { status: 429 } }); return 'ok'; }, [1, 1]);
+        expect(r).toBe('ok');
+        expect(n).toBe(3);
+        log.mockRestore();
+    });
+    it('gives up after 3 tries, and does not retry a real get-method answer or a 4xx', async () => {
+        const log = quiet();
+        let n = 0;
+        await expect(readWithRetry('t', async () => { n++; throw new Error('offline'); }, [1, 1])).rejects.toThrow('offline');
+        expect(n).toBe(3);
+        n = 0;
+        await expect(readWithRetry('t', async () => { n++; throw new Error('Unable to execute get method. Got exit_code: -13'); }, [1, 1])).rejects.toThrow();
+        expect(n).toBe(1);
+        n = 0;
+        await expect(readWithRetry('t', async () => { n++; throw Object.assign(new Error('bad'), { response: { status: 400 } }); }, [1, 1])).rejects.toThrow();
+        expect(n).toBe(1);
+        log.mockRestore();
+    });
+});
 
 describe('chat server: testers-only phase', () => {
     it('only listed Telegram accounts get in; nothing is stored about the others', async () => {

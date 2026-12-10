@@ -80,11 +80,34 @@ export interface RunMethodClient {
     provider(address: Address): ContractProvider;
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * One blockchain read, tried up to 3 times. toncenter without an API key allows about 1 request a
+ * second per IP, and Cloudflare shares IPs between many Workers, so "too many requests" is common.
+ * A failure is logged (Cloudflare Workers Logs) with the reason, never with keys or user data.
+ */
+export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits = [1200, 2500]): Promise<T> {
+    for (let i = 0; ; i++) {
+        try { return await f(); } catch (e: any) {
+            const status = e?.response?.status ?? e?.status;
+            const msg = String(e?.message || e);
+            // A get-method that ran and failed (e.g. no such contract) is an answer, not a network problem.
+            const answered = /exit_code|exit code/i.test(msg);
+            const retry = i < waits.length && !answered && (status === undefined || status === 429 || status >= 500);
+            console.log('chain read failed', what, status ?? '', msg.slice(0, 160), retry ? 'retrying' : 'giving up');
+            if (!retry) throw e;
+            await sleep(waits[i]);
+        }
+    }
+}
+
 export function clientReads(client: RunMethodClient): ChainReads {
+    const run = (address: Address, name: string, stack?: any[]) => readWithRetry(name, () => client.runMethod(address, name, stack));
     return {
         async nftData(nft) {
             try {
-                const r = await client.runMethod(nft, 'get_nft_data');
+                const r = await run(nft, 'get_nft_data');
                 r.stack.readBigNumber(); // init flag
                 const index = r.stack.readBigNumber();
                 const collection = r.stack.readAddressOpt();
@@ -96,23 +119,23 @@ export function clientReads(client: RunMethodClient): ChainReads {
             try {
                 const tb = new TupleBuilder();
                 tb.writeNumber(index);
-                const r = await client.runMethod(collection, 'get_nft_address_by_index', tb.build());
+                const r = await run(collection, 'get_nft_address_by_index', tb.build());
                 return r.stack.readAddress();
             } catch { return null; }
         },
         async codeHash(address) {
             try {
-                const st = await client.getContractState(address);
+                const st = await readWithRetry('state', () => client.getContractState(address));
                 if (st.state !== 'active' || !st.code) return null;
                 return Cell.fromBoc(st.code)[0].hash().toString('hex');
             } catch { return null; }
         },
         async saleState(address) {
-            try { return await Sale.fromAddress(address).getState(client.provider(address)); } catch { return null; }
+            try { return await readWithRetry('sale state', () => Sale.fromAddress(address).getState(client.provider(address))); } catch { return null; }
         },
         async publicKey(wallet) {
             try {
-                const r = await client.runMethod(wallet, 'get_public_key');
+                const r = await run(wallet, 'get_public_key');
                 return r.stack.readBigNumber().toString(16).padStart(64, '0');
             } catch { return null; }
         },
