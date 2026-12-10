@@ -271,6 +271,17 @@ Scope: `chat-server/` (Cloudflare Worker `twinseal-chat`, D1) and the app's chat
 | C29 (ChatGPT, round 5) | Medium | Retries of failed reads were booked only from everyone's budget, so one account whose checks kept failing could use far more than its 30 a minute | Fixed: every retry books one unit from the account's budget and from everyone's; refused if either is used up; retry units are never given back |
 | C30 (DeepSeek, round 5) | Low | A load that started in the middle of a chat (`?after=` past unread messages) marked the skipped messages as read | Fixed: read ticks only move on from where that person had already read (or from the start) |
 
+Rounds and final verdicts. Five rounds (10 to 11 Dec 2026). After each round the code was fixed and the other four AIs attacked the new code (the full code in rounds 1 to 3, the exact changes in rounds 4 and 5). Each AI was asked two questions: (a) is chat safe for the testers now, and (b) is it safe to open to everyone after the owner steps below.
+
+| Round | (a) safe for testers now | (b) safe to open after the owner steps | What moved it |
+|---|---|---|---|
+| 2 | Grok yes; Gemini, ChatGPT, DeepSeek no | (not asked yet) | C9, C11, C14, C18 |
+| 3 | Grok, Gemini, DeepSeek yes; ChatGPT no | Grok, Gemini yes; DeepSeek, ChatGPT no | C18 to C25 |
+| 4 | Grok, Gemini, DeepSeek yes; ChatGPT no | Grok, Gemini yes; DeepSeek, ChatGPT no | C25 to C28 |
+| 5 | **all five yes** (ChatGPT after C29) | **all five yes** (ChatGPT after C29) | C29, C30 |
+
+Owner steps before (b): a separate toncenter API key used only by the chat server; Cloudflare Workers Paid plan ($5 a month); the `REPORTS_TO` secret; keep `CHAT_ANY_ITEM` off; keep the `TESTERS` list until the owner decides, then delete it. ChatGPT added: check that the reviewed commit is the one deployed.
+
 Accepted risks (written down, not fixed):
 - **Look-alike sites (TON Connect proof relay).** A fake site can still get a wallet to sign our sign-in code. Since C2 it needs two such signatures 24 hours apart, and the wallet's current account is warned in between. Chat can never move GRAM or items.
 - **Not end-to-end encrypted.** Whoever runs the server (or has the database plus the `MSG_KEY` secret) can read messages. The app says so.

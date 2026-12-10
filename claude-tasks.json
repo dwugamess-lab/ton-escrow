@@ -196,8 +196,8 @@
       "id": 27,
       "task": "Security review of the deal chat server before opening chat to everyone (login, who can read which chat, spam limits, data leaks), debated by five AIs (Claude, ChatGPT, Gemini, Grok, DeepSeek); fix what is found, with tests",
       "test": "Every finding has a fix and a test, or is written down as an accepted risk in docs/SECURITY_REVIEW.md; npm test passes; app builds; the AIs' final verdicts are recorded",
-      "done": false,
-      "note": "Dec 11 (SGT): 17 findings, all fixed with tests (tests/ChatServer.spec.ts, 'security review 11 Dec 2026'); accepted risks listed in docs/SECURITY_REVIEW.md. Chat stays testers-only."
+      "done": true,
+      "note": "Dec 11 (SGT): 5 rounds, 30 findings (C1-C30), all fixed with tests (tests/ChatServer.spec.ts, 'security review 11 Dec 2026'); accepted risks and the verdicts in docs/SECURITY_REVIEW.md. Final verdict of all five AIs: safe for testers now, and safe to open to everyone after the owner steps (separate toncenter key, Workers Paid, REPORTS_TO). npm test 195 passed; app builds; Worker dry-run builds. Chat stays testers-only until the owner decides."
     }
   ]
 }
