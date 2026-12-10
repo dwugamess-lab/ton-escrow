@@ -6,6 +6,7 @@ transaction, or refunds both sides. Twinseal never holds anyone's item or coins.
 
 - **Bot:** [@TwinsealBot](https://t.me/TwinsealBot)
 - **App:** https://twinseal.pages.dev
+- **Website:** https://twinseal-home.pages.dev
 - **X:** [@TwinsealApp](https://x.com/TwinsealApp)
 - **Mainnet registry:** `EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3` ([Tonviewer](https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3))
 
