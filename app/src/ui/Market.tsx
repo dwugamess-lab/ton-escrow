@@ -173,8 +173,8 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: {
     );
 }
 
-export function OfferForm({ nft, collection, name, send }: { nft: Address; collection: Address; name: string; send: Send }) {
-    const [price, setPrice] = useState('');
+export function OfferForm({ nft, collection, name, send, initialPrice }: { nft: Address; collection: Address; name: string; send: Send; initialPrice?: string }) {
+    const [price, setPrice] = useState(initialPrice ?? '');
     const [hours, setHours] = useState('24');
     const [err, setErr] = useState('');
     const go = () => {
@@ -193,6 +193,7 @@ export function OfferForm({ nft, collection, name, send }: { nft: Address; colle
     return (
         <div className="card stack">
             <b>Make an offer for {name}</b>
+            {initialPrice && <div className="small muted2">Price filled in from your chat. Check it, then review. Nothing is sent until you confirm in your wallet.</div>}
             <div className="row"><input inputMode="decimal" placeholder="Your offer in GRAM" value={price} onChange={(e) => setPrice(e.target.value)} />
                 <select value={hours} onChange={(e) => setHours(e.target.value)} aria-label="Offer valid for"><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></div>
             {err && <div className="warnc small">{err}</div>}

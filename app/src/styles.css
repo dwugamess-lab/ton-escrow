@@ -192,3 +192,17 @@ header { justify-content: space-between; margin-bottom: 8px; }
 .intronum { flex: none; width: 32px; height: 32px; border-radius: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .intronum.good { background: var(--goodbg); color: var(--ok); }
 .intronum.warn { background: var(--warnbg); color: var(--warn); }
+
+/* Deal chat: cards from the blockchain, price proposals, Start escrow (item 22) */
+.chaincard { align-self: stretch; background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.chaincard.past { border-left-color: var(--muted); opacity: .75; }
+.chainlabel { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.chainprice { font-size: 18px; }
+.proposal { max-width: 82%; border: 1.5px dashed var(--muted); border-radius: 16px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.proposal.me { align-self: flex-end; }
+.proposal.them { align-self: flex-start; }
+.proposal.past { opacity: .6; }
+.escrowbar { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; }
+.plusbtn { flex: none; }
+.sheet .chip:not(.on) { background: var(--card); }
+.chip.on .muted { color: inherit; opacity: .8; }

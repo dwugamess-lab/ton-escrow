@@ -93,3 +93,113 @@ export function clock(sec: number, nowMs = Date.now()): string {
     const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     return sameDay ? hm : `${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${hm}`;
 }
+
+// ---------- proposals: "just talk", never a trade ----------
+export const PROPOSAL_HOURS = [1, 6, 24, 48] as const;
+const PROPOSAL_RE = /^Proposal: (\d{1,9}(?:\.\d{1,9})?) GRAM, valid (1|6|24|48)h$/;
+
+/** Price typed by a person → a clean GRAM string, or an error in plain words. */
+export function cleanGram(input: string): string | { error: string } {
+    const s = input.trim().replace(',', '.');
+    if (!/^\d{1,9}(\.\d{1,9})?$/.test(s)) return { error: 'Type a price like 400 or 12.5' };
+    if (Number(s) <= 0) return { error: 'The price must be more than 0' };
+    return s.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+}
+
+export function formatProposal(gram: string, hours: number): string {
+    return `Proposal: ${gram} GRAM, valid ${hours}h`;
+}
+
+export function parseProposal(text: string): { gram: string; hours: number } | null {
+    const m = PROPOSAL_RE.exec(text.trim());
+    return m ? { gram: m[1], hours: Number(m[2]) } : null;
+}
+
+/** The newest proposal that has not run out, with who made it. */
+export function latestProposal(messages: ChatMessage[], nowSec = Math.floor(Date.now() / 1000)): { gram: string; hours: number; mine: boolean; seq: number } | null {
+    for (let i = messages.length - 1; i >= 0; i--) {
+        const p = parseProposal(messages[i].text);
+        if (p) return messages[i].at + p.hours * 3600 > nowSec ? { ...p, mine: messages[i].mine, seq: messages[i].seq } : null;
+    }
+    return null;
+}
+
+// ---------- cards from the blockchain ----------
+/** A Twinseal trade as read from the chain (already checked as genuine by the app). Addresses in raw form. */
+export interface TradeLite {
+    kind: 'listing' | 'offer' | 'deal';
+    address: string;
+    nft: string;
+    seller: string | null; // listing, deal
+    buyer: string | null;  // offer, deal
+    priceNano: bigint;
+    expiry: number | null; // unix seconds (offer, deal)
+    open: boolean;
+    stage: string;         // plain words, from the contract's own state
+    createdAt: number;
+}
+
+type RawAddr = { toRawString(): string };
+/** The parts of the app's verified chain items that a chat card needs (kept loose so tests need no React). */
+export type ChainItemLike = {
+    c: { address: RawAddr; createdAt?: number };
+    st:
+        | { kind: 'sale'; s: { cfg: { seller: RawAddr; nft: RawAddr }; price: bigint; active: boolean; closed: boolean } }
+        | { kind: 'offer'; s: { cfg: { buyer: RawAddr; nft: RawAddr; price: bigint; expiry: bigint }; closed: boolean; nftTo: RawAddr | null } }
+        | { kind: 'deal'; s: { cfg: { seller: RawAddr; buyer: RawAddr; nft: RawAddr; price: bigint; expiry: bigint }; sellerDeposited: boolean; buyerPaid: boolean; closed: boolean; nftTo: RawAddr | null } };
+};
+
+/** Turn a verified on-chain trade into a chat card. Every number comes from the contract, never from chat text. */
+export function tradeFromChain(it: ChainItemLike, nowSec = Math.floor(Date.now() / 1000)): TradeLite {
+    const base = { address: it.c.address.toRawString(), createdAt: it.c.createdAt ?? 0 };
+    const st = it.st;
+    if (st.kind === 'sale') {
+        const open = st.s.active && !st.s.closed;
+        return { ...base, kind: 'listing', nft: st.s.cfg.nft.toRawString(), seller: st.s.cfg.seller.toRawString(), buyer: null, priceNano: st.s.price, expiry: null, open,
+            stage: st.s.closed ? 'Closed' : st.s.active ? 'For sale now' : 'Waiting for the item' };
+    }
+    const expiry = Number(st.s.cfg.expiry);
+    const late = expiry <= nowSec;
+    if (st.kind === 'offer') {
+        const open = !st.s.closed && !late;
+        return { ...base, kind: 'offer', nft: st.s.cfg.nft.toRawString(), seller: null, buyer: st.s.cfg.buyer.toRawString(), priceNano: st.s.cfg.price, expiry, open,
+            stage: st.s.closed ? (st.s.nftTo && st.s.nftTo.toRawString() === st.s.cfg.buyer.toRawString() ? 'Accepted' : 'Withdrawn or closed') : late ? 'Expired' : 'GRAM held in escrow, waiting for the owner' };
+    }
+    const open = !st.s.closed && !late;
+    const d = st.s;
+    return { ...base, kind: 'deal', nft: d.cfg.nft.toRawString(), seller: d.cfg.seller.toRawString(), buyer: d.cfg.buyer.toRawString(), priceNano: d.cfg.price, expiry, open,
+        stage: d.closed ? (d.nftTo && d.nftTo.toRawString() === d.cfg.buyer.toRawString() ? 'Completed' : 'Closed') : late ? 'Expired'
+            : d.sellerDeposited && d.buyerPaid ? 'Both sides in, finishing' : d.sellerDeposited ? 'Item locked, waiting for payment' : d.buyerPaid ? 'Paid, waiting for the item' : 'Created, waiting for the item' };
+}
+
+/** The trades that belong to this chat: same item, and the same people. Open ones first, newest first. */
+export function tradesForChat(chat: { nft: string; seller: string; buyer: string }, trades: TradeLite[]): TradeLite[] {
+    return trades
+        .filter((t) => t.nft === chat.nft)
+        .filter((t) => (t.kind === 'listing' ? t.seller === chat.seller
+            : t.kind === 'offer' ? t.buyer === chat.buyer
+            : t.seller === chat.seller && t.buyer === chat.buyer))
+        .sort((a, b) => Number(b.open) - Number(a.open) || b.createdAt - a.createdAt);
+}
+
+export function gramText(nano: bigint): string {
+    const whole = nano / 1_000_000_000n;
+    const frac = (nano % 1_000_000_000n).toString().padStart(9, '0').replace(/0+$/, '');
+    return frac ? `${whole}.${frac}` : `${whole}`;
+}
+
+export function timeLeft(expiry: number, nowSec = Math.floor(Date.now() / 1000)): string {
+    const s = expiry - nowSec;
+    if (s <= 0) return 'expired';
+    if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min left`;
+    if (s < 48 * 3600) return `${Math.floor(s / 3600)} h left`;
+    return `${Math.floor(s / 86400)} days left`;
+}
+
+// ---------- "Start escrow": which normal form opens, and what is filled in ----------
+/** Buyers get the offer form, sellers the private-deal form. Only the item, the other wallet and the
+ *  agreed price are filled in; the person still checks everything and signs in their wallet. */
+export function escrowPrefill(role: 'buyer' | 'seller', gram: string, item: string, other: string):
+    { form: 'offer'; item: string; price: string } | { form: 'private'; item: string; buyer: string; price: string } {
+    return role === 'buyer' ? { form: 'offer', item, price: gram } : { form: 'private', item, buyer: other, price: gram };
+}

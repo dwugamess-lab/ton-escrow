@@ -8,6 +8,8 @@ import { BOT_USERNAME, CHAT_API, CHAIN_ID } from '../config';
 import {
     ChatClient, ChatDetail, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText,
     chatLink, clock, mergeMessages, shortAddr,
+    ChainItemLike, PROPOSAL_HOURS, TradeLite, cleanGram, formatProposal, gramText, latestProposal, parseProposal,
+    timeLeft, tradeFromChain, tradesForChat,
 } from '../chatCore';
 import { Monogram, nameOf, useNames } from './common';
 import { inTelegram } from '../tg';
@@ -191,7 +193,47 @@ function ShieldIcon() {
 
 type Target = { kind: 'id'; id: string } | { kind: 'item'; item: Address };
 
-export function ChatScreen({ me, target, onBack, onTerms }: { me: string; target: Target; onBack: () => void; onTerms: () => void }) {
+/** What "Start escrow" hands to the app's normal trade forms. Nothing is signed here. */
+export type StartEscrow = { role: 'buyer' | 'seller'; nft: Address; other: Address; gram: string };
+
+const KIND_WORD: Record<TradeLite['kind'], string> = { listing: 'Listing', offer: 'Offer', deal: 'Private deal' };
+const PRICE_WORD: Record<TradeLite['kind'], string> = { listing: 'asking price', offer: 'offered, held in escrow', deal: 'agreed price' };
+
+/** A card made only from the blockchain: the price and status are read from the trade contract itself. */
+function ChainCard({ t }: { t: TradeLite }) {
+    return (
+        <div className={'chaincard' + (t.open ? '' : ' past')}>
+            <div className="chainlabel">From the blockchain · {KIND_WORD[t.kind]}</div>
+            <div className="row left nowrap"><b className="chainprice">{gramText(t.priceNano)} GRAM</b><span className="small muted">{PRICE_WORD[t.kind]}</span></div>
+            <div className="small muted2">{t.stage}{t.open && t.expiry ? ` · ${timeLeft(t.expiry)}` : ''}</div>
+        </div>
+    );
+}
+
+/** A price suggested in chat. Talk only: nothing is locked until someone signs in their wallet. */
+function ProposalCard({ m, role, gram, hours }: { m: ChatMessage; role: 'buyer' | 'seller' | undefined; gram: string; hours: number }) {
+    const ends = m.at + hours * 3600;
+    const who = m.mine ? 'You suggest' : role === 'buyer' ? 'Seller suggests' : 'Buyer suggests';
+    const left = timeLeft(ends);
+    return (
+        <div className={'proposal ' + (m.mine ? 'me' : 'them') + (left === 'expired' ? ' past' : '')}>
+            <div className="chainlabel">Proposal · just talk, nothing locked</div>
+            <div><b>{who} {gram} GRAM</b></div>
+            <div className="small muted2">{left === 'expired' ? 'This proposal has expired' : `Valid ${hours}h · ${left}`} · {clock(m.at)}</div>
+        </div>
+    );
+}
+
+/** Round a suggested price so the chips read nicely: whole GRAM from 10 up, cents below. */
+function niceGram(nano: bigint): string {
+    const step = nano >= 10_000_000_000n ? 1_000_000_000n : 10_000_000n;
+    return gramText(((nano + step / 2n) / step) * step);
+}
+
+export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow }: {
+    me: string; target: Target; onBack: () => void; onTerms: () => void;
+    items?: ChainItemLike[]; onStartEscrow?: (s: StartEscrow) => void;
+}) {
     const { auth, sameWallet, signIn } = useChatAuth(me);
     const ready = auth.state === 'in' && (sameWallet || !me);
     const intro = useChatIntro();
@@ -204,6 +246,10 @@ export function ChatScreen({ me, target, onBack, onTerms }: { me: string; target
     const [reporting, setReporting] = useState(false);
     const [reason, setReason] = useState('');
     const [note, setNote] = useState('');
+    const [proposing, setProposing] = useState(false);
+    const [pPrice, setPPrice] = useState('');
+    const [pHours, setPHours] = useState<number>(24);
+    const [pErr, setPErr] = useState('');
     const lastSeq = useRef(0);
     const feed = useRef<HTMLDivElement>(null);
     const id = chat?.id ?? (target.kind === 'id' ? target.id : null);
@@ -239,17 +285,18 @@ export function ChatScreen({ me, target, onBack, onTerms }: { me: string; target
     const names = useNames(useMemo(() => (chat ? [Address.parse(chat.item)] : target.kind === 'item' ? [target.item] : []), [chat?.item]));
     const itemName = chat ? nameOf(names, Address.parse(chat.item)) : target.kind === 'item' ? nameOf(names, target.item) : 'Chat';
 
-    const send = async () => {
-        const t = text.trim();
-        if (!t || !id || sending) return;
+    const send = async (proposal?: string) => {
+        const t = (proposal ?? text).trim();
+        if (!t || !id || sending) return false;
         setSending(true); setNote('');
         try {
             const r = await chatApi().send(id, t);
-            setText('');
+            if (!proposal) setText('');
             const mine: ChatMessage = { id: r.id, seq: r.seq, mine: true, text: t, at: r.at, hasLink: r.hasLink };
             setChat((c) => (c ? { ...c, messages: mergeMessages(c.messages, [mine]) } : c));
             lastSeq.current = Math.max(lastSeq.current, r.seq);
-        } catch (e) { setNote(chatErrorText(e)); } finally { setSending(false); }
+            return true;
+        } catch (e) { setNote(chatErrorText(e)); return false; } finally { setSending(false); }
     };
     const act = async (what: 'block' | 'unblock') => {
         if (!id) return;
@@ -269,6 +316,42 @@ export function ChatScreen({ me, target, onBack, onTerms }: { me: string; target
 
     const role = chat?.role;
     const left = Math.max(0, MAX_MESSAGE - text.length);
+
+    // Cards from the blockchain: this item's Twinseal trades between exactly these two people.
+    const trades = useMemo(() => {
+        if (!chat || !items || !me) return [];
+        try {
+            const mine = Address.parse(me).toRawString();
+            const other = Address.parse(chat.other).toRawString();
+            const key = { nft: Address.parse(chat.item).toRawString(), seller: chat.role === 'seller' ? mine : other, buyer: chat.role === 'buyer' ? mine : other };
+            return tradesForChat(key, items.map((i) => tradeFromChain(i))).slice(0, 3);
+        } catch { return []; }
+    }, [chat?.item, chat?.other, chat?.role, items, me]);
+    const listing = trades.find((t) => t.kind === 'listing' && t.open);
+    const offerNow = latestProposal(chat?.messages ?? []);
+
+    const openPropose = () => {
+        setPErr(''); setPHours(24);
+        setPPrice(offerNow?.gram ?? (listing ? niceGram(listing.priceNano) : ''));
+        setProposing(true);
+    };
+    const chips: { gram: string; label: string }[] = [];
+    const addChip = (gram: string, label: string) => { if (Number(gram) > 0 && !chips.some((c) => c.gram === gram)) chips.push({ gram, label }); };
+    if (listing) {
+        addChip(niceGram(listing.priceNano), 'listed');
+        addChip(niceGram((listing.priceNano * 95n) / 100n), '−5%');
+        addChip(niceGram((listing.priceNano * 90n) / 100n), '−10%');
+    }
+    if (offerNow) addChip(offerNow.gram, 'last');
+    const sendProposal = async () => {
+        const g = cleanGram(pPrice);
+        if (typeof g !== 'string') return setPErr(g.error);
+        if (await send(formatProposal(g, pHours))) setProposing(false);
+    };
+    const startEscrow = () => {
+        if (!chat || !offerNow || !onStartEscrow || !role) return;
+        onStartEscrow({ role, nft: Address.parse(chat.item), other: Address.parse(chat.other), gram: offerNow.gram });
+    };
     return (
         <div className="chatwrap">
             <div className="chathead">
@@ -299,22 +382,36 @@ export function ChatScreen({ me, target, onBack, onTerms }: { me: string; target
             ) : (<>
                 <div className="chatfeed" ref={feed} aria-live="polite">
                     <div className="sysline">Messages are just words. Prices and trades only count once they are on the blockchain and you sign in your wallet.</div>
+                    {trades.map((t) => <ChainCard key={t.address} t={t} />)}
                     {!chat.messages.length && <div className="sysline">{role === 'buyer' ? 'Say hello, ask a question, or suggest a price. The seller sees this chat once you write.' : 'No messages yet.'}</div>}
-                    {chat.messages.map((m) => (
+                    {chat.messages.map((m) => {
+                        const p = parseProposal(m.text);
+                        if (p) return <ProposalCard key={m.seq} m={m} role={role} gram={p.gram} hours={p.hours} />;
+                        return (
                         <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them')}>
                             <span className="btext">{m.text}</span>
                             <span className="btime">{clock(m.at)}{m.mine && chat.theyReadUpTo >= m.seq ? ' · read' : ''}</span>
                             {m.hasLink && !m.mine && <span className="linkwarn">Careful with links. Never connect your wallet or sign on another site.</span>}
                         </div>
-                    ))}
+                        );
+                    })}
                 </div>
                 {note && <div className="small chatnote" role="status">{note}</div>}
                 {chat.paused ? (
                     <div className="chatbar small muted center">Chat is paused for maintenance. Your trades are not affected.</div>
                 ) : chat.blockedByMe ? (
                     <div className="chatbar small muted center">You blocked this person. <button className="link" onClick={() => act('unblock')}>Unblock</button></div>
-                ) : (
+                ) : (<>
+                    {offerNow && onStartEscrow && (
+                        <div className="escrowbar">
+                            <button className="btn" onClick={startEscrow}>Start escrow at {offerNow.gram} GRAM</button>
+                            <div className="small muted center">{role === 'buyer'
+                                ? 'Opens the offer form, filled in. You confirm in your wallet.'
+                                : 'Opens the private deal form, filled in. You confirm in your wallet.'}</div>
+                        </div>
+                    )}
                     <form className="chatbar" onSubmit={(e) => { e.preventDefault(); send(); }}>
+                        <button type="button" className="iconbtn plusbtn" aria-label="Suggest a price" onClick={openPropose}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
                         <label className="sr" htmlFor="chatmsg">Message</label>
                         <textarea id="chatmsg" className="chatin" rows={1} placeholder="Message" maxLength={MAX_MESSAGE} value={text}
                             onChange={(e) => setText(e.target.value)}
@@ -322,7 +419,7 @@ export function ChatScreen({ me, target, onBack, onTerms }: { me: string; target
                         <button type="submit" className="sendbtn" aria-label="Send" disabled={!text.trim() || sending}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h13M12 5l7 7-7 7" /></svg></button>
                         {left < 200 && <span className="small muted counter">{left}</span>}
                     </form>
-                )}
+                </>)}
             </>)}
 
             {reporting && (
@@ -334,6 +431,26 @@ export function ChatScreen({ me, target, onBack, onTerms }: { me: string; target
                         <label className="sr" htmlFor="reason">What happened</label>
                         <textarea id="reason" className="chatin" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
                         <div className="row"><button className="ghost" onClick={() => setReporting(false)}>Cancel</button><button className="btn" onClick={report}>Send report</button></div>
+                    </div>
+                </div>
+            )}
+            {proposing && (
+                <div className="modal" role="dialog" aria-modal="true" aria-label="Suggest a price" onClick={() => setProposing(false)}>
+                    <div className="sheet" onClick={(e) => e.stopPropagation()}>
+                        <div className="grab" />
+                        <h2 className="h2">Suggest a price</h2>
+                        <div className="small muted2">This is just talk. Nothing is locked and no GRAM moves. A trade only starts when one of you signs in the wallet.</div>
+                        {listing && <div className="small muted">Listed on the blockchain at <b>{gramText(listing.priceNano)} GRAM</b></div>}
+                        <label className="field"><span className="lbl">Price (GRAM)</span>
+                            <input inputMode="decimal" value={pPrice} onChange={(e) => { setPPrice(e.target.value); setPErr(''); }} placeholder="e.g. 400" /></label>
+                        {chips.length > 0 && <div className="chips" role="group" aria-label="Quick prices">{chips.map((c) => (
+                            <button key={c.gram} type="button" className={'chip' + (pPrice === c.gram ? ' on' : '')} aria-pressed={pPrice === c.gram} onClick={() => { setPPrice(c.gram); setPErr(''); }}>
+                                {c.gram} GRAM <span className="muted">({c.label})</span></button>))}</div>}
+                        <div className="lbl">Valid for</div>
+                        <div className="chips" role="group" aria-label="Valid for">{PROPOSAL_HOURS.map((h) => (
+                            <button key={h} type="button" className={'chip' + (pHours === h ? ' on' : '')} aria-pressed={pHours === h} onClick={() => setPHours(h)}>{h}h</button>))}</div>
+                        {pErr && <div className="warnc small">{pErr}</div>}
+                        <div className="row"><button className="ghost" onClick={() => setProposing(false)}>Cancel</button><button className="btn" disabled={sending} onClick={sendProposal}>Send proposal</button></div>
                     </div>
                 </div>
             )}
