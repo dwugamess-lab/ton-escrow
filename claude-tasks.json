@@ -128,6 +128,63 @@
       "owner": true,
       "done": true,
       "note": "2026-12-10: website built in site/ (design 3, the owner's pick from the 5-AI spar; PR 39 merged). Plain HTML + CSS, no scripts, fonts served from the site, strict CSP. Owner created Cloudflare Pages project twinseal-home (build 'exit 0', output 'site'). Checked live at https://twinseal-home.pages.dev: styles, fonts, 3 app screens, poster and 18.5 s video load, no console errors, 16 links (all opened on 9 Dec). npm test 108/108."
+    },
+    {
+      "id": 18,
+      "task": "Deal chat, landing page: add ONE line under Safety 'Not done yet' on the website (site/): \"Buyer-seller deal chat: being built, not live yet.\" No chat mock-ups or screenshots (5-AI spar 10 Dec)",
+      "test": "Line shows on a phone-sized window; no other text changed; npm test passes",
+      "done": false
+    },
+    {
+      "id": 19,
+      "task": "Deal chat server in its own folder chat-server/ (Cloudflare Worker + database, reusing the messenger's Version A code: Telegram login check, ton_proof wallet sign-in, encrypted message storage, hash chain, block/report). One chat per buyer+seller+item, only those two can open it. Rate limits and a kill switch. No 10-Stars payment, no Premium rule, no refunds. Nothing deployed",
+      "test": "chat-server tests pass (fake keys only, incl. a stranger cannot read a chat and a forged wallet proof is refused); root npm test passes",
+      "done": false
+    },
+    {
+      "id": 20,
+      "task": "Deal chat hosting: compare Cloudflare Workers free plan vs AWS Lightsail (check today's limits and prices), owner picks; guide the owner click by click to create the server and database and paste the secrets into the hosting dashboard only (never into chat)",
+      "test": "Owner's choice recorded; chat server answers its health check at its public address",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 21,
+      "task": "Deal chat in the app: 'Message seller' button on the listing page, chat list (role badge, last message, unread dot), chat screen with plain messages, chat link startapp=chat_<id>, empty state, Block / Report, and the banner 'Twinseal staff never ask you to send GRAM or sign anything outside the app.' Chat code in its own files; no changes to contracts or signing code",
+      "test": "App builds (cd app && npm run build); chat opens for buyer and seller and is refused for a third wallet on testnet; npm test passes",
+      "done": false
+    },
+    {
+      "id": 22,
+      "task": "Deal chat offer cards: show the REAL on-chain offer (price, expiry, status from the chain); counter-offer sheet (price chips, expiry 1h/6h/24h/48h) is talk only; 'Start escrow' opens the existing offer/private-deal form prefilled, user still signs in their wallet",
+      "test": "New tests: card shows chain data, not chat text; prefill matches; app builds; npm test passes",
+      "done": false
+    },
+    {
+      "id": 23,
+      "task": "Deal chat chain status: 'Last confirmed blockchain event' line from verified chain data only (reuse chain.ts), and the ownership safety stop (if the item changes owner, 'Start escrow' turns off)",
+      "test": "New tests for the status line and the safety stop; app builds; npm test passes",
+      "done": false
+    },
+    {
+      "id": 24,
+      "task": "Deal chat launch rules: Terms & Privacy names the chat server and what it stores ('Not end-to-end encrypted: our server can technically access messages'; kept 90 days after a deal closes, disputes until resolved + 90 days); 'new message' alerts via @TwinsealBot with notification settings; kill switch tested",
+      "test": "Terms text reviewed by owner; alert arrives on a testnet chat; kill switch stops new messages; app builds; npm test passes",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 25,
+      "task": "Deal chat live test: owner tests chat with a real deal on mainnet; then update the website: '00 / TALK: Agree the price first' step before Lock (real screenshot), Safety lines 'Chat can't move money' and 'Chat is not end-to-end encrypted. Messages are kept for 90 days.', FAQ 'Who can read my deal chat?', scam FAQ 'Twinseal staff never appear in your deal chat.'; keep the 'Open in Telegram' button",
+      "test": "Owner confirms the real-deal chat worked; website shows the new wording on a phone-sized window; npm test passes",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 26,
+      "task": "Deal chat extras: group bot and opt-in share card for completed deals (receipt)",
+      "test": "Share card shows only what the user chose to share; tests pass; app builds",
+      "done": false
     }
   ]
 }
