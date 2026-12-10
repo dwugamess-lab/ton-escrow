@@ -203,7 +203,8 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
     const [err, setErr] = useState('');
     const create = () => {
         setErr('');
-        if (!picked?.collection) return setErr('Pick the item first.');
+        // The chat's item can't be picked (e.g. it sits in a listing): repeat why, next to the button.
+        if (!picked?.collection) return setErr(itemNote && !itemNote.startsWith('Looking') ? itemNote : 'Pick the item first.');
         const buyer = parseAddr(buyerS); if (!buyer) return setErr("The buyer's address isn't a valid TON address.");
         if (buyer.equals(Address.parse(me))) return setErr("That's your own wallet. Enter the buyer's wallet address.");
         const p = parsePrice(price); if (typeof p === 'string') return setErr(p);
