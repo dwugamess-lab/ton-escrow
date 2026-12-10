@@ -161,7 +161,8 @@
       "id": 22,
       "task": "Deal chat offer cards: show the REAL on-chain offer (price, expiry, status from the chain); counter-offer sheet (price chips, expiry 1h/6h/24h/48h) is talk only; 'Start escrow' opens the existing offer/private-deal form prefilled, user still signs in their wallet",
       "test": "New tests: card shows chain data, not chat text; prefill matches; app builds; npm test passes",
-      "done": false
+      "done": true,
+      "note": "Dec 10: chat shows 'From the blockchain' cards (listing, offer or private deal between exactly these two people on this item; price, status and time left read from the trade contract, never from chat text). The + button opens a 'Suggest a price' sheet (chips: listed, -5%, -10%, last; valid 1/6/24/48h) that sends a fixed-format proposal, shown as a dashed 'just talk' card. 'Start escrow at X GRAM' opens the offer form (buyer) or the private-deal form (seller; item auto-picked if in the wallet) filled in; the user still reviews and signs. tests/ChatCards.spec.ts (14 tests); npm test 147 pass; app builds. Live use waits for item 20."
     },
     {
       "id": 23,

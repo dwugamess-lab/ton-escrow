@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
 import { GAS, knownCollectionName } from '../config';
-import { OwnedNft, TxMessage, client, nftData, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
+import { OwnedNft, TxMessage, client, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
 import { NftPicker } from './Picker';
 import { Item, Monogram, Send } from './common';
 
@@ -178,10 +178,27 @@ export function cancelListingMsg(sale: Address, name: string) {
 }
 
 /** "Sell to a specific person": a private escrow deal. */
-export function PrivateDealForm({ me, send, onBack }: { me: string; send: Send; onBack: () => void }) {
+export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, initialItem }: {
+    me: string; send: Send; onBack: () => void; initialBuyer?: string; initialPrice?: string; initialItem?: Address;
+}) {
     const [picked, setPicked] = useState<Picked | null>(null);
-    const [buyerS, setBuyer] = useState('');
-    const [price, setPrice] = useState('');
+    const [buyerS, setBuyer] = useState(initialBuyer ?? '');
+    const [price, setPrice] = useState(initialPrice ?? '');
+    // From a chat: pick the chat's item if it is in this wallet now. If it is listed for sale,
+    // the sale contract holds it, so the seller must cancel the listing first.
+    const [itemNote, setItemNote] = useState('');
+    useEffect(() => {
+        if (!initialItem || !me) return;
+        let live = true;
+        setItemNote('Looking for the item in your wallet…');
+        ownedNfts(Address.parse(me)).then((list) => {
+            if (!live) return;
+            const n = list.find((x) => x.address.equals(initialItem));
+            if (n) { setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted }); setItemNote(''); }
+            else setItemNote("The item from your chat isn't in this wallet right now. If it is listed for sale, cancel the listing first (My trades), then come back.");
+        }).catch(() => { if (live) setItemNote("Couldn't check your wallet right now. Pick the item below."); });
+        return () => { live = false; };
+    }, [initialItem?.toString(), me]);
     const [hours, setHours] = useState('24');
     const [err, setErr] = useState('');
     const create = () => {
@@ -205,6 +222,8 @@ export function PrivateDealForm({ me, send, onBack }: { me: string; send: Send; 
     return (
         <div className="stack withcta">
             <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Sell to a specific person</div>
+            {(initialBuyer || initialPrice) && <div className="small muted2">Buyer and price filled in from your chat. Check both, then review. Nothing is sent until you confirm in your wallet.</div>}
+            {itemNote && <div className={itemNote.startsWith('Looking') ? 'small muted' : 'warnc small'}>{itemNote}</div>}
             <div className="small muted2">For a price you agreed in chat. Both sides deposit; the swap happens automatically. If the deadline passes, everyone gets their deposit back.</div>
             {picked ? <div className="card itemcard"><Monogram name={picked.name} /><div className="grow"><div className="lname">{picked.name}</div><div className="small muted">{picked.collectionLabel}</div></div><button className="link" onClick={() => setPicked(null)}>Change</button></div>
                 : <NftPicker me={me} value="" onPick={(n) => setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted })} />}

@@ -17,8 +17,8 @@ import { loadErrorText } from './errors';
 import { useTgBack } from './tg';
 import { Footer, TermsPage } from './ui/Terms';
 import { knownCollectionName } from './config';
-import { ChatList, ChatScreen, chatEnabled, useChatList } from './ui/Chat';
-import { chatIdFromStart } from './chatCore';
+import { ChatList, ChatScreen, StartEscrow, chatEnabled, useChatList } from './ui/Chat';
+import { chatIdFromStart, escrowPrefill } from './chatCore';
 
 type Tab = 'market' | 'sell' | 'trades';
 
@@ -241,7 +241,10 @@ export default function App() {
     return <Main />;
 }
 
-type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer'; initial?: string } | { kind: 'trust' } | { kind: 'record' } | { kind: 'terms' }
+type Overlay = null | { kind: 'item'; item: Item }
+    // From a chat's "Start escrow": the normal forms, filled in; Back returns to the chat.
+    | { kind: 'private'; buyer?: string; price?: string; nft?: Address; back?: Overlay }
+    | { kind: 'offer'; initial?: string; price?: string; back?: Overlay } | { kind: 'trust' } | { kind: 'record' } | { kind: 'terms' }
     | { kind: 'chats' } | { kind: 'chat'; id: string } | { kind: 'chatItem'; nft: Address; from: Item };
 
 function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => void }) {
@@ -269,7 +272,7 @@ function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => 
     );
 }
 
-function AnyOffer({ send, onBack, initial }: { send: (m: TxMessage) => void; onBack: () => void; initial?: string }) {
+function AnyOffer({ send, onBack, initial, price }: { send: (m: TxMessage) => void; onBack: () => void; initial?: string; price?: string }) {
     const [a, setA] = useState(initial ?? '');
     const [busy, setBusy] = useState(false);
     const [found, setFound] = useState<{ nft: Address; collection: Address } | null>(null);
@@ -299,7 +302,7 @@ function AnyOffer({ send, onBack, initial }: { send: (m: TxMessage) => void; onB
             {err && <div className="warnc small">{err}</div>}
             {found && <>
                 {!knownCollectionName(found.collection) && <div className="warnc small">This item is from an unverified collection.</div>}
-                <OfferForm nft={found.nft} collection={found.collection} name={nameOf(names, found.nft)} send={send} />
+                <OfferForm nft={found.nft} collection={found.collection} name={nameOf(names, found.nft)} send={send} initialPrice={price} />
             </>}
         </div>
     );
@@ -376,6 +379,13 @@ function Main() {
     const halfDone = meA ? items.filter((i) => i.st.kind === 'sale' && i.st.s.cfg.seller.equals(meA) && !i.st.s.active && !i.st.s.closed) : [];
 
     const chats = useChatList(chatEnabled() && !!me);
+    // "Start escrow" in a chat opens the normal trade form, filled in. The user still reviews and signs.
+    const startEscrow = (x: StartEscrow, from: Overlay) => {
+        window.scrollTo(0, 0);
+        const p = escrowPrefill(x.role, x.gram, x.nft.toString(), x.other.toString({ bounceable: false }));
+        if (p.form === 'offer') setOverlay({ kind: 'offer', initial: p.item, price: p.price, back: from });
+        else setOverlay({ kind: 'private', buyer: p.buyer, price: p.price, nft: Address.parse(p.item), back: from });
+    };
     const openTerms = () => { setOverlay({ kind: 'terms' }); window.scrollTo(0, 0); };
     quietRef.current = tab === 'sell' || overlay?.kind === 'private' || overlay?.kind === 'offer';
     const back = overlay ? () => setOverlay(null) : null;
@@ -389,17 +399,23 @@ function Main() {
     } else if (overlay?.kind === 'chats') {
         body = <ChatList me={me} list={chats} onOpen={(id) => setOverlay({ kind: 'chat', id })} onBack={() => { setOverlay(null); chats.load(); }} onTerms={openTerms} />;
     } else if (overlay?.kind === 'chat') {
-        body = <ChatScreen key={overlay.id} me={me} target={{ kind: 'id', id: overlay.id }} onBack={() => { setOverlay({ kind: 'chats' }); chats.load(); }} onTerms={openTerms} />;
+        const here = overlay;
+        body = <ChatScreen key={overlay.id} me={me} target={{ kind: 'id', id: overlay.id }} onBack={() => { setOverlay({ kind: 'chats' }); chats.load(); }} onTerms={openTerms}
+            items={items} onStartEscrow={(x) => startEscrow(x, here)} />;
     } else if (overlay?.kind === 'chatItem') {
-        body = <ChatScreen key={overlay.nft.toString()} me={me} target={{ kind: 'item', item: overlay.nft }} onBack={() => setOverlay({ kind: 'item', item: overlay.from })} onTerms={openTerms} />;
+        const here = overlay;
+        body = <ChatScreen key={overlay.nft.toString()} me={me} target={{ kind: 'item', item: overlay.nft }} onBack={() => setOverlay({ kind: 'item', item: overlay.from })} onTerms={openTerms}
+            items={items} onStartEscrow={(x) => startEscrow(x, here)} />;
     } else if (overlay?.kind === 'record') {
         body = <RecordPage rec={rec} names={names} updated={updated} onBack={() => setOverlay(null)} />;
     } else if (overlay?.kind === 'terms') {
         body = <TermsPage onBack={() => { setOverlay(null); window.scrollTo(0, 0); }} />;
     } else if (overlay?.kind === 'private') {
-        body = <PrivateDealForm me={me} send={send} onBack={() => setOverlay(null)} />;
+        const prev = overlay.back ?? null;
+        body = <PrivateDealForm me={me} send={send} onBack={() => setOverlay(prev)} initialBuyer={overlay.buyer} initialPrice={overlay.price} initialItem={overlay.nft} />;
     } else if (overlay?.kind === 'offer') {
-        body = <AnyOffer send={send} onBack={() => setOverlay(null)} initial={overlay.initial} />;
+        const prev = overlay.back ?? null;
+        body = <AnyOffer send={send} onBack={() => setOverlay(prev)} initial={overlay.initial} price={overlay.price} />;
     } else if (tab === 'sell') {
         body = <SellFlow key={sellKey} me={me} items={items} send={send} onPrivate={() => setOverlay({ kind: 'private' })} onBackHome={() => { setTab('market'); setSellKey(sellKey + 1); }} />;
     } else if (tab === 'trades') {
