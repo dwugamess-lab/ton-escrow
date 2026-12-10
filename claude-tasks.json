@@ -154,7 +154,8 @@
       "id": 21,
       "task": "Deal chat in the app: 'Message seller' button on the listing page, chat list (role badge, last message, unread dot), chat screen with plain messages, chat link startapp=chat_<id>, empty state, Block / Report, and the banner 'Twinseal staff never ask you to send GRAM or sign anything outside the app.' Chat code in its own files; no changes to contracts or signing code",
       "test": "App builds (cd app && npm run build); chat opens for buyer and seller and is refused for a third wallet on testnet; npm test passes",
-      "done": false
+      "done": false,
+      "note": "2026-12-10: code done, NOT marked done yet: its test needs the live chat server (item 20) on testnet. Built: app/src/chatCore.ts (client), app/src/ui/Chat.tsx (wallet sign-in via ton_proof, chat list with unread, chat screen with 5 s polling, 'Before you chat' sheet, Block/Report, link warning, startapp=chat_<id>), 'Message seller' on listings, Chats entry in My trades. Hidden unless VITE_CHAT_API is set. Client tested against the real server code (tests/ChatServer.spec.ts); npm test 133/133; app build OK; screenshots with a mocked server."
     },
     {
       "id": 22,

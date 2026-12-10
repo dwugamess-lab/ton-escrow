@@ -73,3 +73,7 @@ export const GAS = {
 // test coins. Mainnet starts with a fresh registry.
 // Mainnet: the first registry (Dec 2026, never traded), replaced after round 7 (H-01).
 export const RETIRED_REGISTRIES: string[] = NETWORK === 'mainnet' ? ['EQDgx_VvK8KsGBJ3w3safD1H8DPZp-uwK7gHbEanMwoW2_mR'] : [];
+
+// Deal chat server (chat-server/ in this repo). Empty = chat is switched off and hidden,
+// e.g. until the server is online. Set VITE_CHAT_API on the host to switch it on.
+export const CHAT_API = ((import.meta.env.VITE_CHAT_API as string | undefined) || '').trim();

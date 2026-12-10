@@ -17,6 +17,8 @@ import { loadErrorText } from './errors';
 import { useTgBack } from './tg';
 import { Footer, TermsPage } from './ui/Terms';
 import { knownCollectionName } from './config';
+import { ChatList, ChatScreen, chatEnabled, useChatList } from './ui/Chat';
+import { chatIdFromStart } from './chatCore';
 
 type Tab = 'market' | 'sell' | 'trades';
 
@@ -34,6 +36,15 @@ function startParamDeal(): string | null {
     const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param
         || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
     return sp?.startsWith('deal_') ? sp.slice(5) : null;
+}
+
+/** Chat link: t.me/<bot>?startapp=chat_<id>. */
+function startParamChat(): string | null {
+    const url = new URL(window.location.href);
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param
+        || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
+    return chatIdFromStart(sp);
 }
 
 /** Open straight on Terms & Privacy: ?page=terms, or t.me/<bot>?startapp=terms. */
@@ -230,7 +241,8 @@ export default function App() {
     return <Main />;
 }
 
-type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer'; initial?: string } | { kind: 'trust' } | { kind: 'record' } | { kind: 'terms' };
+type Overlay = null | { kind: 'item'; item: Item } | { kind: 'private' } | { kind: 'offer'; initial?: string } | { kind: 'trust' } | { kind: 'record' } | { kind: 'terms' }
+    | { kind: 'chats' } | { kind: 'chat'; id: string } | { kind: 'chatItem'; nft: Address; from: Item };
 
 function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => void }) {
     return (
@@ -298,7 +310,11 @@ function Main() {
     const [tcui] = useTonConnectUI();
     useEffect(() => { tcui.setConnectionNetwork(CHAIN_ID); }, [tcui]);
     const [tab, setTab] = useState<Tab>(startParamDeal() ? 'trades' : 'market');
-    const [overlay, setOverlay] = useState<Overlay>(() => (startOnTerms() ? { kind: 'terms' } : null));
+    const [overlay, setOverlay] = useState<Overlay>(() => {
+        if (startOnTerms()) return { kind: 'terms' };
+        const chatId = chatEnabled() ? startParamChat() : null;
+        return chatId ? { kind: 'chat', id: chatId } : null;
+    });
     const [sellKey, setSellKey] = useState(0);
     const [items, setItems] = useState<Item[]>([]);
     const [linked, setLinked] = useState<Item | null>(null);
@@ -359,6 +375,8 @@ function Main() {
     const meA = me ? Address.parse(me) : null;
     const halfDone = meA ? items.filter((i) => i.st.kind === 'sale' && i.st.s.cfg.seller.equals(meA) && !i.st.s.active && !i.st.s.closed) : [];
 
+    const chats = useChatList(chatEnabled() && !!me);
+    const openTerms = () => { setOverlay({ kind: 'terms' }); window.scrollTo(0, 0); };
     quietRef.current = tab === 'sell' || overlay?.kind === 'private' || overlay?.kind === 'offer';
     const back = overlay ? () => setOverlay(null) : null;
     useTgBack(back);
@@ -366,7 +384,14 @@ function Main() {
     let body: JSX.Element;
     if (overlay?.kind === 'item') {
         const live = items.find((i) => i.c.address.equals(overlay.item.c.address)) ?? overlay.item;
-        body = <ItemPage item={live} me={me} names={names} v={checks[live.c.address.toString()]} send={send} onBack={() => setOverlay(null)} rec={rec} />;
+        body = <ItemPage item={live} me={me} names={names} v={checks[live.c.address.toString()]} send={send} onBack={() => setOverlay(null)} rec={rec}
+            onMessage={chatEnabled() && live.st.kind === 'sale' ? () => setOverlay({ kind: 'chatItem', nft: live.st.s.cfg.nft, from: live }) : undefined} />;
+    } else if (overlay?.kind === 'chats') {
+        body = <ChatList me={me} list={chats} onOpen={(id) => setOverlay({ kind: 'chat', id })} onBack={() => { setOverlay(null); chats.load(); }} onTerms={openTerms} />;
+    } else if (overlay?.kind === 'chat') {
+        body = <ChatScreen key={overlay.id} me={me} target={{ kind: 'id', id: overlay.id }} onBack={() => { setOverlay({ kind: 'chats' }); chats.load(); }} onTerms={openTerms} />;
+    } else if (overlay?.kind === 'chatItem') {
+        body = <ChatScreen key={overlay.nft.toString()} me={me} target={{ kind: 'item', item: overlay.nft }} onBack={() => setOverlay({ kind: 'item', item: overlay.from })} onTerms={openTerms} />;
     } else if (overlay?.kind === 'record') {
         body = <RecordPage rec={rec} names={names} updated={updated} onBack={() => setOverlay(null)} />;
     } else if (overlay?.kind === 'terms') {
@@ -378,7 +403,18 @@ function Main() {
     } else if (tab === 'sell') {
         body = <SellFlow key={sellKey} me={me} items={items} send={send} onPrivate={() => setOverlay({ kind: 'private' })} onBackHome={() => { setTab('market'); setSellKey(sellKey + 1); }} />;
     } else if (tab === 'trades') {
-        body = <MyTrades me={me} rows={rows} names={names} onNewOffer={() => setOverlay({ kind: 'offer' })} />;
+        body = (
+            <div className="stack">
+                {chatEnabled() && me && (
+                    <button className="card chatentry" onClick={() => setOverlay({ kind: 'chats' })}>
+                        <span className="grow left"><b>Chats</b><span className="small muted2 block">Talk to the other side of your trades</span></span>
+                        {chats.unread > 0 && <span className="badgecount static" aria-label={`${chats.unread} unread messages`}>{chats.unread}</span>}
+                        <span aria-hidden="true">›</span>
+                    </button>
+                )}
+                <MyTrades me={me} rows={rows} names={names} onNewOffer={() => setOverlay({ kind: 'offer' })} />
+            </div>
+        );
     } else {
         body = (
             <div className="stack">
@@ -410,7 +446,7 @@ function Main() {
             {!REGISTRY && <div className="warnc">Registry address not configured (VITE_REGISTRY).</div>}
             {error && <div className="status st-amber"><div className="row"><span className="small">{error}</span><button className="link" onClick={() => { setLoading(true); reload(); }}>Refresh</button></div></div>}
             <StatusCard status={status} onClose={clearStatus} onMyTrades={() => { clearStatus(); setOverlay(null); setTab('trades'); }} />
-            <main className="content">{loading && overlay?.kind !== 'terms' ? <p className="muted">Loading the market…</p> : body}</main>
+            <main className="content">{loading && overlay?.kind !== 'terms' && overlay?.kind !== 'chat' ? <p className="muted">Loading the market…</p> : body}</main>
             {!overlay && <Footer onTerms={() => { setOverlay({ kind: 'terms' }); window.scrollTo(0, 0); }} onSafety={NETWORK === 'mainnet' ? () => setOverlay({ kind: 'trust' }) : undefined} />}
             <nav className="tabbar" aria-label="Main">
                 {(['market', 'sell', 'trades'] as Tab[]).map((t) => (
