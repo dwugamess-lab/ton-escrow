@@ -1,4 +1,5 @@
-// Security lint rules for the deal chat server (chat-server/src) and the Mini App (app/src).
+// Security lint rules for the deal chat server (chat-server/src), the Mini App (app/src) and the keeper bot and
+// admin scripts (scripts/).
 // Run by .github/workflows/chat-security-scan.yml. The lint tools have their own package.json and lock file in
 // this folder (npm ci here), so nothing is added to the app or the chat server.
 // Findings are warnings for a person to sort (most "object injection" hits are false alarms).
@@ -13,7 +14,7 @@ const warn = (plugin, prefix, names) =>
 
 module.exports = [
     {
-        files: ['chat-server/src/**/*.ts', 'app/src/**/*.ts', 'app/src/**/*.tsx'],
+        files: ['chat-server/src/**/*.ts', 'app/src/**/*.ts', 'app/src/**/*.tsx', 'scripts/**/*.ts'],
         languageOptions: {
             parser: tseslint.parser,
             parserOptions: { ecmaFeatures: { jsx: true }, sourceType: 'module' },
