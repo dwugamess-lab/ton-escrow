@@ -1,0 +1,183 @@
+name: Security scan (chat server and app)
+
+# Free scanners for the deal chat server (chat-server/) and the Mini App (app/), added 11 Dec 2026.
+# The contract scanners (Misti + TSA) are in security-scan.yml.
+#   codeql    - GitHub CodeQL (security-extended + security-and-quality) on the TypeScript, and on these workflow files
+#   semgrep   - Semgrep community rule packs (JavaScript/TypeScript, React, Node, OWASP Top 10, CWE Top 25, JWT,
+#               XSS, secrets, GitHub Actions)
+#   eslint    - ESLint security rules (eslint-plugin-security, no-unsanitized, Microsoft SDL, React)
+#   secrets   - Gitleaks and TruffleHog over the WHOLE git history (secret values are never printed)
+#   deps      - npm audit and OSV-Scanner on all three package-lock.json files
+#   workflows - zizmor checks of the GitHub Actions files
+# Findings are printed into each job's log (never secret values) and don't fail the run: a person sorts real
+# problems from false alarms. Results so far: docs/SECURITY_REVIEW.md, "Free scanners on the chat server".
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['chat-server/**', 'app/**', 'package.json', 'package-lock.json', '.github/**']
+  push:
+    branches: ['main', 'claude/**']
+    paths: ['chat-server/**', 'app/**', 'package.json', 'package-lock.json', '.github/**']
+  schedule:
+    - cron: '41 4 * * 1'   # weekly (Monday): new advisories appear even when the code doesn't change
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-security-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write   # CodeQL results also appear in the repo's Security tab
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: javascript-typescript
+            config: "paths: ['chat-server/src', 'app/src']"
+          - language: actions
+            config: "name: workflows"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4 (the commit GitHub used for @v4 on 10 Dec 2026)
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended,security-and-quality
+          config: ${{ matrix.config }}
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4 (same commit)
+        with:
+          category: /language:${{ matrix.language }}
+          output: codeql-results
+      - name: Print findings
+        run: |
+          for f in codeql-results/*.sarif; do
+            echo "== $f: $(jq '[.runs[].results[]] | length' "$f") result(s)"
+            jq -r '.runs[]
+              | ([.tool.driver.rules[]?, .tool.extensions[]?.rules[]?]
+                 | map({key: .id, value: (.properties["security-severity"] // "-")}) | from_entries) as $sev
+              | .results[]
+              | "\($sev[.ruleId] // "-")\t\(.ruleId)\t\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)\t\(.message.text | gsub("\n"; " ") | .[0:220])"' "$f" | sort -r
+          done
+
+  semgrep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: Semgrep community rule packs
+        run: |
+          pipx install semgrep==1.189.0
+          semgrep --version
+          mkdir -p reports
+          for pack in p/default p/javascript p/typescript p/react p/nodejs p/owasp-top-ten p/cwe-top-25 p/jwt p/xss p/secrets p/github-actions; do
+            out="reports/semgrep-$(echo "$pack" | tr '/' '_').json"
+            semgrep scan --metrics=off --disable-version-check --quiet --config "$pack" --json --output "$out" \
+              chat-server/src app/src .github/workflows || true
+            if [ -s "$out" ]; then
+              echo "== $pack: $(jq '.results | length' "$out") finding(s) in $(jq '(.paths.scanned // []) | length' "$out") file(s), $(jq '.errors | length' "$out") error(s)"
+            else
+              echo "== $pack: no output (rule pack missing or the scan failed)"
+            fi
+          done
+          echo '--- Findings (severity, rule, place, message) ---'
+          jq -r '.results[] | "\(.extra.severity)\t\(.check_id)\t\(.path):\(.start.line)\t\(.extra.message | gsub("\n"; " ") | .[0:220])"' reports/semgrep-*.json 2>/dev/null | sort -u
+          echo '--- Scan errors ---'
+          jq -r '.errors[]? | "\(.type // "")\t\(.path // "")\t\(.message // "" | gsub("\n"; " ") | .[0:200])"' reports/semgrep-*.json 2>/dev/null | sort -u | head -40
+
+  eslint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - name: ESLint security rules
+        run: |
+          npm ci --prefix .github/security --ignore-scripts --no-audit --no-fund
+          .github/security/node_modules/.bin/eslint -c .github/security/eslint.security.cjs --no-inline-config \
+            chat-server/src app/src || true
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Gitleaks (whole history; secret values hidden)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download -R gitleaks/gitleaks -p 'gitleaks_*_linux_x64.tar.gz' -p 'gitleaks_*_checksums.txt' -D /tmp/gl
+          (cd /tmp/gl && sha256sum --ignore-missing -c gitleaks_*_checksums.txt)
+          tar -xzf /tmp/gl/gitleaks_*_linux_x64.tar.gz -C /tmp/gl gitleaks
+          /tmp/gl/gitleaks version
+          /tmp/gl/gitleaks git --redact=100 --no-banner --report-format json --report-path /tmp/gitleaks.json . || true
+          echo "Gitleaks: $(jq length /tmp/gitleaks.json) finding(s) in $(git rev-list --all --count) commits"
+          jq -r '.[] | "\(.RuleID)\t\(.File):\(.StartLine)\tcommit \(.Commit[0:8])"' /tmp/gitleaks.json
+      - name: TruffleHog (whole history; secret values hidden; no live key checks)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download -R trufflesecurity/trufflehog -p 'trufflehog_*_linux_amd64.tar.gz' -p 'trufflehog_*_checksums.txt' -D /tmp/th
+          (cd /tmp/th && sha256sum --ignore-missing -c trufflehog_*_checksums.txt)
+          tar -xzf /tmp/th/trufflehog_*_linux_amd64.tar.gz -C /tmp/th trufflehog
+          /tmp/th/trufflehog --version 2>&1 | head -1
+          /tmp/th/trufflehog git "file://$PWD" --no-verification --no-update --json > /tmp/th.json 2> /tmp/th.err || true
+          echo "TruffleHog: $(jq -s 'map(select(.DetectorName != null)) | length' /tmp/th.json) finding(s)"
+          jq -r 'select(.DetectorName != null) | "\(.DetectorName)\t\(.SourceMetadata.Data.Git.file // "?"):\(.SourceMetadata.Data.Git.line // "?")\tcommit \((.SourceMetadata.Data.Git.commit // "")[0:8])"' /tmp/th.json | sort -u
+          grep -iE '"level":"error"|finished scanning' /tmp/th.err | cut -c1-300 | tail -5 || true
+
+  deps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - name: npm audit (everything, then only what ships)
+        run: |
+          for d in . app chat-server; do
+            for mode in all shipped; do
+              flags='--package-lock-only --json'; [ "$mode" = shipped ] && flags="$flags --omit=dev"
+              (cd "$d" && npm audit $flags > /tmp/audit.json 2>/dev/null || true)
+              echo "== $d ($mode): $(jq -c '.metadata.vulnerabilities' /tmp/audit.json)"
+              jq -r '.vulnerabilities // {} | to_entries[] | "  \(.value.severity)\t\(.key)\t\(.value.range)\t\(if .value.isDirect then "direct" else "inside another package" end)"' /tmp/audit.json
+            done
+          done
+      - name: OSV-Scanner
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download -R google/osv-scanner -p 'osv-scanner_linux_amd64' -p 'osv-scanner_SHA256SUMS' -D /tmp/osv
+          (cd /tmp/osv && sha256sum --ignore-missing -c osv-scanner_SHA256SUMS)
+          chmod +x /tmp/osv/osv-scanner_linux_amd64
+          /tmp/osv/osv-scanner_linux_amd64 --version
+          /tmp/osv/osv-scanner_linux_amd64 scan source --format json \
+            -L package-lock.json -L app/package-lock.json -L chat-server/package-lock.json > /tmp/osv.json || true
+          jq -r '.results[]? | (.source.path | sub(".*/ton-escrow/"; "")) as $s | .packages[]?
+            | "\($s)\t\(.package.name)@\(.package.version)\t\([.vulnerabilities[]?.id] | join(","))\tmax severity \([.groups[]?.max_severity] | join(","))"' /tmp/osv.json
+          echo '--- What each advisory is about (and the first fixed version) ---'
+          jq -r '[.results[]?.packages[]?.vulnerabilities[]?] | unique_by(.id)[]
+            | "\(.id)\t\(.summary // "-" | .[0:150])\tfixed in: \([.affected[]?.ranges[]?.events[]? | .fixed // empty] | unique | join(", ") | if . == "" then "no fix yet" else . end)"' /tmp/osv.json
+
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: zizmor (GitHub Actions checks)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          pipx install zizmor==1.33.1
+          zizmor --format plain .github/workflows || true

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Address, toNano, fromNano } from '@ton/core';
+import { Address, fromNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
-import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID } from './config';
+import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID, CHAT_API } from './config';
 import {
     scanRegistry, readState, readVerified, expectedAddress, nftData, TxMessage,
     txPauseRegistry, txSetMaxPrice, registryConfig, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, txSetCollection, POST_BETA_FEES, TG_USERNAMES, TG_NUMBERS, collectionTerms, deployRegistryMessage, isDeployed,
@@ -260,7 +260,9 @@ function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => 
                     <div className="trow stackrow"><span>Who holds your item</span><span>Its own escrow contract, never Twinseal</span></div>
                 </div>
                 <b>What we have done</b>
-                <div className="small muted2">Automated security scanners; hundreds of random test trades, including mistakes and attacks, checked by computer (fuzz testing); and five AI-assisted code reviews (Claude, ChatGPT, Gemini, Grok, DeepSeek). These reduce risk. A professional audit is planned before the beta limits go up.</div>
+                <div className="small muted2">Escrow contracts: automated security scanners; hundreds of random test trades, including mistakes and attacks, checked by computer (fuzz testing); and five AI-assisted code reviews (Claude, ChatGPT, Gemini, Grok, DeepSeek).</div>
+                {CHAT_API && <div className="small muted2">Deal chat: a line-by-line review of the chat server, argued over by the same five AIs until all of them agreed (30 problems found and fixed, each with a test), then nine free security scanners, which found no new problems in the chat code. Chat can never move GRAM or items.</div>}
+                <div className="small muted2">These reduce risk, but they are not a professional audit. A professional audit is planned before the beta limits go up.</div>
                 <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md" target="_blank" rel="noreferrer">Read the security summary</a>
                 <b>Twinseal-verified means</b>
                 <div className="small muted2">The item cannot be changed by its creator and comes from a known issuer (Telegram). We checked the collection. Others show as unverified.</div>

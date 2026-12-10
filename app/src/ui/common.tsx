@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
 import { CHAIN_ID } from '../config';
-import { AnyState, Child, TxMessage, Verification, checkDelivery, nftNames, short, ton } from '../chain';
+import { AnyState, Child, TxMessage, Verification, checkDelivery, nftNames, ton } from '../chain';
 import { classifySendError } from '../errors';
 import { haptic } from '../tg';
 

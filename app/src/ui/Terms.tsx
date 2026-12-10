@@ -71,7 +71,7 @@ export function TermsPage({ onBack }: { onBack: () => void }) {
 
             <Section id="t-risk" title="3. Risks you should know">
                 <ul className="tlist">
-                    <li><b>No professional audit yet.</b> The contracts were checked with automated tests, security scanners and several AI-assisted reviews (<a href={REVIEW_URL} target="_blank" rel="noreferrer">security summary</a>). That lowers the risk; it does not remove it. A bug could still lose funds.</li>
+                    <li><b>No professional audit yet.</b> The contracts{CHAT ? ' and the deal chat server' : ''} were checked with automated tests, security scanners and several AI-assisted reviews (<a href={REVIEW_URL} target="_blank" rel="noreferrer">security summary</a>). That lowers the risk; it does not remove it. A bug could still lose funds.</li>
                     <li><b>Blockchain transactions are final.</b> Before you sign, check the item, the amount and the full address in your wallet.</li>
                     <li><b>Scams.</b> Only use {bot}. We never message you first and never ask for your recovery words. Fake bots and look-alike addresses are common.</li>
                     <li><b>Outside services.</b> Telegram controls usernames and numbers and may change how they work. The TON network, your wallet app or the data service the app reads from can be slow or down for a while.</li>
