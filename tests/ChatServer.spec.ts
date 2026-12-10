@@ -1,0 +1,380 @@
+// Deal chat server (chat-server/): login checks, who can read what, limits, kill switch,
+// tamper evidence, and the blockchain check that decides who the seller is.
+// Fake keys and fake tokens only. Uses a real SQLite database in memory.
+import { readFileSync } from 'node:fs';
+import { createHmac, createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { Address, toNano } from '@ton/core';
+import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
+import { createServer, Env, D1, D1Stmt } from '../chat-server/src/server';
+import { ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, SALE_CODE_HASH } from '../chat-server/src/chain';
+import { validateInitData, verifyTonProof, rawAddress } from '../chat-server/src/lib';
+import { Sale } from '../build/Marketplace/Marketplace_Sale';
+import { setup, createSale, transferNft } from './helpers';
+
+// ---------- a D1-shaped wrapper around node:sqlite ----------
+function d1(db: DatabaseSync): D1 {
+    const stmt = (sql: string, args: any[] = []): D1Stmt => ({
+        bind: (...a: unknown[]) => stmt(sql, a as any[]),
+        first: async () => (db.prepare(sql).get(...args) as any) ?? null,
+        all: async () => ({ results: db.prepare(sql).all(...args) as any[] }),
+        run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+    });
+    return {
+        prepare: (sql) => stmt(sql),
+        batch: async (stmts) => {
+            db.exec('BEGIN');
+            try { for (const s of stmts) await s.run(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+        },
+    };
+}
+
+const BOT = '123456:FAKE-BOT-TOKEN-FOR-TESTS';
+const DOMAIN = 'twinseal.pages.dev';
+const ORIGIN = 'https://twinseal.pages.dev';
+const addr = (b: string) => Address.parseRaw('0:' + b.repeat(32));
+const REGISTRY = addr('11');
+const COLLECTION = addr('22');
+const OTHER_COLLECTION = addr('23');
+
+// ---------- Telegram logins (signed like Telegram does) ----------
+function initData(userId: number, authDate = Math.floor(Date.now() / 1000), token = BOT): string {
+    const fields: Record<string, string> = { auth_date: String(authDate), query_id: 'q' + userId, user: JSON.stringify({ id: userId, first_name: 'U' + userId }) };
+    const check = Object.keys(fields).sort().map((k) => `${k}=${fields[k]}`).join('\n');
+    const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+    const hash = createHmac('sha256', secret).update(check).digest('hex');
+    return new URLSearchParams({ ...fields, hash }).toString();
+}
+
+// ---------- wallets and TON Connect proofs (independent of the server's code) ----------
+interface W { addr: Address; raw: string; kp: KeyPair }
+async function wallet(b: string): Promise<W> {
+    const kp = keyPairFromSeed(createHash('sha256').update('seed' + b).digest());
+    const a = addr(b);
+    return { addr: a, raw: a.toRawString(), kp };
+}
+function tonProof(w: W, payload: string, opts: { domain?: string; ts?: number; signer?: KeyPair } = {}) {
+    const domain = opts.domain ?? DOMAIN;
+    const ts = opts.ts ?? Math.floor(Date.now() / 1000);
+    const wc = Buffer.alloc(4); wc.writeInt32BE(w.addr.workChain);
+    const dl = Buffer.alloc(4); dl.writeUInt32LE(Buffer.byteLength(domain));
+    const tsb = Buffer.alloc(8); tsb.writeBigUInt64LE(BigInt(ts));
+    const msg = Buffer.concat([Buffer.from('ton-proof-item-v2/'), wc, w.addr.hash, dl, Buffer.from(domain), tsb, Buffer.from(payload)]);
+    const full = Buffer.concat([Buffer.from([0xff, 0xff]), Buffer.from('ton-connect'), createHash('sha256').update(msg).digest()]);
+    const sig = sign(createHash('sha256').update(full).digest(), (opts.signer ?? w.kp).secretKey);
+    return { timestamp: ts, domain: { lengthBytes: Buffer.byteLength(domain), value: domain }, payload, signature: sig.toString('base64') };
+}
+
+// ---------- fake blockchain ----------
+const nfts = new Map<string, NftInfo>();
+const pubkeys = new Map<string, string>();
+const confirmByCollection = new Set<string>(); // "collection|index" pairs that the collection confirms
+const fakeReads: ChainReads = {
+    nftData: async (a) => nfts.get(a.toRawString()) ?? null,
+    nftAddressByIndex: async (c, i) => {
+        for (const [raw, info] of nfts) if (info.collection?.equals(c) && info.index === i && confirmByCollection.has(raw)) return Address.parseRaw(raw);
+        return null;
+    },
+    codeHash: async () => null,
+    saleState: async () => null,
+    publicKey: async (a) => pubkeys.get(a.toRawString()) ?? null,
+};
+function addItem(b: string, owner: Address, index: bigint, collection = COLLECTION, confirmed = true) {
+    const a = addr(b);
+    nfts.set(a.toRawString(), { index, collection, owner });
+    if (confirmed) confirmByCollection.add(a.toRawString());
+    return a;
+}
+
+// ---------- the server under test ----------
+let db: DatabaseSync;
+let env: Env;
+const server = createServer(() => fakeReads);
+
+async function call(user: number | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+    const h: Record<string, string> = { 'Content-Type': 'application/json', Origin: ORIGIN, ...headers };
+    if (user !== null) h['X-Init-Data'] = initData(user);
+    const res = await server.fetch(new Request('https://chat.example' + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+    return { status: res.status, data: (await res.json().catch(() => null)) as any, headers: res.headers };
+}
+
+async function link(user: number, w: W, proofOpts: Parameters<typeof tonProof>[2] = {}) {
+    const { data } = await call(user, 'GET', '/api/proof/payload');
+    return call(user, 'POST', '/api/wallet/link', { address: w.addr.toString(), proof: tonProof(w, data.payload, proofOpts), network: '-239' });
+}
+
+let seller: W, buyer: W, stranger: W;
+const SELLER = 1001, BUYER = 1002, STRANGER = 1003;
+let item: Address;
+
+beforeAll(async () => {
+    seller = await wallet('aa');
+    buyer = await wallet('bb');
+    stranger = await wallet('cc');
+    for (const w of [seller, buyer, stranger]) pubkeys.set(w.raw, w.kp.publicKey.toString('hex'));
+    item = addItem('dd', seller.addr, 7n);
+});
+
+beforeEach(() => {
+    db = new DatabaseSync(':memory:');
+    db.exec(readFileSync(__dirname + '/../chat-server/schema.sql', 'utf8'));
+    env = {
+        DB: d1(db), BOT_TOKEN: BOT, MSG_KEY: Buffer.alloc(32, 7).toString('base64'), TON_NETWORK: 'mainnet',
+        FRONTEND_DOMAIN: DOMAIN, FRONTEND_ORIGINS: ORIGIN, REGISTRY: REGISTRY.toString(), COLLECTIONS: COLLECTION.toString(),
+    };
+});
+
+async function readyChat() {
+    expect((await link(SELLER, seller)).status).toBe(200);
+    expect((await link(BUYER, buyer)).status).toBe(200);
+    expect((await link(STRANGER, stranger)).status).toBe(200);
+    const r = await call(BUYER, 'POST', '/api/chats', { item: item.toString() });
+    expect(r.status).toBe(200);
+    return r.data.id as string;
+}
+
+describe('chat server: Telegram login', () => {
+    it('accepts a real Telegram login and refuses forged, missing or old ones', async () => {
+        await expect(validateInitData(initData(5), BOT)).resolves.toMatchObject({ id: 5 });
+        await expect(validateInitData(initData(5, undefined, '999:OTHER'), BOT)).rejects.toThrow('login check failed');
+        await expect(validateInitData(initData(5, Math.floor(Date.now() / 1000) - 2 * 86400), BOT)).rejects.toThrow('expired');
+        await expect(validateInitData(initData(5).replace('id%22%3A5', 'id%22%3A6'), BOT)).rejects.toThrow('login check failed');
+        expect((await call(null, 'GET', '/api/me')).status).toBe(401);
+        expect((await call(null, 'GET', '/api/chats', undefined, { 'X-Init-Data': 'hash=00&auth_date=1' })).status).toBe(401);
+    });
+});
+
+describe('chat server: wallet proof', () => {
+    it('links a wallet with a valid proof', async () => {
+        const r = await link(BUYER, buyer);
+        expect(r.status).toBe(200);
+        expect(r.data.wallet).toBe(buyer.addr.toString({ bounceable: false }));
+        expect((await call(BUYER, 'GET', '/api/me')).data.wallet).toBe(r.data.wallet);
+    });
+
+    it('refuses a forged proof (signed by another key)', async () => {
+        const r = await link(STRANGER, buyer, { signer: stranger.kp });
+        expect(r.status).toBe(400);
+        expect(r.data.error).toMatch(/signature/);
+        expect((await call(STRANGER, 'GET', '/api/me')).data.wallet).toBeNull();
+    });
+
+    it('refuses a proof for another website, an old proof, and a reused code', async () => {
+        expect((await link(BUYER, buyer, { domain: 'evil.example' })).data.error).toMatch(/another website/);
+        expect((await link(BUYER, buyer, { ts: Math.floor(Date.now() / 1000) - 3600 })).data.error).toMatch(/expired/);
+        const { data } = await call(BUYER, 'GET', '/api/proof/payload');
+        const proof = tonProof(buyer, data.payload);
+        expect((await call(BUYER, 'POST', '/api/wallet/link', { address: buyer.raw, proof })).status).toBe(200);
+        expect((await call(BUYER, 'POST', '/api/wallet/link', { address: buyer.raw, proof })).data.error).toMatch(/expired/);
+    });
+
+    it("refuses a code issued to another Telegram user", async () => {
+        const { data } = await call(STRANGER, 'GET', '/api/proof/payload');
+        const r = await call(BUYER, 'POST', '/api/wallet/link', { address: buyer.raw, proof: tonProof(buyer, data.payload) });
+        expect(r.status).toBe(400);
+    });
+
+    it('refuses the wrong network and wallets that are not active', async () => {
+        const { data } = await call(BUYER, 'GET', '/api/proof/payload');
+        const r = await call(BUYER, 'POST', '/api/wallet/link', { address: buyer.raw, proof: tonProof(buyer, data.payload), network: '-3' });
+        expect(r.data.error).toMatch(/switch your wallet to mainnet/);
+        const ghost = await wallet('ee');
+        expect((await link(BUYER, ghost)).data.error).toMatch(/not active/);
+    });
+
+    it('the proof check itself rejects a tampered payload or address', async () => {
+        const p = tonProof(buyer, 'abc');
+        const key = buyer.kp.publicKey.toString('hex');
+        await expect(verifyTonProof({ address: buyer.raw, proof: p, publicKeyHex: key, expectedDomain: DOMAIN })).resolves.toBeUndefined();
+        await expect(verifyTonProof({ address: buyer.raw, proof: { ...p, payload: 'abd' }, publicKeyHex: key, expectedDomain: DOMAIN })).rejects.toThrow();
+        await expect(verifyTonProof({ address: seller.raw, proof: p, publicKeyHex: key, expectedDomain: DOMAIN })).rejects.toThrow();
+        await expect(verifyTonProof({ address: buyer.raw, proof: { ...p, signature: 'AAAA' }, publicKeyHex: key, expectedDomain: DOMAIN })).rejects.toThrow();
+    });
+
+    it('moving a wallet to a new Telegram account releases the old link', async () => {
+        expect((await link(BUYER, buyer)).status).toBe(200);
+        expect((await link(STRANGER, buyer)).status).toBe(200);
+        expect((await call(BUYER, 'GET', '/api/me')).data.wallet).toBeNull();
+    });
+});
+
+describe('chat server: who can open and read a chat', () => {
+    it('buyer and seller can talk; the seller comes from the blockchain', async () => {
+        const id = await readyChat();
+        const sent = await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'Hi, would you take 40 GRAM?' });
+        expect(sent.status).toBe(200);
+        const s = await call(SELLER, 'GET', `/api/chats/${id}`);
+        expect(s.status).toBe(200);
+        expect(s.data.role).toBe('seller');
+        expect(s.data.other).toBe(buyer.addr.toString({ bounceable: false }));
+        expect(s.data.messages.map((m: any) => m.text)).toEqual(['Hi, would you take 40 GRAM?']);
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: '45 and it is yours' })).status).toBe(200);
+        const b = await call(BUYER, 'GET', `/api/chats/${id}`);
+        expect(b.data.messages.map((m: any) => [m.mine, m.text])).toEqual([[true, 'Hi, would you take 40 GRAM?'], [false, '45 and it is yours']]);
+        expect(b.data.theyReadUpTo).toBe(2);
+    });
+
+    it('a stranger cannot read, write, block, report or verify a chat', async () => {
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'secret' });
+        for (const [m, p] of [['GET', ''], ['POST', '/messages'], ['POST', '/block'], ['POST', '/report'], ['GET', '/verify']]) {
+            const r = await call(STRANGER, m, `/api/chats/${id}${p}`, m === 'POST' ? { text: 'x' } : undefined);
+            expect(r.status).toBe(404);
+            expect(JSON.stringify(r.data)).not.toContain('secret');
+        }
+        expect((await call(STRANGER, 'GET', '/api/chats')).data.chats).toEqual([]);
+        // A user without a linked wallet can't see anything either.
+        expect((await call(4242, 'GET', `/api/chats/${id}`)).status).toBe(403);
+    });
+
+    it('nobody can pick the seller: a chat is always with the item\'s real owner', async () => {
+        await readyChat();
+        // The stranger asks about the same item: the chat is with the seller, not with anyone they name.
+        const r = await call(STRANGER, 'POST', '/api/chats', { item: item.toString(), seller: buyer.raw });
+        expect(r.status).toBe(200);
+        expect(r.data.other).toBe(seller.addr.toString({ bounceable: false }));
+        expect(r.data.role).toBe('buyer');
+    });
+
+    it('one chat per item, seller and buyer', async () => {
+        const id = await readyChat();
+        const again = await call(BUYER, 'POST', '/api/chats', { item: item.toRawString() });
+        expect(again.data.id).toBe(id);
+        expect((db.prepare('SELECT COUNT(*) AS n FROM chats').get() as any).n).toBe(1);
+    });
+
+    it('the seller sees a chat only once the buyer has written', async () => {
+        const id = await readyChat();
+        expect((await call(SELLER, 'GET', '/api/chats')).data.chats).toEqual([]);
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'hello' });
+        const list = (await call(SELLER, 'GET', '/api/chats')).data.chats;
+        expect(list).toHaveLength(1);
+        expect(list[0]).toMatchObject({ id, unread: 1, role: 'seller', preview: 'hello' });
+        await call(SELLER, 'GET', `/api/chats/${id}`);
+        expect((await call(SELLER, 'GET', '/api/chats')).data.chats[0].unread).toBe(0);
+    });
+
+    it('refuses items that are not real, not ours to chat about, or your own', async () => {
+        await readyChat();
+        const fakeItem = addItem('f1', seller.addr, 8n, COLLECTION, false); // claims the collection, collection disagrees
+        expect((await call(BUYER, 'POST', '/api/chats', { item: fakeItem.toString() })).data.error).toMatch(/does not confirm/);
+        const other = addItem('f2', seller.addr, 9n, OTHER_COLLECTION);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: other.toString() })).data.error).toMatch(/usernames and numbers/);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: addr('f3').toString() })).data.error).toMatch(/Could not find/);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: 'nonsense' })).data.error).toMatch(/Not a valid/);
+        expect((await call(SELLER, 'POST', '/api/chats', { item: item.toString() })).data.error).toMatch(/your own item/);
+    });
+
+    it('chat ids that are not ours look the same as ones that do not exist', async () => {
+        await readyChat();
+        expect((await call(STRANGER, 'GET', '/api/chats/' + '0'.repeat(24))).status).toBe(404);
+        expect((await call(STRANGER, 'GET', '/api/chats/not-an-id')).status).toBe(404);
+    });
+});
+
+describe('chat server: safety', () => {
+    it('block stops messages both ways until unblocked; report is stored', async () => {
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'pay me outside the app' });
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/block`, {})).status).toBe(200);
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'hello?' })).status).toBe(403);
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'hi' })).data.error).toMatch(/You blocked/);
+        // A blocked buyer can't start a new chat with this seller about another item.
+        const item2 = addItem('d2', seller.addr, 10n);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: item2.toString() })).status).toBe(403);
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/report`, { reason: 'asked to pay outside' })).status).toBe(200);
+        expect((db.prepare('SELECT reporter, reason FROM reports').get() as any)).toMatchObject({ reporter: seller.raw, reason: 'asked to pay outside' });
+        expect((await call(SELLER, 'POST', `/api/chats/${id}/unblock`, {})).status).toBe(200);
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'sorry' })).status).toBe(200);
+    });
+
+    it('kill switch stops new chats and messages, reading still works', async () => {
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'before' });
+        env.CHAT_PAUSED = '1';
+        const r = await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'after' });
+        expect(r.status).toBe(503);
+        expect(r.data.error).toMatch(/trades are not affected/);
+        expect((await call(STRANGER, 'POST', '/api/chats', { item: item.toString() })).status).toBe(503);
+        const read = await call(SELLER, 'GET', `/api/chats/${id}`);
+        expect(read.data.messages).toHaveLength(1);
+        expect(read.data.paused).toBe(true);
+        expect((await call(null, 'GET', '/health')).data.paused).toBe(true);
+    });
+
+    it('limits: empty, too long, too fast, too many new chats', async () => {
+        const id = await readyChat();
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: '   ' })).status).toBe(400);
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'x'.repeat(2001) })).status).toBe(400);
+        env.MAX_MESSAGES_PER_MINUTE = '3';
+        for (let i = 0; i < 3; i++) expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'm' + i })).status).toBe(200);
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'one more' })).status).toBe(429);
+        env.MAX_NEW_CHATS_PER_DAY = '1';
+        const item3 = addItem('d3', seller.addr, 11n);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: item3.toString() })).status).toBe(429);
+    });
+
+    it('messages are stored encrypted, and links are flagged', async () => {
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'see https://twlnseal.example/claim' });
+        const row = db.prepare('SELECT ciphertext FROM messages').get() as any;
+        expect(row.ciphertext).not.toContain('twlnseal');
+        expect((await call(SELLER, 'GET', `/api/chats/${id}`)).data.messages[0].hasLink).toBe(true);
+    });
+
+    it('the hash chain detects a changed or deleted message', async () => {
+        const id = await readyChat();
+        for (const t of ['a', 'b', 'c']) await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: t });
+        expect((await call(SELLER, 'GET', `/api/chats/${id}/verify`)).data).toMatchObject({ ok: true, count: 3 });
+        const second = db.prepare('SELECT * FROM messages WHERE seq = 2').get() as any;
+        db.prepare('UPDATE messages SET from_wallet = ? WHERE seq = 2').run(seller.raw);
+        expect((await call(SELLER, 'GET', `/api/chats/${id}/verify`)).data.ok).toBe(false);
+        db.prepare('UPDATE messages SET from_wallet = ? WHERE seq = 2').run(second.from_wallet);
+        db.prepare('DELETE FROM messages WHERE seq = 2').run();
+        expect((await call(SELLER, 'GET', `/api/chats/${id}/verify`)).data).toMatchObject({ ok: false, problem: 'Message 2 is missing or out of place' });
+    });
+
+    it('only the Twinseal app can call the server from a browser', async () => {
+        const ok = await call(null, 'GET', '/health');
+        expect(ok.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
+        const bad = await call(null, 'GET', '/health', undefined, { Origin: 'https://evil.example' });
+        expect(bad.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    });
+
+    it('address parsing accepts any wallet form and nothing else', () => {
+        expect(rawAddress(buyer.addr.toString())).toBe(buyer.raw);
+        expect(rawAddress(buyer.addr.toString({ bounceable: false }))).toBe(buyer.raw);
+        expect(rawAddress(buyer.raw)).toBe(buyer.raw);
+        expect(() => rawAddress('UQ' + 'A'.repeat(46))).toThrow();
+        expect(() => rawAddress('')).toThrow();
+    });
+});
+
+describe('chat server: listed items (real contracts in a sandbox)', () => {
+    it('a genuine Twinseal listing makes its seller the chat seller; other registries are refused', async () => {
+        const e = await setup();
+        const { sale } = await createSale(e, toNano('5'));
+        await transferNft(e.nft, e.seller, sale.address);
+        const codeOf = async (a: Address) => {
+            const st = (await e.chain.getContract(a)).accountState;
+            return st?.type === 'active' && st.state.code ? st.state.code.hash().toString('hex') : null;
+        };
+        expect(await codeOf(sale.address)).toBe(await knownSaleCodeHash());
+        expect(SALE_CODE_HASH).toBe(await knownSaleCodeHash());
+        const reads: ChainReads = {
+            nftData: async () => ({ index: 0n, collection: e.collection.address, owner: sale.address }),
+            nftAddressByIndex: async () => e.nft.address,
+            codeHash: codeOf,
+            saleState: async (a) => e.chain.openContract(Sale.fromAddress(a)).getState(),
+            publicKey: async () => null,
+        };
+        const opts = { registry: e.market.address, collections: [e.collection.address] };
+        const r = await resolveItem(reads, e.nft.address.toString(), opts);
+        expect(r.seller).toBe(e.seller.address.toRawString());
+        expect(r.listing).toBe(sale.address.toRawString());
+        await expect(resolveItem(reads, e.nft.address.toString(), { ...opts, registry: e.stranger.address })).rejects.toThrow(ChainCheckError);
+        // A listing that holds a different item is refused.
+        const other = addr('99');
+        await expect(resolveItem({ ...reads, nftAddressByIndex: async () => other }, other.toString(), opts)).rejects.toThrow(ChainCheckError);
+    });
+});
