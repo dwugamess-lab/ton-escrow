@@ -5,7 +5,7 @@ import {
     rawAddress, friendly, validateInitData, verifyTonProof, checkTonProofShape, chainHash, GENESIS, sha256hex,
     encryptText, decryptText, hex, TgUser, TonProof, cleanText, messageFlags,
 } from './lib';
-import { ChainReads, ChainCheckError, ChainUnavailable, resolveItem, sellerStillHolds } from './chain';
+import { ChainReads, ChainCheckError, ChainUnavailable, ReadHooks, resolveItem, sellerStillHolds } from './chain';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
 export interface D1Stmt {
@@ -34,7 +34,7 @@ export interface Env {
     MAX_WALLET_LINKS_PER_DAY?: string; // different wallets one Telegram account may confirm per day (default 3)
     INIT_DATA_MAX_AGE?: string; // seconds a Telegram login stays valid (default 86400 = 24 h, Telegram's usual value)
     WALLET_MOVE_HOURS?: string; // a wallet already used by another Telegram account moves only after this wait (default 24)
-    MAX_CHAIN_CHECKS_PER_MINUTE?: string; // all blockchain checks together, for everyone (default 40): keeps the shared toncenter key usable
+    MAX_CHAIN_READS_PER_MINUTE?: string; // all toncenter requests together, retries included, for everyone (default 120): keeps the shared key usable
     REPORT_HOLD_DAYS?: string;  // a reported chat is kept at most this long after the report (default 180), then normal deletion applies
     BOT_USERNAME?: string;      // e.g. "TwinsealBot": alerts link to t.me/<bot>?startapp=chat_<id>. Empty = no alerts.
     ALERTS?: string;            // "0" turns all alerts off
@@ -86,16 +86,22 @@ export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Prom
         env.DB.prepare(`DELETE FROM settings WHERE tg_id IN (${gone})`).bind(t - DAY, cutoff),
         env.DB.prepare(`DELETE FROM users WHERE tg_id IN (${gone})`).bind(t - DAY, cutoff),
         env.DB.prepare('DELETE FROM settings WHERE tg_id NOT IN (SELECT tg_id FROM users)'),
+        // Blocks made more than RETENTION_DAYS ago by a wallet that is no longer linked to anyone (its
+        // link was cleaned up above): nobody can use them any more, and they hold a Telegram ID.
+        env.DB.prepare('DELETE FROM tg_blocks WHERE created_at < ?1 AND blocker NOT IN (SELECT wallet FROM users WHERE wallet IS NOT NULL)').bind(cutoff),
+        env.DB.prepare('DELETE FROM blocks WHERE created_at < ?1 AND blocker NOT IN (SELECT wallet FROM users WHERE wallet IS NOT NULL)').bind(cutoff),
     ]);
     return { chats: n?.n ?? 0, users: u?.n ?? 0 };
 }
 
 export const MAX_LEN = 2000;
-const MAX_LIST = 60;       // chats in the list (newest first); bounds the work of one request
-const HOLD_OK_TTL = 600;   // a "seller still holds the item" answer is reused for 10 minutes
+const MAX_LIST = 60;       // chats in the list (newest first); bounds the work of one request. Older ones come back when someone writes.
+const HOLD_OK_TTL = 120;   // a "seller still holds the item" answer is reused for 2 minutes (the app re-checks every 30 s)
 const HOLD_NO_TTL = 60;    // a "no" for 1 minute (so moving the item back works again soon)
 const MOVE_WINDOW = 7 * DAY; // after the wait, the new account has a week to confirm the wallet again
 const VERIFY_PAGE = 500;   // messages checked per history-check request
+const HEAVY_MESSAGES = 50; // a chat load bigger than this counts against LIMITS.heavy
+const HEAVY_PREVIEWS = 10; // so does a chat list with more changed previews than this
 const PROOF_TTL = 900;
 const MAX_BODY = 16_000;
 // Small fixed limits for actions that only write a row (they could otherwise burn the free plan's daily writes).
@@ -106,6 +112,8 @@ const LIMITS = {
     open: { n: 30, per: 3600 },          // "open a chat" requests per Telegram account per hour, counted BEFORE the
                                          // blockchain lookup, so a loop can't use up the toncenter allowance
     verify: { n: 10, per: 3600 },        // history checks per Telegram account per hour
+    heavy: { n: 60, per: 3600 },         // big loads (a chat with 50+ new messages, a list with 10+ changed
+                                         // previews) per Telegram account per hour; small refreshes are free
 };
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -161,16 +169,19 @@ function paused(env: Env) {
 }
 
 /**
- * Counts an action against a small fixed-window limit, in one database statement (so parallel
- * requests can't slip past it). Over the limit it writes nothing and returns false.
+ * Counts an action (cost = how many units it uses, normally 1) against a small fixed-window limit, in
+ * one database statement (so parallel requests can't slip past it). Over the limit it writes nothing
+ * and returns false. Like any fixed window, someone can use one window's allowance at its very end and
+ * the next one's at the start, so short bursts can reach twice the limit; the limits are set with that in mind.
  */
-async function allow(env: Env, key: string, limit: number, windowSec: number, t = now()): Promise<boolean> {
+async function allow(env: Env, key: string, limit: number, windowSec: number, t = now(), cost = 1): Promise<boolean> {
+    if (limit <= 0 || cost > limit) return false;
     const win = Math.floor(t / windowSec);
     const r = await env.DB.prepare(
-        `INSERT INTO limits (key, win, n, at) VALUES (?1, ?2, 1, ?4)
-         ON CONFLICT(key) DO UPDATE SET n = CASE WHEN limits.win = ?2 THEN limits.n + 1 ELSE 1 END, win = ?2, at = ?4
-         WHERE limits.win != ?2 OR limits.n < ?3`,
-    ).bind(key, win, limit, t).run();
+        `INSERT INTO limits (key, win, n, at) SELECT ?1, ?2, ?5, ?4 WHERE ?5 <= ?3
+         ON CONFLICT(key) DO UPDATE SET n = CASE WHEN limits.win = ?2 THEN limits.n + ?5 ELSE ?5 END, win = ?2, at = ?4
+         WHERE limits.win != ?2 OR limits.n + ?5 <= ?3`,
+    ).bind(key, win, limit, t, cost).run();
     return r.meta.changes > 0;
 }
 
@@ -180,12 +191,16 @@ interface Me { tg: TgUser; wallet: string | null }
 /** Telegram's signed login data. "Authorization: tma <initData>" (Telegram's own convention, and
  *  Cloudflare's logs hide headers named like that), or the older X-Init-Data header. */
 /**
- * All blockchain checks together, for everyone: at most MAX_CHAIN_CHECKS_PER_MINUTE (default 40) a minute.
- * The per-person limits stop one account; this stops many accounts together from using up the shared
- * toncenter key (security review, 11 Dec 2026). Over the limit, people are asked to try again in a minute.
+ * All toncenter requests together, for everyone: at most MAX_CHAIN_READS_PER_MINUTE (default 120) a
+ * minute, retries included. The per-person limits stop one account; this stops many accounts together
+ * from using up the shared toncenter key (security review, 11 Dec 2026). A check books its reads before
+ * it starts (so "busy" is said before anything is used up); each retry of a failed read books one more
+ * (see readsFor), and when none is left the read gives up. Over the limit: "try again in a minute".
  */
-async function chainBudget(env: Env) {
-    if (!(await allow(env, 'chain', num(env.MAX_CHAIN_CHECKS_PER_MINUTE, 40), 60))) {
+const CHAIN_READS = { link: 1, open: 4, holds: 3 }; // the most reads each check makes on its first try
+const chainLimit = (env: Env) => num(env.MAX_CHAIN_READS_PER_MINUTE, 120);
+async function chainBudget(env: Env, reads: number) {
+    if (!(await allow(env, 'chain', chainLimit(env), 60, now(), reads))) {
         throw new HttpError(503, 'Chat is busy right now. Try again in a minute.', 'busy');
     }
 }
@@ -238,8 +253,10 @@ async function blockedBy(env: Env, blocker: string, me: Me & { wallet: string })
 }
 
 // ---------- handlers ----------
-export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?: FetchLike } = {}) {
+export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainReads, opts: { fetch?: FetchLike } = {}) {
     const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
+    /** Blockchain reads for one request: each retry of a failed read books one more from the shared budget. */
+    const readsFor = (env: Env) => makeReads(env, { beforeRetry: () => allow(env, 'chain', chainLimit(env), 60) });
 
     async function alertsOn(env: Env, tgId: number) {
         const r = await env.DB.prepare('SELECT alerts FROM settings WHERE tg_id = ?').bind(tgId).first<{ alerts: number }>();
@@ -339,11 +356,13 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         try { checkTonProofShape(p, env.FRONTEND_DOMAIN); } catch (e: any) { throw new HttpError(400, e.message); }
         let raw: string;
         try { raw = rawAddress(address); } catch (e: any) { throw new HttpError(400, e.message); }
+        const expired = () => new HttpError(400, 'Sign-in request expired, try again');
+        if (!(await env.DB.prepare('SELECT 1 AS x FROM proof_payloads WHERE payload = ? AND tg_id = ? AND expires_at >= ?').bind(p.payload, m.tg.id, now()).first())) throw expired();
+        await chainBudget(env, CHAIN_READS.link); // before the code is used up, so "busy" doesn't cost the person their code
         // Single use: the code is deleted whether or not the proof checks out.
         const del = await env.DB.prepare('DELETE FROM proof_payloads WHERE payload = ? AND tg_id = ? AND expires_at >= ?').bind(p.payload, m.tg.id, now()).run();
-        if (del.meta.changes !== 1) throw new HttpError(400, 'Sign-in request expired, try again');
-        await chainBudget(env);
-        const key = await makeReads(env).publicKey(Address.parseRaw(raw));
+        if (del.meta.changes !== 1) throw expired();
+        const key = await readsFor(env).publicKey(Address.parseRaw(raw));
         if (!key) throw new HttpError(400, 'This wallet is not active yet. Send any transaction from it once, then try again.');
         try { await verifyTonProof({ address: raw, proof: p, publicKeyHex: key, expectedDomain: env.FRONTEND_DOMAIN }); } catch (e: any) { throw new HttpError(400, e.message); }
         // One Telegram account can't hop between many wallets (each new wallet would get fresh daily
@@ -377,13 +396,25 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
                 throw new HttpError(409, `This wallet is moving to this Telegram account. For your safety that takes ${hoursText(wait)}. Confirm the wallet here again in about ${hoursText(wait - (t - asked.at))}.`, 'wallet-moving');
             }
         }
+        // One transaction, and every step re-checks what was decided above, so a "Confirm again" from the
+        // other account at the same moment can't be overwritten (Grok, round 3): the other account's link is
+        // released only while this account's move request is still there and old enough, and this account
+        // gets the wallet only if nobody else holds it at that point.
         await env.DB.batch([
-            env.DB.prepare('UPDATE users SET wallet = NULL WHERE wallet = ? AND tg_id != ?').bind(raw, m.tg.id),
-            env.DB.prepare('INSERT INTO users (tg_id, wallet, linked_at, created_at) VALUES (?1, ?2, ?3, ?3) ON CONFLICT(tg_id) DO UPDATE SET wallet = ?2, linked_at = ?3')
-                .bind(m.tg.id, raw, t),
-            // Confirming a wallet cancels any pending move of it to another account (and a finished move clears it).
-            env.DB.prepare('DELETE FROM pending_links WHERE wallet = ?').bind(raw),
+            env.DB.prepare(
+                `UPDATE users SET wallet = NULL WHERE wallet = ?1 AND tg_id != ?2 AND ?4 = 1
+                   AND EXISTS (SELECT 1 FROM pending_links WHERE wallet = ?1 AND tg_id = ?2 AND at <= ?3)`,
+            ).bind(raw, m.tg.id, t - moveWait(env), prev ? 1 : 0),
+            env.DB.prepare(
+                `INSERT INTO users (tg_id, wallet, linked_at, created_at) SELECT ?1, ?2, ?3, ?3
+                   WHERE NOT EXISTS (SELECT 1 FROM users WHERE wallet = ?2 AND tg_id != ?1)
+                 ON CONFLICT(tg_id) DO UPDATE SET wallet = ?2, linked_at = ?3`,
+            ).bind(m.tg.id, raw, t),
+            // Holding the wallet now cancels any pending move of it to another account (or ends a finished one).
+            env.DB.prepare('DELETE FROM pending_links WHERE wallet = ?1 AND EXISTS (SELECT 1 FROM users WHERE tg_id = ?2 AND wallet = ?1)').bind(raw, m.tg.id),
         ]);
+        const got = await env.DB.prepare('SELECT wallet FROM users WHERE tg_id = ?').bind(m.tg.id).first<{ wallet: string | null }>();
+        if (got?.wallet !== raw) throw new HttpError(409, 'Another Telegram account confirmed this wallet at the same moment. Try again.', 'wallet-moving');
         if (prev && env.BOT_TOKEN) {
             later(ctx, botSay(env, prev.tg_id,
                 `Your wallet ${shown} now chats on Twinseal from a different Telegram account (asked at least ${hoursText(moveWait(env))} ago, and you were told).\n\n` +
@@ -416,10 +447,10 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         if (!(await allow(env, `open:${m.tg.id}`, LIMITS.open.n, LIMITS.open.per))) {
             throw new HttpError(429, 'Too many chat requests. Wait a few minutes, then try again.');
         }
-        await chainBudget(env);
+        await chainBudget(env, CHAIN_READS.open);
         let resolved;
         try {
-            resolved = await resolveItem(makeReads(env), String(item || ''), {
+            resolved = await resolveItem(readsFor(env), String(item || ''), {
                 registry: Address.parse(env.REGISTRY),
                 collections: String(env.COLLECTIONS || '').split(',').map((s) => s.trim()).filter(Boolean).map((s) => Address.parse(s)),
             });
@@ -460,7 +491,8 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
     // chat broke the list past ~45 chats, because D1's free plan allows 50 queries per request).
     // A buyer's chat shows up for the seller only once the buyer has written something.
     async function listChats(req: Request, env: Env, url: URL) {
-        const w = needWallet(await auth(req, env));
+        const m = await auth(req, env);
+        const w = needWallet(m);
         // ?since=<newest lastAt the app already has>: previews are decrypted only for chats that changed since
         // then (the app keeps its copy of the others), so the 20-second refresh costs almost no CPU.
         const since = Math.min(Math.max(0, parseInt(url.searchParams.get('since') || '0', 10) || 0), 2_000_000_000);
@@ -471,8 +503,14 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
              FROM chats c
              LEFT JOIN messages lm ON lm.chat_id = c.id AND lm.seq = (SELECT MAX(seq) FROM messages x WHERE x.chat_id = c.id)
              WHERE (c.seller = ?1 OR c.buyer = ?1) AND (lm.id IS NOT NULL OR c.seller != ?1)
-             ORDER BY c.last_at DESC LIMIT ${MAX_LIST}`,
+             ORDER BY c.last_at DESC LIMIT ${MAX_LIST + 1}`,
         ).bind(w).all<ChatRow & { unread: number; last_ct: string | null; last_iv: string | null; last_from: string | null }>();
+        const more = results.length > MAX_LIST; // the app says so, instead of older chats silently missing
+        if (more) results.length = MAX_LIST;
+        const toDecrypt = results.filter((c) => c.last_ct && !(since && c.last_at < since)).length;
+        if (toDecrypt > HEAVY_PREVIEWS && !(await allow(env, `heavy:${m.tg.id}`, LIMITS.heavy.n, LIMITS.heavy.per))) {
+            throw new HttpError(429, 'Too many chat loads. Wait a few minutes, then try again.');
+        }
         const chats = [];
         for (const c of results) {
             let preview: string | null = '';
@@ -484,13 +522,20 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
             const { last_ct: _ct, last_iv: _iv, last_from: _from, ...row } = c;
             chats.push(chatView(env, row, w, { unread: c.unread, preview }));
         }
-        return { chats };
+        return { chats, more };
     }
 
     async function getChat(req: Request, env: Env, id: string, url: URL) {
-        const w = needWallet(await auth(req, env));
+        const m0 = await auth(req, env);
+        const w = needWallet(m0);
         const c = await chatFor(env, id, w);
         const after = Math.min(Math.max(0, parseInt(url.searchParams.get('after') || '0', 10) || 0), 2_000_000_000);
+        // Opening a long chat is fine; doing it in a loop is not (each load decrypts up to 500 messages).
+        // The usual 5-second refresh asks only for new messages and is never counted.
+        const top = await env.DB.prepare('SELECT MAX(seq) AS s FROM messages WHERE chat_id = ?').bind(id).first<{ s: number | null }>();
+        if ((top?.s ?? 0) - after > HEAVY_MESSAGES && !(await allow(env, `heavy:${m0.tg.id}`, LIMITS.heavy.n, LIMITS.heavy.per))) {
+            throw new HttpError(429, 'Too many chat loads. Wait a few minutes, then try again.');
+        }
         const { results } = await env.DB.prepare('SELECT * FROM messages WHERE chat_id = ? AND seq > ? ORDER BY seq ASC LIMIT 500').bind(id, after).all<any>();
         const messages = [];
         for (const m of results) {
@@ -520,8 +565,8 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
         const t = now();
         const hit = await env.DB.prepare('SELECT ok, at FROM holds WHERE chat_id = ?').bind(c.id).first<{ ok: number; at: number }>();
         if (hit && t - hit.at < (hit.ok ? HOLD_OK_TTL : HOLD_NO_TTL)) return hit.ok === 1;
-        await chainBudget(env);
-        const ok = await sellerStillHolds(makeReads(env), c, Address.parse(env.REGISTRY));
+        await chainBudget(env, CHAIN_READS.holds);
+        const ok = await sellerStillHolds(readsFor(env), c, Address.parse(env.REGISTRY));
         await env.DB.prepare('INSERT INTO holds (chat_id, ok, at) VALUES (?1, ?2, ?3) ON CONFLICT(chat_id) DO UPDATE SET ok = ?2, at = ?3')
             .bind(c.id, ok ? 1 : 0, t).run();
         return ok;
@@ -594,11 +639,12 @@ export function createServer(makeReads: (env: Env) => ChainReads, opts: { fetch?
     }
 
     async function action(req: Request, env: Env, id: string, act: string, ctx?: Ctx) {
-        const w = needWallet(await auth(req, env));
+        const m = await auth(req, env);
+        const w = needWallet(m);
         const c = await chatFor(env, id, w);
         const o = other(c, w);
         if (act === 'block' || act === 'unblock') {
-            if (!(await allow(env, `blk:${w}`, LIMITS.block.n, LIMITS.block.per))) throw new HttpError(429, 'Too many changes today. Try again tomorrow.');
+            if (!(await allow(env, `blk:${m.tg.id}`, LIMITS.block.n, LIMITS.block.per))) throw new HttpError(429, 'Too many changes today. Try again tomorrow.'); // per Telegram account, not per wallet
         }
         if (act === 'block') {
             await env.DB.batch([

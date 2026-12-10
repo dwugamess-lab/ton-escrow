@@ -85,7 +85,7 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         proofPayload: () => call<{ payload: string }>('GET', '/api/proof/payload'),
         link: (address: string, proof: TonProofItem, network?: string) => call<{ wallet: string }>('POST', '/api/wallet/link', { address, proof, network }),
         open: (item: string) => call<ChatSummary>('POST', '/api/chats', { item }),
-        list: (since = 0) => call<{ chats: ChatSummary[] }>('GET', `/api/chats${since ? `?since=${since}` : ''}`),
+        list: (since = 0) => call<{ chats: ChatSummary[]; more?: boolean }>('GET', `/api/chats${since ? `?since=${since}` : ''}`),
         get: (id: string, after = 0) => call<ChatDetail>('GET', `/api/chats/${encodeURIComponent(id)}${after ? `?after=${after}` : ''}`),
         send: (id: string, text: string) => call<{ id: string; seq: number; at: number; hasLink: boolean; hasAddress?: boolean }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { text }),
         block: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/block`, {}),

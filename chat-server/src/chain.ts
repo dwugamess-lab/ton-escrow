@@ -5,6 +5,8 @@
 import { Address, Cell, TupleBuilder, contractAddress } from '@ton/core';
 import type { ContractProvider } from '@ton/core';
 import { Sale, SaleState } from '../../build/Marketplace/Marketplace_Sale';
+import { Deal, DealState } from '../../build/Marketplace/Marketplace_Deal';
+import { Offer, OfferState } from '../../build/Marketplace/Marketplace_Offer';
 
 export interface NftInfo { index: bigint; collection: Address | null; owner: Address }
 
@@ -14,6 +16,8 @@ export interface ChainReads {
     nftAddressByIndex(collection: Address, index: bigint): Promise<Address | null>;
     codeHash(address: Address): Promise<string | null>;
     saleState(address: Address): Promise<SaleState | null>;
+    dealState(address: Address): Promise<DealState | null>;
+    offerState(address: Address): Promise<OfferState | null>;
     publicKey(wallet: Address): Promise<string | null>; // 64 hex chars
 }
 
@@ -43,10 +47,11 @@ export const OFFER_CODE_HASH = '4c644dbbf72b308faae06d9821b9ddb9211cec3f6fa90711
 
 /**
  * May this chat's seller still write? Yes while the item is in their wallet, in their own genuine
- * Twinseal listing, in a Twinseal deal or offer contract, or already with this buyer (trade done).
- * No once it is anywhere else: someone who sold or gave the item away must not keep talking to
- * buyers as "the seller" (security review, 11 Dec 2026). The same places as the app's ownership
- * safety stop. A failed read throws ChainUnavailable (never a yes or a no).
+ * Twinseal listing, in a genuine Twinseal private deal between exactly these two people, in a genuine
+ * Twinseal offer from this buyer, or already with this buyer (trade done). No once it is anywhere else:
+ * someone who sold or gave the item away must not keep talking to buyers as "the seller" (security
+ * review, 11 Dec 2026). The same places as the app's ownership safety stop. "Genuine" = our code, our
+ * registry, this item, and the address the registry would derive. A failed read throws ChainUnavailable.
  */
 export async function sellerStillHolds(reads: ChainReads, chat: { nft: string; seller: string; buyer: string }, registry: Address): Promise<boolean> {
     const nft = Address.parseRaw(chat.nft);
@@ -55,12 +60,22 @@ export async function sellerStillHolds(reads: ChainReads, chat: { nft: string; s
     const owner = info.owner.toRawString();
     if (owner === chat.seller || owner === chat.buyer) return true;
     const code = await reads.codeHash(info.owner);
-    if (code === DEAL_CODE_HASH || code === OFFER_CODE_HASH) return true;
-    if (code !== SALE_CODE_HASH) return false;
-    const st = await reads.saleState(info.owner);
-    if (!st || !st.deployed || st.closed || !st.registry.equals(registry) || !st.cfg.nft.equals(nft)) return false;
-    const expected = contractAddress(0, await Sale.init(st.registry, st.id, st.cfg));
-    return expected.equals(info.owner) && st.cfg.seller.toRawString() === chat.seller;
+    const genuine = async (st: { registry: Address; cfg: { nft: Address } }, init: Promise<{ code: Cell; data: Cell }>) =>
+        st.registry.equals(registry) && st.cfg.nft.equals(nft) && contractAddress(0, await init).equals(info.owner);
+    if (code === SALE_CODE_HASH) {
+        const st = await reads.saleState(info.owner);
+        return !!st && st.deployed && !st.closed && (await genuine(st, Sale.init(st.registry, st.id, st.cfg))) && st.cfg.seller.toRawString() === chat.seller;
+    }
+    if (code === DEAL_CODE_HASH) {
+        const st = await reads.dealState(info.owner);
+        return !!st && st.deployed && (await genuine(st, Deal.init(st.registry, st.id, st.cfg)))
+            && st.cfg.seller.toRawString() === chat.seller && st.cfg.buyer.toRawString() === chat.buyer;
+    }
+    if (code === OFFER_CODE_HASH) {
+        const st = await reads.offerState(info.owner);
+        return !!st && st.deployed && (await genuine(st, Offer.init(st.registry, st.id, st.cfg))) && st.cfg.buyer.toRawString() === chat.buyer;
+    }
+    return false;
 }
 
 let saleCodeHash: string | null = null;
@@ -121,18 +136,27 @@ export interface RunMethodClient {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Optional hooks for the toncenter reads. beforeRetry is asked before each extra try of a failed read;
+ * false means "don't try again" (the read then fails as "can't read now"). The server uses it so that
+ * retries count against the same per-minute budget as first tries (security review, 11 Dec 2026).
+ * waits is only for tests.
+ */
+export interface ReadHooks { beforeRetry?: () => Promise<boolean>; waits?: number[] }
+
+/**
  * One blockchain read, tried up to 3 times. toncenter without an API key allows about 1 request a
  * second per IP, and Cloudflare shares IPs between many Workers, so "too many requests" is common.
  * A failure is logged (Cloudflare Workers Logs) with the reason, never with keys or user data.
  */
-export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits = [1200, 2500]): Promise<T> {
+export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits = [1200, 2500], beforeRetry?: () => Promise<boolean>): Promise<T> {
     for (let i = 0; ; i++) {
         try { return await f(); } catch (e: any) {
             const status = e?.response?.status ?? e?.status;
             const msg = String(e?.message || e);
             // A get-method that ran and failed (e.g. no such contract) is an answer, not a network problem.
             const answered = isAnswer(e);
-            const retry = i < waits.length && !answered && (status === undefined || status === 429 || status >= 500);
+            let retry = i < waits.length && !answered && (status === undefined || status === 429 || status >= 500);
+            if (retry && beforeRetry && !(await beforeRetry())) retry = false; // out of budget: stop here
             console.log('chain read failed', what, status ?? '', msg.slice(0, 160), retry ? 'retrying' : 'giving up');
             if (!retry) throw e;
             await sleep(waits[i]);
@@ -146,9 +170,9 @@ export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits 
  * ChainUnavailable. Before 11 Dec 2026 both were null, so a toncenter hiccup made a listed item's
  * "seller" the listing contract itself, or called a real item fake.
  */
-export function clientReads(client: RunMethodClient): ChainReads {
+export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): ChainReads {
     async function read<T>(what: string, f: () => Promise<T>): Promise<T | null> {
-        try { return await readWithRetry(what, f); } catch (e) {
+        try { return await readWithRetry(what, f, hooks.waits, hooks.beforeRetry); } catch (e) {
             if (isAnswer(e)) return null;
             throw new ChainUnavailable();
         }
@@ -180,6 +204,12 @@ export function clientReads(client: RunMethodClient): ChainReads {
         },
         async saleState(address) {
             return read('sale state', () => Sale.fromAddress(address).getState(client.provider(address)));
+        },
+        async dealState(address) {
+            return read('deal state', () => Deal.fromAddress(address).getState(client.provider(address)));
+        },
+        async offerState(address) {
+            return read('offer state', () => Offer.fromAddress(address).getState(client.provider(address)));
         },
         async publicKey(wallet) {
             const r = await run(wallet, 'get_public_key');

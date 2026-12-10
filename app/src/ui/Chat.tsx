@@ -166,6 +166,7 @@ export function useChatList(enabled: boolean) {
     const [chats, setChats] = useState<ChatSummary[]>([]);
     const [error, setError] = useState('');
     const [loaded, setLoaded] = useState(false);
+    const [more, setMore] = useState(false); // the server sent only the newest chats
     // Someone who never confirmed a wallet for chat has no chats: don't keep asking the server
     // (each ask sends their Telegram login data and costs a request). Opening Chats asks again.
     const noWallet = useRef(false);
@@ -177,14 +178,16 @@ export function useChatList(enabled: boolean) {
             // Ask only for previews that changed since the newest chat we have (the server skips decrypting the rest).
             const prev = have.current;
             const since = prev.length ? Math.max(...prev.map((c) => c.lastAt || 0)) : 0;
-            let list = (await chatApi().list(since)).chats;
-            if (list.some((c) => c.preview == null && !prev.some((p) => p.id === c.id))) list = (await chatApi().list()).chats;
+            let got = await chatApi().list(since);
+            if (got.chats.some((c) => c.preview == null && !prev.some((p) => p.id === c.id))) got = await chatApi().list();
+            const list = got.chats;
+            setMore(!!got.more);
             const next = list.map((c) => (c.preview == null ? { ...c, preview: prev.find((p) => p.id === c.id)?.preview ?? '' } : c));
             have.current = next;
             setChats(next);
             setError('');
         } catch (e) {
-            if (e instanceof ChatError && e.code === 'no-wallet') { noWallet.current = true; have.current = []; setChats([]); setError(''); }
+            if (e instanceof ChatError && e.code === 'no-wallet') { noWallet.current = true; have.current = []; setChats([]); setMore(false); setError(''); }
             else setError(chatErrorText(e));
         } finally { setLoaded(true); }
     }, [enabled]);
@@ -197,7 +200,7 @@ export function useChatList(enabled: boolean) {
         return () => clearInterval(t);
     }, [load, enabled]);
     const unread = chats.reduce((n, c) => n + (c.unread ?? 0), 0);
-    return { chats, error, loaded, load, unread };
+    return { chats, error, loaded, load, unread, more };
 }
 
 export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; list: ReturnType<typeof useChatList>; onOpen: (id: string) => void; onBack: () => void; onTerms: () => void }) {
@@ -251,6 +254,9 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
                 <div className="small muted">Chats with no new message for 30 days. You can still read them; a new message brings a chat back.</div>
                 {archived.map(row)}
             </>}
+            {ready && list.more && (
+                <div className="small muted">Showing your {list.chats.length} most recent chats. An older chat comes back to the top when someone writes in it, and the "Message seller" button on a listing opens your chat about it.</div>
+            )}
             {ready && <AlertsToggle />}
             {ready && auth.wallet && (
                 <div className="small muted center">Chat wallet {shortAddr(auth.wallet)} · <button className="link" disabled={auth.state === 'signing'} onClick={signIn}>Confirm again</button></div>
