@@ -82,9 +82,10 @@ CREATE TABLE IF NOT EXISTS alerts (
 );
 
 -- Security review, 11 Dec 2026.
--- Small rate-limit counters (sign-in codes, alert switch, block/unblock, wallet changes). Cleared after 2 days.
+-- Small rate-limit counters (sign-in codes, chat opens, block/unblock, wallet changes, blockchain reads,
+-- decrypting). Cleared after 2 days.
 CREATE TABLE IF NOT EXISTS limits (
-  key TEXT PRIMARY KEY,               -- e.g. "pay:<telegram id>", "blk:<wallet>"
+  key TEXT PRIMARY KEY,               -- e.g. "pay:<telegram id>", "blk:<telegram id>", "chain" (everyone together)
   win INTEGER NOT NULL,               -- which time window the count is for
   n   INTEGER NOT NULL,
   at  INTEGER NOT NULL
@@ -103,7 +104,7 @@ CREATE TABLE IF NOT EXISTS tg_blocks (
 -- few minutes so a busy chat costs few blockchain reads. Rows older than a day are deleted.
 CREATE TABLE IF NOT EXISTS holds (
   chat_id TEXT PRIMARY KEY,
-  ok      INTEGER NOT NULL,           -- 1 = still holds (wallet, own listing, Twinseal deal), 0 = not
+  ok      INTEGER NOT NULL,           -- 1 = still holds (wallet, own open listing, open deal with this buyer), 0 = not
   at      INTEGER NOT NULL
 );
 
