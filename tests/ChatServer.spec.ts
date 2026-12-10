@@ -11,6 +11,7 @@ import { ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, S
 import { validateInitData, verifyTonProof, rawAddress } from '../chat-server/src/lib';
 import { Sale } from '../build/Marketplace/Marketplace_Sale';
 import { setup, createSale, transferNft } from './helpers';
+import { chatClient, chatErrorText, chatIdFromStart, mergeMessages, ChatError, chatLink } from '../app/src/chatCore';
 
 // ---------- a D1-shaped wrapper around node:sqlite ----------
 function d1(db: DatabaseSync): D1 {
@@ -376,5 +377,53 @@ describe('chat server: listed items (real contracts in a sandbox)', () => {
         // A listing that holds a different item is refused.
         const other = addr('99');
         await expect(resolveItem({ ...reads, nftAddressByIndex: async () => other }, other.toString(), opts)).rejects.toThrow(ChainCheckError);
+    });
+});
+
+// ---------- the app's chat client (app/src/chatCore.ts) talking to the real server code ----------
+
+describe('app chat client against the chat server', () => {
+    const asUser = (user: number | null) => chatClient('https://chat.example/', () => (user === null ? '' : initData(user)), async (url, init) => {
+        const res = await server.fetch(new Request(url, { ...init, headers: { ...init.headers, Origin: ORIGIN } }), env);
+        return { status: res.status, json: () => res.json() };
+    });
+
+    it('buyer opens a chat from the item, seller answers, stranger is refused with plain words', async () => {
+        for (const [u, w] of [[SELLER, seller], [BUYER, buyer], [STRANGER, stranger]] as const) expect((await link(u, w)).status).toBe(200);
+        const b = asUser(BUYER), s = asUser(SELLER), x = asUser(STRANGER);
+        expect((await b.me()).wallet).toBe(buyer.addr.toString({ bounceable: false }));
+        const chat = await b.open(item.toString());
+        expect(chat.role).toBe('buyer');
+        await b.send(chat.id, 'Is 40 GRAM ok?');
+        const list = await s.list();
+        expect(list.chats[0]).toMatchObject({ id: chat.id, role: 'seller', unread: 1 });
+        const seen = await s.get(chat.id);
+        expect(seen.messages.map((m) => m.text)).toEqual(['Is 40 GRAM ok?']);
+        const r = await s.send(chat.id, 'Make it 45');
+        // Polling with ?after= returns only the new message.
+        const fresh = await b.get(chat.id, 1);
+        expect(fresh.messages.map((m) => m.seq)).toEqual([r.seq]);
+        await expect(x.get(chat.id)).rejects.toThrow('Chat not found');
+        await expect(x.send(chat.id, 'hi')).rejects.toThrow('Chat not found');
+        await expect(asUser(null).list()).rejects.toThrow('Open Twinseal from Telegram');
+        await b.block(chat.id);
+        await expect(s.send(chat.id, 'hello?')).rejects.toBeInstanceOf(ChatError);
+        await b.report(chat.id, 'test');
+        await b.unblock(chat.id);
+    });
+
+    it('helpers: chat links, merging new messages, error wording', () => {
+        expect(chatIdFromStart('chat_0123456789abcdef01234567')).toBe('0123456789abcdef01234567');
+        expect(chatIdFromStart('chat_../../x')).toBeNull();
+        expect(chatIdFromStart('deal_EQabc')).toBeNull();
+        expect(chatIdFromStart(undefined)).toBeNull();
+        expect(chatLink('TwinsealBot', 'ab')).toBe('https://t.me/TwinsealBot?startapp=chat_ab');
+        const m = (seq: number) => ({ id: String(seq), seq, mine: false, text: 't' + seq, at: seq, hasLink: false });
+        expect(mergeMessages([m(1), m(2)], [m(2), m(4), m(3)]).map((x) => x.seq)).toEqual([1, 2, 3, 4]);
+        expect(chatErrorText(new ChatError(0, 'x'))).toMatch(/unreachable/);
+        expect(chatErrorText(new ChatError(500, 'stack trace'))).toMatch(/problem on our side/);
+        expect(chatErrorText(new ChatError(503, 'Chat is paused for maintenance. Your trades are not affected.'))).toMatch(/paused/);
+        expect(chatErrorText(new ChatError(403, 'The seller does not accept chats from you'))).toBe('The seller does not accept chats from you');
+        expect(chatErrorText(new Error('boom'))).toMatch(/unreachable/);
     });
 });

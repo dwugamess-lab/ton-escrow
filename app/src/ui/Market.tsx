@@ -105,7 +105,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
 }
 
 /** The item page: everything about one listing, with Buy / Make an offer. */
-export function ItemPage({ item, me, names, v, send, onBack, rec }: { rec: TradeRecord; item: Item; me: string; names: Map<string, string>; v: Verification | undefined; send: Send; onBack: () => void }) {
+export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: { rec: TradeRecord; item: Item; me: string; names: Map<string, string>; v: Verification | undefined; send: Send; onBack: () => void; onMessage?: () => void }) {
     const [offer, setOffer] = useState(false);
     const [newPrice, setNewPrice] = useState('');
     const [err, setErr] = useState('');
@@ -164,6 +164,7 @@ export function ItemPage({ item, me, names, v, send, onBack, rec }: { rec: Trade
                 <div className="stack">
                     <button className="btn" disabled={!me || !v?.ok} onClick={buy}>{!me ? 'Connect your wallet to buy' : `Buy for ${ton(s.price)} GRAM`}</button>
                     {v && !v.ok && <div className="small warnc">Buying is turned off: Twinseal could not verify this item ({v.label}).</div>}
+                    {onMessage && <button className="ghost" disabled={!me} onClick={onMessage}>{me ? 'Message seller' : 'Connect your wallet to message the seller'}</button>}
                     {!offer ? <button className="ghost" disabled={!me} onClick={() => setOffer(true)}>Make an offer</button>
                         : <OfferForm nft={s.cfg.nft} collection={s.cfg.collection} name={n} send={send} />}
                 </div>
