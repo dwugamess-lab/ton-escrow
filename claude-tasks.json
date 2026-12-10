@@ -133,7 +133,8 @@
       "id": 18,
       "task": "Deal chat, landing page: add ONE line under Safety 'Not done yet' on the website (site/): \"Buyer-seller deal chat: being built, not live yet.\" No chat mock-ups or screenshots (5-AI spar 10 Dec)",
       "test": "Line shows on a phone-sized window; no other text changed; npm test passes",
-      "done": false
+      "done": true,
+      "note": "2026-12-10: added the line as the last row under Safety 'Not done yet' in site/index.html (title only, no mock-ups). Checked at 390x844: visible, styled, no console errors. npm test 108/108."
     },
     {
       "id": 19,
