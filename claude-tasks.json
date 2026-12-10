@@ -176,7 +176,8 @@
       "task": "Deal chat launch rules: Terms & Privacy names the chat server and what it stores ('Not end-to-end encrypted: our server can technically access messages'; kept 90 days after a deal closes, disputes until resolved + 90 days); 'new message' alerts via @TwinsealBot with notification settings; kill switch tested",
       "test": "Terms text reviewed by owner; alert arrives on a testnet chat; kill switch stops new messages; app builds; npm test passes",
       "owner": true,
-      "done": false
+      "done": false,
+      "note": "Dec 10: code done, NOT marked done: needs the owner to review the Terms text and a real alert on a testnet chat (after item 20). Built: Terms & Privacy section 5 names the chat server (Cloudflare Workers + D1), what it stores, not end-to-end encrypted, archive after 30 days quiet (owner decision 10 Dec: archive, not delete), delete 365 days after the last message (cap proposed to owner), reported chats kept until handled; text only shows when chat is switched on. Server: new-message alerts via the bot (no message text, Open chat button, max 1 per chat per 10 min, per-person switch in Chats, ALERTS=0 for all), daily cron clean-up, kill switch also stops alerts. 6 new server tests; npm test passes; app builds."
     },
     {
       "id": 25,

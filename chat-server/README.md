@@ -18,13 +18,12 @@ blockchain. It only reads the blockchain to check who is who.
 | Storage | Messages are encrypted with a server key before they are saved. **This is not end-to-end encryption**: whoever runs the server can technically read them. The app must say so. |
 | Tamper evidence | Each message is linked to the one before it (a hash chain). Changing or deleting a message shows up in the "verify" check. |
 | Safety | Block, unblock, report; limits (20 new chats a day, 15 messages a minute, 500 a day); links in messages are flagged so the app can warn. |
-| Kill switch | Set `CHAT_PAUSED` to `1` in the Cloudflare dashboard: nobody can start chats or send messages. Reading still works. Trades are not affected. |
+| Kill switch | Set `CHAT_PAUSED` to `1` in the Cloudflare dashboard: nobody can start chats or send messages, and no alerts go out. Reading still works. Trades are not affected. |
+| Message alerts | When someone writes, @TwinsealBot (`BOT_USERNAME`) sends the other person a short note with an "Open chat" button. It never contains the message text. At most one per chat per person every `ALERT_GAP_MINUTES` (10). Each person can turn alerts off in the app (Chats); `ALERTS = "0"` turns them off for everyone. Telegram only delivers to people who have started the bot. |
+| Archive, then delete | A chat with no new message for `ARCHIVE_DAYS` (30) moves to "Archived" in the app: still readable, nothing deleted, and a new message brings it back. Every day at 03:17 UTC (cron trigger) a chat and all its messages are deleted `RETENTION_DAYS` (365) after its last message. Chats someone reported are kept until the owner handles the report (delete the report row in the D1 console). Keep the app's Terms text in step if you change the number. |
 
 ## Not done yet (later items in claude-tasks.json)
 
-- The app screens (items 21 to 23). Nothing in the app uses this server yet.
-- "New message" alerts through @TwinsealBot, deleting old chats (90 days after a deal; the owner is
-  still deciding for chats with no deal), and the Terms & Privacy text (item 24).
 - Putting it online (item 20, the owner does this with Claude's step-by-step help).
 
 ## Files
@@ -55,7 +54,8 @@ All calls send the header `X-Init-Data` (Telegram's `initData`).
 | Call | What |
 |---|---|
 | `GET /health` | Is the server up, is chat paused |
-| `GET /api/me` | Linked wallet, if any |
+| `GET /api/me` | Linked wallet, if any, and whether message alerts are on |
+| `POST /api/settings` `{alerts}` | Turn my message alerts on (`true`) or off (`false`) |
 | `GET /api/proof/payload` | One-time code for the wallet to sign (valid 15 min) |
 | `POST /api/wallet/link` `{address, proof, network}` | Link the wallet after it signed |
 | `POST /api/chats` `{item}` | Open (or reopen) the chat about an item, as the buyer |

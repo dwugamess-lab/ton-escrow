@@ -6,7 +6,7 @@ import { createHmac, createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Address, toNano } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
-import { createServer, Env, D1, D1Stmt } from '../chat-server/src/server';
+import { createServer, cleanup, Env, D1, D1Stmt } from '../chat-server/src/server';
 import { ChainReads, NftInfo, resolveItem, knownSaleCodeHash, ChainCheckError, SALE_CODE_HASH } from '../chat-server/src/chain';
 import { validateInitData, verifyTonProof, rawAddress } from '../chat-server/src/lib';
 import { Sale } from '../build/Marketplace/Marketplace_Sale';
@@ -90,7 +90,11 @@ function addItem(b: string, owner: Address, index: bigint, collection = COLLECTI
 // ---------- the server under test ----------
 let db: DatabaseSync;
 let env: Env;
-const server = createServer(() => fakeReads);
+const plainServer = createServer(() => fakeReads);
+let server = plainServer;
+// Telegram Bot API calls the server makes (alerts), captured instead of sent.
+const sent: { url: string; body: any }[] = [];
+const alertServer = createServer(() => fakeReads, { fetch: async (url, init) => { sent.push({ url, body: JSON.parse(String(init.body)) }); return new Response('{"ok":true}'); } });
 
 async function call(user: number | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
     const h: Record<string, string> = { 'Content-Type': 'application/json', Origin: ORIGIN, ...headers };
@@ -425,5 +429,96 @@ describe('app chat client against the chat server', () => {
         expect(chatErrorText(new ChatError(503, 'Chat is paused for maintenance. Your trades are not affected.'))).toMatch(/paused/);
         expect(chatErrorText(new ChatError(403, 'The seller does not accept chats from you'))).toBe('The seller does not accept chats from you');
         expect(chatErrorText(new Error('boom'))).toMatch(/unreachable/);
+    });
+});
+
+describe('chat server: item 24 alerts, settings, clean-up, kill switch', () => {
+    beforeEach(() => { server = alertServer; sent.length = 0; env.BOT_USERNAME = 'TwinsealBot'; });
+    afterEach(() => { server = plainServer; });
+
+    it('a new message alerts the other person once, with no message text, and a button into the chat', async () => {
+        const id = await readyChat();
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'pay me at evil.example' })).status).toBe(200);
+        expect(sent).toHaveLength(1);
+        expect(sent[0].url).toBe(`https://api.telegram.org/bot${BOT}/sendMessage`);
+        expect(sent[0].body.chat_id).toBe(SELLER);
+        expect(JSON.stringify(sent[0].body)).not.toMatch(/evil/);
+        expect(sent[0].body.reply_markup.inline_keyboard[0][0].url).toBe(`https://t.me/TwinsealBot?startapp=chat_${id}`);
+        // A busy chat: no second alert within the gap, and never an alert to the sender.
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'hello?' });
+        expect(sent).toHaveLength(1);
+        await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'hi' });
+        expect(sent).toHaveLength(2);
+        expect(sent[1].body.chat_id).toBe(BUYER);
+        // After the gap, alerts again.
+        db.prepare('UPDATE alerts SET last_at = last_at - 3600').run();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'still there?' });
+        expect(sent).toHaveLength(3);
+    });
+
+    it('each person can turn alerts off and on; the owner can turn them all off', async () => {
+        const id = await readyChat();
+        expect((await call(SELLER, 'GET', '/api/me')).data.alerts).toBe(true);
+        expect((await call(SELLER, 'POST', '/api/settings', { alerts: false })).status).toBe(200);
+        expect((await call(SELLER, 'GET', '/api/me')).data.alerts).toBe(false);
+        expect((await call(SELLER, 'POST', '/api/settings', { alerts: 'no' })).status).toBe(400);
+        expect((await call(null, 'POST', '/api/settings', { alerts: true })).status).toBe(401);
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'one' });
+        expect(sent).toHaveLength(0);
+        await call(SELLER, 'POST', '/api/settings', { alerts: true });
+        env.ALERTS = '0';
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'two' });
+        expect(sent).toHaveLength(0);
+        env.ALERTS = '1';
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'three' });
+        expect(sent).toHaveLength(1);
+    });
+
+    it('a failing Telegram call never loses the message', async () => {
+        const broken = createServer(() => fakeReads, { fetch: async () => { throw new Error('telegram down'); } });
+        server = broken;
+        const id = await readyChat();
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'still saved' })).status).toBe(200);
+        expect((await call(SELLER, 'GET', `/api/chats/${id}`)).data.messages[0].text).toBe('still saved');
+    });
+
+    it('kill switch: no new messages and no alerts', async () => {
+        const id = await readyChat();
+        env.CHAT_PAUSED = '1';
+        expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'x' })).status).toBe(503);
+        expect(sent).toHaveLength(0);
+    });
+
+    it('quiet chats show as archived after ARCHIVE_DAYS, and a new message brings them back', async () => {
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'hi' });
+        expect((await call(BUYER, 'GET', '/api/chats')).data.chats[0].archived).toBe(false);
+        db.prepare('UPDATE chats SET last_at = last_at - 31 * 86400').run();
+        expect((await call(BUYER, 'GET', '/api/chats')).data.chats[0].archived).toBe(true);
+        const old = await call(SELLER, 'GET', `/api/chats/${id}`);
+        expect(old.data.archived).toBe(true);
+        expect(old.data.messages[0].text).toBe('hi'); // archived, not deleted
+        await call(SELLER, 'POST', `/api/chats/${id}/messages`, { text: 'back' });
+        expect((await call(BUYER, 'GET', '/api/chats')).data.chats[0].archived).toBe(false);
+    });
+
+    it('clean-up deletes chats after RETENTION_DAYS, keeps reported and recent ones', async () => {
+        const id = await readyChat();
+        await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'old chat' });
+        const item2 = addItem('ee', seller.addr, 8n);
+        const id2 = (await call(BUYER, 'POST', '/api/chats', { item: item2.toString() })).data.id;
+        await call(BUYER, 'POST', `/api/chats/${id2}/messages`, { text: 'reported chat' });
+        await call(SELLER, 'POST', `/api/chats/${id2}/report`, { reason: 'scam' });
+        const t = Math.floor(Date.now() / 1000);
+        expect((await cleanup(env, t)).chats).toBe(0); // nothing is old yet
+        const later = t + 366 * 86400;
+        expect((await cleanup(env, later)).chats).toBe(1);
+        expect(db.prepare('SELECT id FROM chats').all().map((r: any) => r.id)).toEqual([id2]);
+        expect((db.prepare('SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?').get(id) as any).n).toBe(0);
+        expect((db.prepare('SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?').get(id2) as any).n).toBe(1);
+        expect((db.prepare('SELECT COUNT(*) AS n FROM proof_payloads').get() as any).n).toBe(0);
+        env.RETENTION_DAYS = '500';
+        await call(BUYER, 'POST', `/api/chats/${id2}/messages`, { text: 'x' });
+        expect((await cleanup(env, later)).chats).toBe(0);
     });
 });

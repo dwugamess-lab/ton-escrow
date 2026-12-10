@@ -157,6 +157,22 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
     useEffect(() => { if (ready) list.load(); }, [ready]);
     const nfts = useMemo(() => list.chats.map((c) => Address.parse(c.item)), [list.chats.map((c) => c.id).join(',')]);
     const names = useNames(nfts);
+    const [showArchived, setShowArchived] = useState(false);
+    const archived = list.chats.filter((c) => c.archived);
+    const row = (c: ChatSummary) => {
+        const n = nameOf(names, Address.parse(c.item));
+        return (
+            <button key={c.id} className={'card chatrow' + (c.archived ? ' archived' : '')} onClick={() => onOpen(c.id)}>
+                <Monogram name={n} size={40} />
+                <span className="grow left">
+                    <span className="row"><b className="ellipsis">{n}</b><span className="small muted">{c.lastAt ? clock(c.lastAt) : ''}</span></span>
+                    <span className="row"><span className="small muted2 ellipsis">{c.preview || 'No messages yet'}</span>
+                        {(c.unread ?? 0) > 0 && <span className="badgecount static" aria-label={`${c.unread} unread`}>{c.unread}</span>}</span>
+                    <span className={'pill ' + (c.role === 'buyer' ? 'blue' : 'green')}>{c.role === 'buyer' ? 'Buying' : 'Selling'}</span>
+                </span>
+            </button>
+        );
+    };
     return (
         <div className="stack">
             <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Chats</div>
@@ -164,27 +180,45 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
             {!me && <p className="muted">Connect your wallet to see your chats.</p>}
             {me && !ready && <SignInCard auth={auth} sameWallet={sameWallet} onSignIn={signIn} me={me} />}
             {ready && list.error && <div className="warnc small" role="alert">{list.error} <button className="link" onClick={list.load}>Try again</button></div>}
-            {ready && list.loaded && !list.chats.length && !list.error && (
+            {ready && list.loaded && !list.chats.some((c) => !c.archived) && !list.error && (
                 <div className="card stack center">
-                    <b>No chats yet</b>
+                    <b>{archived.length ? 'No recent chats' : 'No chats yet'}</b>
                     <div className="small muted2">Open a listing in the Market and tap "Message seller" to ask a question or agree a price. Sellers see your chat once you write.</div>
                 </div>
             )}
-            {ready && list.chats.map((c) => {
-                const n = nameOf(names, Address.parse(c.item));
-                return (
-                    <button key={c.id} className="card chatrow" onClick={() => onOpen(c.id)}>
-                        <Monogram name={n} size={40} />
-                        <span className="grow left">
-                            <span className="row"><b className="ellipsis">{n}</b><span className="small muted">{c.lastAt ? clock(c.lastAt) : ''}</span></span>
-                            <span className="row"><span className="small muted2 ellipsis">{c.preview || 'No messages yet'}</span>
-                                {(c.unread ?? 0) > 0 && <span className="badgecount static" aria-label={`${c.unread} unread`}>{c.unread}</span>}</span>
-                            <span className={'pill ' + (c.role === 'buyer' ? 'blue' : 'green')}>{c.role === 'buyer' ? 'Buying' : 'Selling'}</span>
-                        </span>
-                    </button>
-                );
-            })}
+            {ready && list.chats.filter((c) => !c.archived).map(row)}
+            {ready && archived.length > 0 && (
+                <button className="link left" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
+                    {showArchived ? 'Hide archived chats' : `Archived chats (${archived.length})`}</button>
+            )}
+            {ready && showArchived && <>
+                <div className="small muted">Chats with no new message for 30 days. You can still read them; a new message brings a chat back.</div>
+                {archived.map(row)}
+            </>}
+            {ready && <AlertsToggle />}
             <button className="link" onClick={onTerms}>How chat works and what we keep</button>
+        </div>
+    );
+}
+
+/** "New message" alerts from the bot: on by default, one switch to turn them off. */
+function AlertsToggle() {
+    const [on, setOn] = useState<boolean | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState('');
+    useEffect(() => { chatApi().me().then((r) => setOn(r.alerts !== false)).catch(() => setOn(null)); }, []);
+    if (on === null) return null;
+    const flip = async () => {
+        setBusy(true); setErr('');
+        try { setOn((await chatApi().setAlerts(!on)).alerts); } catch (e) { setErr(chatErrorText(e)); } finally { setBusy(false); }
+    };
+    return (
+        <div className="card stack">
+            <label className="row left alertrow">
+                <span className="grow"><b>Message alerts</b><span className="small muted2 block">{BOT_USERNAME ? `@${BOT_USERNAME}` : 'The bot'} tells you when someone writes. Alerts never show the message itself.</span></span>
+                <input type="checkbox" role="switch" className="switch" checked={on} disabled={busy} onChange={flip} aria-label="Message alerts" />
+            </label>
+            {err && <div className="warnc small">{err}</div>}
         </div>
     );
 }
