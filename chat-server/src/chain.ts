@@ -5,6 +5,7 @@
 import { Address, Cell, TupleBuilder, contractAddress } from '@ton/core';
 import type { ContractProvider } from '@ton/core';
 import { Sale, SaleState } from '../../build/Marketplace/Marketplace_Sale';
+import { Deal, DealState } from '../../build/Marketplace/Marketplace_Deal';
 
 export interface NftInfo { index: bigint; collection: Address | null; owner: Address }
 
@@ -14,6 +15,7 @@ export interface ChainReads {
     nftAddressByIndex(collection: Address, index: bigint): Promise<Address | null>;
     codeHash(address: Address): Promise<string | null>;
     saleState(address: Address): Promise<SaleState | null>;
+    dealState(address: Address): Promise<DealState | null>;
     publicKey(wallet: Address): Promise<string | null>; // 64 hex chars
 }
 
@@ -21,9 +23,56 @@ export interface ResolvedItem { nft: string; collection: string; seller: string;
 
 export class ChainCheckError extends Error {}
 
+/**
+ * The blockchain could not be read just now (toncenter down, rate limit, timeout). Never treated as
+ * an answer: a failed read must not decide who the seller is or that an item is fake (security
+ * review, 11 Dec 2026). The server answers 503 and saves nothing.
+ */
+export class ChainUnavailable extends Error {
+    constructor() { super("Couldn't reach the blockchain just now. Try again in a minute."); }
+}
+
+/** A get-method that ran and failed (e.g. the contract does not exist) is an answer, not an outage. */
+export const isAnswer = (e: unknown) => /exit_code|exit code/i.test(String((e as any)?.message || e));
+
 /** Code hash of the deployed Sale contract. A test checks it still matches the build, so a
  *  contract change can't silently break listing checks. Saves work on every chat opened. */
 export const SALE_CODE_HASH = '9345e05bbc6fceb38d58bb56212ffa1e7c475d81a1fa5867252fe11e311ecae6';
+
+/** Code hash of Twinseal's private-deal contract (a test checks it against the build). */
+export const DEAL_CODE_HASH = '9bbe83676f1c1919abe05d7c5356b73640b5f8de3ddf649b1917b631d5c81891';
+
+/**
+ * May this chat's seller still write? Yes while the item is in their wallet, in their own genuine open
+ * Twinseal listing, in a genuine open Twinseal private deal between exactly these two people, or already
+ * with this buyer (trade done). No once it is anywhere else:
+ * someone who sold or gave the item away must not keep talking to buyers as "the seller" (security
+ * review, 11 Dec 2026). The same places as the app's ownership safety stop. "Genuine" = our code, our
+ * registry, this item, and the address the registry would derive. A failed read throws ChainUnavailable.
+ */
+export async function sellerStillHolds(reads: ChainReads, chat: { nft: string; seller: string; buyer: string }, registry: Address): Promise<boolean> {
+    const nft = Address.parseRaw(chat.nft);
+    const info = await reads.nftData(nft);
+    if (!info) return false;
+    const owner = info.owner.toRawString();
+    if (owner === chat.seller || owner === chat.buyer) return true;
+    const code = await reads.codeHash(info.owner);
+    const genuine = async (st: { registry: Address; cfg: { nft: Address } }, init: Promise<{ code: Cell; data: Cell }>) =>
+        st.registry.equals(registry) && st.cfg.nft.equals(nft) && contractAddress(0, await init).equals(info.owner);
+    if (code === SALE_CODE_HASH) {
+        const st = await reads.saleState(info.owner);
+        return !!st && st.deployed && !st.closed && (await genuine(st, Sale.init(st.registry, st.id, st.cfg))) && st.cfg.seller.toRawString() === chat.seller;
+    }
+    if (code === DEAL_CODE_HASH) {
+        // An open deal between exactly these two people (the seller put the item in; the buyer still has to pay).
+        const st = await reads.dealState(info.owner);
+        return !!st && st.deployed && !st.closed && (await genuine(st, Deal.init(st.registry, st.id, st.cfg)))
+            && st.cfg.seller.toRawString() === chat.seller && st.cfg.buyer.toRawString() === chat.buyer;
+    }
+    // Not an offer: an offer holds the item only for the moment it passes it on to the buyer (it is closed
+    // by then), and it does not record who accepted it, so it can't show this seller is the one (DeepSeek, round 4).
+    return false;
+}
 
 let saleCodeHash: string | null = null;
 /** Hash of the Sale contract code (the same for every listing). */
@@ -83,18 +132,27 @@ export interface RunMethodClient {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Optional hooks for the toncenter reads. beforeRetry is asked before each extra try of a failed read;
+ * false means "don't try again" (the read then fails as "can't read now"). The server uses it so that
+ * retries count against the same per-minute budget as first tries (security review, 11 Dec 2026).
+ * waits is only for tests.
+ */
+export interface ReadHooks { beforeRetry?: () => Promise<boolean>; waits?: number[] }
+
+/**
  * One blockchain read, tried up to 3 times. toncenter without an API key allows about 1 request a
  * second per IP, and Cloudflare shares IPs between many Workers, so "too many requests" is common.
  * A failure is logged (Cloudflare Workers Logs) with the reason, never with keys or user data.
  */
-export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits = [1200, 2500]): Promise<T> {
+export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits = [1200, 2500], beforeRetry?: () => Promise<boolean>): Promise<T> {
     for (let i = 0; ; i++) {
         try { return await f(); } catch (e: any) {
             const status = e?.response?.status ?? e?.status;
             const msg = String(e?.message || e);
             // A get-method that ran and failed (e.g. no such contract) is an answer, not a network problem.
-            const answered = /exit_code|exit code/i.test(msg);
-            const retry = i < waits.length && !answered && (status === undefined || status === 429 || status >= 500);
+            const answered = isAnswer(e);
+            let retry = i < waits.length && !answered && (status === undefined || status === 429 || status >= 500);
+            if (retry && beforeRetry && !(await beforeRetry())) retry = false; // out of budget: stop here
             console.log('chain read failed', what, status ?? '', msg.slice(0, 160), retry ? 'retrying' : 'giving up');
             if (!retry) throw e;
             await sleep(waits[i]);
@@ -102,12 +160,25 @@ export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits 
     }
 }
 
-export function clientReads(client: RunMethodClient): ChainReads {
-    const run = (address: Address, name: string, stack?: any[]) => readWithRetry(name, () => client.runMethod(address, name, stack));
+/**
+ * Reads through toncenter. Each read returns null only when the blockchain ANSWERED "no such thing"
+ * (or the answer is not in the expected shape); when it could not be read at all it throws
+ * ChainUnavailable. Before 11 Dec 2026 both were null, so a toncenter hiccup made a listed item's
+ * "seller" the listing contract itself, or called a real item fake.
+ */
+export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): ChainReads {
+    async function read<T>(what: string, f: () => Promise<T>): Promise<T | null> {
+        try { return await readWithRetry(what, f, hooks.waits, hooks.beforeRetry); } catch (e) {
+            if (isAnswer(e)) return null;
+            throw new ChainUnavailable();
+        }
+    }
+    const run = (address: Address, name: string, stack?: any[]) => read(name, () => client.runMethod(address, name, stack));
     return {
         async nftData(nft) {
+            const r = await run(nft, 'get_nft_data');
+            if (!r) return null;
             try {
-                const r = await run(nft, 'get_nft_data');
                 r.stack.readBigNumber(); // init flag
                 const index = r.stack.readBigNumber();
                 const collection = r.stack.readAddressOpt();
@@ -116,28 +187,27 @@ export function clientReads(client: RunMethodClient): ChainReads {
             } catch { return null; }
         },
         async nftAddressByIndex(collection, index) {
-            try {
-                const tb = new TupleBuilder();
-                tb.writeNumber(index);
-                const r = await run(collection, 'get_nft_address_by_index', tb.build());
-                return r.stack.readAddress();
-            } catch { return null; }
+            const tb = new TupleBuilder();
+            tb.writeNumber(index);
+            const r = await run(collection, 'get_nft_address_by_index', tb.build());
+            if (!r) return null;
+            try { return r.stack.readAddress(); } catch { return null; }
         },
         async codeHash(address) {
-            try {
-                const st = await readWithRetry('state', () => client.getContractState(address));
-                if (st.state !== 'active' || !st.code) return null;
-                return Cell.fromBoc(st.code)[0].hash().toString('hex');
-            } catch { return null; }
+            const st = await read('state', () => client.getContractState(address));
+            if (!st || st.state !== 'active' || !st.code) return null;
+            try { return Cell.fromBoc(st.code)[0].hash().toString('hex'); } catch { return null; }
         },
         async saleState(address) {
-            try { return await readWithRetry('sale state', () => Sale.fromAddress(address).getState(client.provider(address))); } catch { return null; }
+            return read('sale state', () => Sale.fromAddress(address).getState(client.provider(address)));
+        },
+        async dealState(address) {
+            return read('deal state', () => Deal.fromAddress(address).getState(client.provider(address)));
         },
         async publicKey(wallet) {
-            try {
-                const r = await run(wallet, 'get_public_key');
-                return r.stack.readBigNumber().toString(16).padStart(64, '0');
-            } catch { return null; }
+            const r = await run(wallet, 'get_public_key');
+            if (!r) return null;
+            try { return r.stack.readBigNumber().toString(16).padStart(64, '0'); } catch { return null; }
         },
     };
 }

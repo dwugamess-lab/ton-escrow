@@ -107,12 +107,23 @@ export interface TonProof {
  * Verifies a TON Connect ton_proof: the wallet's key signed (this domain, this time,
  * our one-time payload). publicKeyHex must come from the blockchain, never from the user.
  */
+/**
+ * The proof checks that need no blockchain read. The server runs these BEFORE it asks the blockchain
+ * for the wallet's key, so a junk proof costs nothing (security review, 11 Dec 2026).
+ */
+export function checkTonProofShape(proof: TonProof, expectedDomain: string, maxAgeSeconds = 900): void {
+    if (!proof || typeof proof !== 'object' || !proof.domain || typeof proof.domain.value !== 'string'
+        || typeof proof.payload !== 'string' || typeof proof.signature !== 'string'
+        || proof.payload.length > 256 || proof.signature.length > 256) throw new Error('Missing wallet proof');
+    if (proof.domain.value !== expectedDomain) throw new Error('Wallet proof is for another website');
+    const ts = Number(proof.timestamp);
+    if (!Number.isSafeInteger(ts) || Math.abs(Date.now() / 1000 - ts) > maxAgeSeconds) throw new Error('Wallet proof expired, try again');
+}
+
 export async function verifyTonProof(a: { address: string; proof: TonProof; publicKeyHex: string; expectedDomain: string; maxAgeSeconds?: number }): Promise<void> {
     const { proof } = a;
-    if (!proof || !proof.domain || typeof proof.payload !== 'string' || typeof proof.signature !== 'string') throw new Error('Missing wallet proof');
-    if (proof.domain.value !== a.expectedDomain) throw new Error('Wallet proof is for another website');
+    checkTonProofShape(proof, a.expectedDomain, a.maxAgeSeconds ?? 900);
     const ts = Number(proof.timestamp);
-    if (!Number.isSafeInteger(ts) || Math.abs(Date.now() / 1000 - ts) > (a.maxAgeSeconds ?? 900)) throw new Error('Wallet proof expired, try again');
     const addr = Address.parseRaw(a.address);
 
     const wc = new Uint8Array(4);
@@ -143,10 +154,22 @@ export const GENESIS = '0'.repeat(64);
 
 // AES-GCM encryption at rest with a server key (32 bytes, base64). NOT end-to-end:
 // whoever runs the server can technically read messages, and the app says so.
-async function aesKey(b64: string): Promise<CryptoKey> {
-    const raw = b64decode(b64 || '');
-    if (raw.length !== 32) throw new Error('MSG_KEY must be 32 random bytes in base64');
-    return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+// The key is imported once per running worker, not once per message (security review, 11 Dec 2026:
+// a chat list with many messages used to spend most of its small CPU budget re-importing the key).
+const aesKeys = new Map<string, Promise<CryptoKey>>();
+function aesKey(b64: string): Promise<CryptoKey> {
+    let key = aesKeys.get(b64);
+    if (!key) {
+        key = (async () => {
+            const raw = b64decode(b64 || '');
+            if (raw.length !== 32) throw new Error('MSG_KEY must be 32 random bytes in base64');
+            return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+        })();
+        key.catch(() => aesKeys.delete(b64));
+        if (aesKeys.size > 4) aesKeys.clear();
+        aesKeys.set(b64, key);
+    }
+    return key;
 }
 
 export async function encryptText(text: string, keyB64: string): Promise<{ ciphertext: string; iv: string }> {
@@ -160,5 +183,44 @@ export async function decryptText(ciphertext: string, ivHex: string, keyB64: str
     return new TextDecoder().decode(pt);
 }
 
-/** Messages with links get a warning in the app (most chat scams start with a link). */
-export const LINK_RE = /(https?:\/\/|www\.|t\.me\/|\b[a-z0-9-]+\.(com|net|org|io|app|xyz|me|ton|link|ly|ru|cc|top|site|online|pages\.dev)\b)/i;
+// ---------- message text: clean-up and scam warnings (security review, 11 Dec 2026) ----------
+
+/**
+ * Cleans a message before it is checked and saved. Removes characters that can make text look
+ * different from what it is: control characters and the direction overrides (U+202E etc.) that can
+ * show "UQ...abc" as "cba...QU" or flip a price. Keeps normal text, emoji (including joined
+ * emoji), and up to two empty lines in a row.
+ */
+export function cleanText(input: string): string {
+    return input
+        .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+        // C0 controls except tab and newline, DEL, C1 controls
+        .replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, '')
+        // direction marks, embeddings, overrides and isolates
+        .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+        .replace(/\n{4,}/g, '\n\n\n')
+        .trim();
+}
+
+// Common top-level domains seen in scam links (on top of any "scheme://", "www." and t.me links).
+const TLDS = 'com|net|org|io|app|xyz|me|ton|link|ly|ru|cc|top|site|online|dev|co|info|biz|us|uk|to|gg|vip|club|live|shop|store|pro|cloud|tech|space|website|click|fun|icu|cyou|lol|ink|run|bot|wallet|finance|exchange|network|org\\.ua|in|ai|so|sh|gl|lt|pw|tk|ml|ga|cf|gq|su';
+const SCHEME_RE = /\b[a-z][a-z0-9+.-]{1,30}:\/\//i;                 // https://, ton://transfer/..., tg://, tonkeeper://
+const LINK_RE = new RegExp(`(www\\.|\\bt\\.me\\/|\\btelegram\\.(me|dog)\\/|\\b[a-z0-9][a-z0-9-]*\\.(${TLDS})\\b)`, 'i');
+const FRIENDLY_RE = /(?:^|[^A-Za-z0-9_+/-])([EUk0][Qf][A-Za-z0-9_+/-]{46})(?![A-Za-z0-9_+/-])/g; // TON wallet address, user-friendly form
+const RAW_RE = /(?:^|[^0-9a-f:])-?[01]:[0-9a-f]{64}(?![0-9a-f])/i;    // TON wallet address, raw form
+const DNS_RE = /\b[a-z0-9][a-z0-9-]{2,125}\.(ton|t\.me)\b/i;         // name.ton: wallets accept these as a payee
+
+/**
+ * What the app should warn about in a message. Checked on a copy with look-alike characters
+ * folded (full-width letters, "t\u200B.me") so simple tricks don't hide a link.
+ *   hasLink:    a web or app link (most chat scams start with one)
+ *   hasAddress: a wallet address or .ton name ("pay me here" is the classic escrow scam)
+ */
+export function messageFlags(text: string): { hasLink: boolean; hasAddress: boolean } {
+    const folded = text.normalize('NFKC').replace(/[\u00AD\u180E\u200B-\u200D\u2060-\u2064\uFEFF]/g, '');
+    let hasAddress = RAW_RE.test(folded) || DNS_RE.test(folded);
+    for (const m of folded.matchAll(FRIENDLY_RE)) {
+        try { Address.parseFriendly(m[1]); hasAddress = true; break; } catch { /* not a real address (checksum) */ }
+    }
+    return { hasLink: SCHEME_RE.test(folded) || LINK_RE.test(folded), hasAddress };
+}
