@@ -427,10 +427,18 @@ describe('chat server: security review 11 Dec 2026', () => {
         const theyRead = async () => (await call(BUYER, 'GET', `/api/chats/${id}`)).data.theyReadUpTo;
         await call(SELLER, 'GET', `/api/chats/${id}?after=999999`); // a made-up position delivers nothing
         expect(await theyRead()).toBe(0);
+        await call(SELLER, 'GET', `/api/chats/${id}?after=2`); // skipping the older messages doesn't mark them read
+        expect(await theyRead()).toBe(0);
         await call(SELLER, 'GET', `/api/chats/${id}`);
         expect(await theyRead()).toBe(3);
         await call(SELLER, 'GET', `/api/chats/${id}?after=999999`);
         expect(await theyRead()).toBe(3);
+        // The usual refresh goes on from where the person read: new messages are marked read.
+        for (const text of ['four', 'five']) await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text });
+        await call(SELLER, 'GET', `/api/chats/${id}?after=4`); // skips "four": no
+        expect(await theyRead()).toBe(3);
+        await call(SELLER, 'GET', `/api/chats/${id}?after=3`);
+        expect(await theyRead()).toBe(5);
     });
 
     it('many messages at once cannot get past the per-minute limit', async () => {
@@ -768,11 +776,19 @@ describe('chat server: security review 11 Dec 2026', () => {
         server = createServer((_e, h) => { hooks = h; return fakeReads; });
         await readyChat();
         const used = count("SELECT n FROM limits WHERE key = 'chain'");
-        expect(await hooks!.beforeRetry!()).toBe(true); // the server's hook books one read per retry
+        const mine = () => count('SELECT n FROM limits WHERE key = ?', `chain:${BUYER}`); // the last check was BUYER's chat open
+        const mine0 = mine();
+        expect(await hooks!.beforeRetry!()).toBe(true); // the server's hook books one read per retry...
         expect(count("SELECT n FROM limits WHERE key = 'chain'")).toBe(used + 1);
+        expect(mine()).toBe(mine0 + 1); // ...from everyone's budget and from the account's own (ChatGPT, round 5)
         env.MAX_CHAIN_READS_PER_MINUTE = String(used + 1);
         expect(await hooks!.beforeRetry!()).toBe(false);
+        expect(mine()).toBe(mine0 + 1); // refused: the account's unit is given back
         delete env.MAX_CHAIN_READS_PER_MINUTE;
+        env.MAX_CHAIN_READS_PER_ACCOUNT_MINUTE = String(mine0 + 1);
+        expect(await hooks!.beforeRetry!()).toBe(false); // the account's own share is used up
+        expect(count("SELECT n FROM limits WHERE key = 'chain'")).toBe(used + 1);
+        delete env.MAX_CHAIN_READS_PER_ACCOUNT_MINUTE;
         // The toncenter reader asks before every extra try, and gives up when told to.
         quiet();
         let tries = 0;

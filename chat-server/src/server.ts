@@ -200,11 +200,12 @@ interface Me { tg: TgUser; wallet: string | null }
  */
 const CHAIN_READS = { link: 1, open: 4, holds: 3 }; // the most reads each check makes on its first try
 const chainLimit = (env: Env) => num(env.MAX_CHAIN_READS_PER_MINUTE, 120);
+const accountChainLimit = (env: Env) => num(env.MAX_CHAIN_READS_PER_ACCOUNT_MINUTE, LIMITS.chainTg.n);
 const chainKeys = (tgId: number): [string, number][] => [[`chain:${tgId}`, LIMITS.chainTg.per], ['chain', 60]];
 async function chainBudget(env: Env, reads: number, tgId: number): Promise<number> {
     const t = now();
     // One account first, so no single account can use up everyone's budget (Gemini, round 4).
-    if (!(await allow(env, `chain:${tgId}`, num(env.MAX_CHAIN_READS_PER_ACCOUNT_MINUTE, LIMITS.chainTg.n), LIMITS.chainTg.per, t, reads))) {
+    if (!(await allow(env, `chain:${tgId}`, accountChainLimit(env), LIMITS.chainTg.per, t, reads))) {
         throw new HttpError(429, 'Too many checks right now. Wait a minute, then try again.');
     }
     if (!(await allow(env, 'chain', chainLimit(env), 60, t, reads))) {
@@ -284,18 +285,30 @@ async function blockedBy(env: Env, blocker: string, me: Me & { wallet: string })
 // ---------- handlers ----------
 export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainReads, opts: { fetch?: FetchLike } = {}) {
     const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
-    /** Blockchain reads for one request: each retry of a failed read books one more from the shared budget. */
-    const readsFor = (env: Env) => makeReads(env, { beforeRetry: () => allow(env, 'chain', chainLimit(env), 60) });
+    /**
+     * Blockchain reads for one request: each retry of a failed read books one more unit, from this account's
+     * budget and from everyone's (ChatGPT, round 5: retries used to count only for everyone, so one account
+     * whose checks kept failing could use far more than its share). Retry units are never given back.
+     */
+    const readsFor = (env: Env, tgId: number) => makeReads(env, {
+        beforeRetry: async () => {
+            const t = now();
+            if (!(await allow(env, `chain:${tgId}`, accountChainLimit(env), LIMITS.chainTg.per, t))) return false;
+            if (await allow(env, 'chain', chainLimit(env), 60, t)) return true;
+            await giveBack(env, chainKeys(tgId).slice(0, 1), t, 1);
+            return false;
+        },
+    });
 
     /**
      * Runs a blockchain check: books the most reads it may make (for this account and for everyone), counts
      * the reads it really makes, and gives back the rest afterwards. So the budget follows real toncenter
      * requests, and a check that stops early (a made-up item, an expired code) costs only what it read
-     * (ChatGPT, round 4). Retries book their own units through readsFor.
+     * (ChatGPT, round 4). Retries book their own units through readsFor (both budgets).
      */
     async function withChain<T>(env: Env, tgId: number, reads: number, f: (r: ChainReads) => Promise<T>): Promise<T> {
         const t = await chainBudget(env, reads, tgId);
-        const base = readsFor(env);
+        const base = readsFor(env, tgId);
         let used = 0;
         const counted = {} as ChainReads;
         for (const k of Object.keys(base) as (keyof ChainReads)[]) {
@@ -595,11 +608,15 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         }
         // "Read" only covers messages this reply really delivered (a made-up ?after= can't mark
         // unseen messages as read), and nothing is written when it did not move forward.
+        // Also only from where this person had already read: a load that skips older messages (?after= in the
+        // middle) can't mark the skipped ones as read (DeepSeek, round 5).
         if (results.length) {
             await env.DB.prepare(
-                `INSERT INTO reads (chat_id, wallet, last_seq) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = excluded.last_seq WHERE excluded.last_seq > reads.last_seq`,
-            ).bind(id, w, results[results.length - 1].seq).run();
+                `INSERT INTO reads (chat_id, wallet, last_seq)
+                   SELECT ?1, ?2, ?3 WHERE ?4 = 0 OR EXISTS (SELECT 1 FROM reads WHERE chat_id = ?1 AND wallet = ?2)
+                 ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = excluded.last_seq
+                   WHERE excluded.last_seq > reads.last_seq AND ?4 <= reads.last_seq`,
+            ).bind(id, w, results[results.length - 1].seq, after).run();
         }
         const theirRead = await env.DB.prepare('SELECT last_seq FROM reads WHERE chat_id = ? AND wallet = ?').bind(id, other(c, w)).first<{ last_seq: number }>();
         return chatView(env, c, w, {
