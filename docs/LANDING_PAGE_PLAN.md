@@ -3,7 +3,7 @@
 A simple one-page website that explains Twinseal to people who are not in Telegram yet (from X, search or a
 shared link) and sends them to **@TwinsealBot**. It does not replace the app: all trading stays in the Mini App.
 
-Status: **approved by the owner on 8 Dec 2026, as recommended** (A: separate Cloudflare Pages project; the headline below; fees compared per item type with dates; the 3% ceiling shown). Nothing is built yet.
+Status: **approved by the owner on 8 Dec 2026, as recommended** (A: separate Cloudflare Pages project; the headline below; fees compared per item type with dates; the 3% ceiling shown). **Built 9 Dec 2026 in `site/` (item 17).** Fragment 5% confirmed on fragment.com/about (FAQ, 9 Dec 2026).
 
 ## 1. Who it is for and what it must do
 

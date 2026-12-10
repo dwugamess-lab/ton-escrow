@@ -120,6 +120,13 @@
       "owner": true,
       "done": false,
       "note": "2026-12-09: owner chose 0.5% usernames/numbers, 1.5% private deals (min 0.5 GRAM) and other collections (Getgems: 1% on names, checked 9 Dec). README fee table updated. Owner page now prepares the three multisig orders (POST_BETA_FEES in app/src/chain.ts); tests in tests/MainnetLaunch.spec.ts. Not done yet: the orders are signed only after the professional audit."
+    },
+    {
+      "id": 17,
+      "task": "Build the landing page from docs/LANDING_PAGE_PLAN.md in site/ (plain HTML + CSS, no scripts or trackers, mobile first, app colours), then guide the owner to create the Cloudflare Pages project twinseal-home from site/",
+      "test": "Page opens on a phone-sized window with no errors; every link works; no 'TON' where users see the coin and no 'Pactly'; npm test passes; owner confirms the Cloudflare project shows the page",
+      "owner": true,
+      "done": false
     }
   ]
 }
