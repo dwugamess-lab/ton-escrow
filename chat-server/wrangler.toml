@@ -5,6 +5,10 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Workers Logs (free plan included): lets the owner see why a blockchain read failed.
+[observability]
+enabled = true
+
 [[d1_databases]]
 binding = "DB"
 database_name = "twinseal-chat"
