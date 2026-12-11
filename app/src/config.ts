@@ -1,5 +1,6 @@
 import { Address } from '@ton/core';
 import { type ItemKind, TG_NUMBERS, TG_USERNAMES } from './telegramItems';
+import { GIFT_COLLECTIONS_MAINNET } from './giftCollections';
 
 export const NETWORK = (import.meta.env.VITE_NETWORK ?? 'testnet') as 'testnet' | 'mainnet';
 export const REGISTRY = import.meta.env.VITE_REGISTRY ? Address.parse(import.meta.env.VITE_REGISTRY) : null;
@@ -40,11 +41,12 @@ const KNOWN_COLLECTIONS: Record<'mainnet' | 'testnet', Record<string, string>> =
 };
 // Telegram gift collections (one per gift type). Same policy, plus each address must be
 // checked on-chain before it is added: deployed by Telegram's gift deployer, known item
-// code, no royalty, no editor. The evidence for each one is in docs/GIFT_COLLECTIONS.md.
+// code, no royalty, no editor. The list is app/src/giftCollections.ts; the evidence for
+// each one is in docs/GIFT_COLLECTIONS.md.
 // Never add a gift by its name or picture alone: anyone can copy those.
 const GIFT_COLLECTIONS: Record<'mainnet' | 'testnet', Record<string, string>> = {
-    mainnet: {},
-    testnet: {},
+    mainnet: Object.fromEntries(GIFT_COLLECTIONS_MAINNET.map((g) => [g.address, g.name])),
+    testnet: {},   // Telegram gifts exist only on mainnet
 };
 const extraCollections: Record<string, string> = (() => {
     try { return JSON.parse((import.meta.env.VITE_KNOWN_COLLECTIONS as string | undefined) || '{}'); } catch { return {}; }

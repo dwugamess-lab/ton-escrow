@@ -23,9 +23,10 @@ database_id = "8ee796d3-74b5-47b2-be7b-82ea30b19d41"
 TON_NETWORK = "mainnet"
 FRONTEND_DOMAIN = "twinseal.pages.dev"
 FRONTEND_ORIGINS = "https://twinseal.pages.dev"
-# From config/registry.mainnet.json and config/collections.mainnet.json:
+# From config/registry.mainnet.json and config/collections.mainnet.json, plus the Telegram gift
+# collections in app/src/giftCollections.ts (docs/GIFT_COLLECTIONS.md; tests check they match):
 REGISTRY = "EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3"
-COLLECTIONS = "EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi,EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N"
+COLLECTIONS = "EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi,EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N,EQATuUGdvrjLvTWE5ppVFOVCqU2dlCLUnKTsu0n1JYm9la10,EQBI07PXew94YQz7GwN72nPNGF6htSTOJkuU4Kx_bjTZv32U,EQD9ikZq6xPgKjzmdBG0G0S80RvUJjbwgHrPZXDKc_wsE84w,EQCg0hbGPZjRBdcrE4yyPfMkdpZsYlVzlWQffqgT0r-r_4ya,EQC1gud6QO8NdJjVrqr7qFBMO0oQsktkvzhmIRoMKo8vxiyL,EQBEngWldzev9oqzctu59Go9afX8HF8HksZ9pJ7x1bRJXsc7,EQAl7z15dToc3k4Znk77i9laWPU3HvNXkwhn76fgHcUi9YSa,EQCNsmpHqRSY_Dxnyh6P0MMO7zcABf8sVvG0wr245pBzO3B3,EQAoJw7BpOcBD3y9voMuEQ-qhS3K4gtM-6EePLxkzk8iSifX,EQACcQpR2fmdeENWdE2YGQWHVxSTyA8Zq4_k7rk_IaxCRXNe,EQDCPq7QSUvCmq7kBhmDulxVdeFHKFc1wT9MQxnesanl1Hql,EQCE80Aln8YfldnQLwWMvOfloLGgmPY0eGDJz9ufG3gRui3D,EQA72Uevr_MHvzYwSCHJUK-uC6kd-w8kbxzhJ49WIiG-o6CD,EQBlBJ4n01pmYez5VPd8Wo598s8agbQCyVOjucXKxLDAi9r7,EQA4i58iuS9DUYRtUZ97sZo5mnkbiYUBpWXQOe3dEUCcP1W8,EQDTro-ogJbS7o-OBD6bt2NysPt7SnGm5zfuRXGB1nE_rbGa,EQDc08YxzZWtlKAohSybNc3kXAkAPPtHch-jY_E6KMQ3b1mn,EQCWh1lPltyTwCWxCXm4umL5tPZoXR8kTIcT-pd0JqoadLHo,EQDvZ_9Z3tJ9k6eELLtTeuQAz4yOOWyYFZfzqNv2dGJiHvrF,EQDIReleOkTxCD4g_XEm8xj0LYNg6-zMsTGAAwCA-vEbkGBu"
 # Kill switch: set to "1" in the dashboard to stop all new chats and messages at once.
 CHAT_PAUSED = "0"
 # New chats only start from a genuine open Twinseal listing (like the app's "Message seller" button).
