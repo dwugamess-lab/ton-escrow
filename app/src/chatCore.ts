@@ -75,6 +75,32 @@ export function signInErrorText(e: unknown): string {
     return `Your wallet could not finish signing. Try again, or try another wallet app.${code ? ` (Code: ${code})` : ''}`;
 }
 
+/**
+ * Runs a chat call again when it could not reach the server at all (status 0), after short waits.
+ * On Android, Telegram's page often comes back from the wallet app with its network not ready yet,
+ * so the first request after signing fails without ever reaching the server (first public test,
+ * 11 Dec 2026: the server saw no sign-in request on the failed tries). Server answers are never retried.
+ */
+export async function retryUnreachable<T>(fn: () => Promise<T>, waitsMs = [800, 2000, 4000], sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<T> {
+    for (let i = 0; ; i++) {
+        try { return await fn(); } catch (e) {
+            if (!(e instanceof ChatError && e.status === 0) || i >= waitsMs.length) throw e;
+            await sleep(waitsMs[i]);
+        }
+    }
+}
+
+/** Waits until the page is on screen again (back from the wallet app), at most maxMs. */
+export function whenVisible(doc: { visibilityState?: string; addEventListener?: Function; removeEventListener?: Function } | undefined, maxMs = 5000): Promise<void> {
+    if (!doc || doc.visibilityState !== 'hidden' || !doc.addEventListener) return Promise.resolve();
+    return new Promise((resolve) => {
+        const done = () => { clearTimeout(t); doc.removeEventListener?.('visibilitychange', on); resolve(); };
+        const on = () => { if (doc.visibilityState !== 'hidden') done(); };
+        const t = setTimeout(done, maxMs);
+        doc.addEventListener!('visibilitychange', on);
+    });
+}
+
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; json(): Promise<any> }>;
 
 export function chatClient(base: string, initData: () => string, fetchImpl: FetchLike) {

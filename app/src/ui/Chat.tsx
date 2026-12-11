@@ -6,7 +6,7 @@ import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
 import { BOT_USERNAME, CHAT_API, CHAIN_ID, EXPLORER } from '../config';
 import {
-    ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText, signInErrorText,
+    ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText, signInErrorText, retryUnreachable, whenVisible,
     chatLink, clock, mergeMessages, shortAddr,
     ChainItemLike, PROPOSAL_HOURS, TradeLite, cleanGram, formatProposal, gramText, latestProposal, parseProposal,
     timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent, ChatAccess, chatAccess,
@@ -86,7 +86,7 @@ export function useChatAuth(me: string) {
         setAuth((a) => ({ ...a, state: 'signing', error: '' }));
         let unsub: (() => void) | null = null;
         try {
-            const { payload } = await chatApi().proofPayload();
+            const { payload } = await retryUnreachable(() => chatApi().proofPayload());
             tc.setConnectRequestParameters({ state: 'ready', value: { tonProof: payload } });
             if (tc.connected) await tc.disconnect();
             const wallet = await new Promise<any>((resolve, reject) => {
@@ -99,7 +99,9 @@ export function useChatAuth(me: string) {
             });
             const tp = wallet?.connectItems?.tonProof;
             if (!tp || !('proof' in tp)) throw new Error('noproof');
-            const r = await chatApi().link(wallet.account.address, tp.proof, wallet.account.chain ?? CHAIN_ID);
+            // Back from the wallet app: let the page wake up, and retry if the network isn't back yet.
+            await whenVisible(typeof document === 'undefined' ? undefined : document);
+            const r = await retryUnreachable(() => chatApi().link(wallet.account.address, tp.proof, wallet.account.chain ?? CHAIN_ID));
             markLinked();
             setAuth({ state: 'in', wallet: r.wallet, error: '', moveAsked: false });
         } catch (e: any) {
