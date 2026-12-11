@@ -147,7 +147,7 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
 export type ChatClient = ReturnType<typeof chatClient>;
 
 // ---------- new-listing alerts (item 40) ----------
-export type AlertKind = 'username' | 'number' | 'gift';
+export type AlertKind = 'username' | 'number' | 'gift' | 'domain';
 export interface ListingAlerts { on: boolean; every: number; kinds: AlertKind[]; maxPrice: string | null; recap?: boolean; available?: boolean; bot?: string | null }
 export const ALERT_EVERY = [4, 8, 12, 24] as const;
 export const everyText = (h: number) => (h === 24 ? 'Once a day' : `Every ${h} hours`);

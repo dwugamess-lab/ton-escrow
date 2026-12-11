@@ -15,6 +15,12 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 12 Dec 2026
+- **.ton domains, with a renewal check.** Only the official TON DNS collection (no owner, no royalty) is accepted.
+  A domain must be renewed once a year or it can be auctioned away, so buying or paying is turned off when its
+  renewal is less than 60 days away (or would be by a private deal's deadline), when it is in an auction, or when
+  the date can't be read. This is checked when the item opens and again right before your wallet opens. Every
+  sale renews a domain for a year, and who can edit it always moves with it (checked on the blockchain). See
+  `docs/TON_DOMAINS.md`. (PR #74)
 - **Privacy warnings in deal chat.** In a chat the other person sees only your wallet address, but a wallet is
   public. Telegram gifts can carry public "original details" ("Gifted by NAME to NAME", with both Telegram user
   ids) in their metadata and on their t.me/nft page, and a Telegram username, +888 number or .ton name in a wallet
@@ -22,7 +28,7 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   app now shows the exact line and asks them to confirm; a chat about that gift shows it too. The Chats screen
   looks once at what the chat wallet holds and, if it finds one of these, says so and suggests a separate wallet.
   The "Before you chat" sheet gained "Your wallet is public", shown once more to everyone. Read-only, app only:
-  no contract or chat server change. (items 50-52)
+  no contract or chat server change. (PR #76)
 
 ### 11 Dec 2026
 - **Deal chat server reviewed line by line.** Five AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek) argued
@@ -287,7 +293,7 @@ Rule set by the developer: **an attack method that has already been used elsewhe
 | Front-end / npm supply chain (BadgerDAO 2021, Ledger Connect Kit 2023, Bybit UI 2025) | Yes (app/CI) | Lockfiles with integrity hashes, actions pinned to SHAs, CSP; `npm audit`: one advisory in `zod` (no fix available, accepted) |
 | Phishing clones / lookalike bots (Getgems drainers 2024-2026) | Yes (ops) | Not fixable in code: publish the official bot, app URL and registry address; keep the bot token and GitHub account behind 2FA |
 | Compiler bugs (Vyper 2023) | Watch | Tact 1.6.13 is still the latest release (checked Dec 6, 2026); re-check advisories before every upgrade |
-| Editable NFT content bait-and-switch (mutable-metadata swaps 2021-2023; editable TON items) | Yes, by policy (found by Gemini) | Escrow trades the NFT's address, not its content: an item whose editor can change its content during a trade is a bait-and-switch risk. **Policy: only collections whose items cannot be edited may be added to the vetted list** (`KNOWN_COLLECTIONS`); check each collection's item code before adding it |
+| Editable NFT content bait-and-switch (mutable-metadata swaps 2021-2023; editable TON items) | Yes, by policy (found by Gemini) | Escrow trades the NFT's address, not its content: an item whose editor can change its content during a trade is a bait-and-switch risk. **Policy: only collections whose items cannot be edited may be added to the vetted list** (`KNOWN_COLLECTIONS`); check each collection's item code before adding it. One deliberate exception (12 Dec 2026): .ton domains, whose traded value is the domain name, which can never change; the owner can only edit where it points, nobody can while it is in escrow, and the editor is always the owner (`docs/TON_DOMAINS.md`) |
 | Shared web origin (Telegram Mini App WebView storage on a shared origin) | Yes (ops, found by Gemini) | The app is served from `dwugamess-lab.github.io`, an origin shared by every GitHub Pages site on that account, so any other page published there could read the TON Connect session stored by the app. Done: the app is served from `twinseal.pages.dev`, its own origin, with nothing else published on it |
 | Oracle/flash-loan manipulation, bridges, signature replay, upgradeable proxies, weak entropy, governance votes, unbounded loops | No | Twinseal has no oracle, pool, loan, bridge, signatures, upgrade path, randomness, voting or loops over user data |
 

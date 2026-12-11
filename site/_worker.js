@@ -6,11 +6,26 @@
 // than 10 trades have completed. If the count is 10 or less, still being counted, odd, or the chat
 // server can't be reached within 2 seconds, the page is served exactly as it is in site/index.html.
 // Everything else (pictures, fonts, CSS) is served unchanged. The answer is cached for 10 minutes.
+//
+// Private visitor count (item 50, owner request 11 Dec 2026), also on the server, never in the browser: no
+// script, no cookie. Each home-page view adds 1 to today's total (Singapore day). To count DIFFERENT visitors
+// roughly, it makes a one-day code: part of a SHA-256 of a random salt that changes every day + the IP
+// address + the browser name. The IP and browser name themselves are never stored, and the chat server's
+// daily clean-up deletes the codes and the salt once the day is summed up, keeping only the totals.
+// Bots and link previews are counted apart. It needs the chat server's D1 database bound to this Pages
+// project as VISITS; without it, or if anything fails, nothing is counted and the page is the same.
+// It runs after the page is sent (waitUntil), so it never slows the page down.
 
 const STATS_URL = 'https://twinseal-chat.dwu-gamess.workers.dev/api/stats';
 const RECORD_URL = 'https://t.me/TwinsealBot?startapp=record';
 const SHOW_ABOVE = 10;
 const CACHE_SECONDS = 600;
+// Caps, so the count can never use up the free plan's daily D1 writes (shared with deal chat):
+const SEEN_CAP = 10000;   // after this many views in a day, views are still added up but visitors no longer
+const HARD_CAP = 30000;   // after this many requests in a day, nothing more is written that day
+// Obvious bots, crawlers, uptime checkers and link previews (TelegramBot, Twitterbot, WhatsApp...). Rough on
+// purpose. Not 'Telegram' alone: Telegram's own in-app browser on Android says Telegram-Android, and those are people.
+const BOT_UA = /bot|crawl|spider|slurp|preview|scrape|curl|wget|python|httpx|axios|okhttp|go-http|java\/|libwww|perl|ruby|php|headless|lighthouse|monitor|uptime|scan|check|facebookexternalhit|^whatsapp|embedly|vkshare|playwright|puppeteer|selenium|phantom/i;
 
 // Same headers as site/_headers (a test checks they match): Cloudflare does not apply _headers to
 // responses made by this file, so it sets them itself.
@@ -77,6 +92,59 @@ async function getStats(env, ctx) {
     }
 }
 
+/** Today's Singapore date, 'YYYY-MM-DD' (Singapore is UTC+8 all year). */
+function sgDay(ms) {
+    return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+async function sha256hex(text) {
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+let saltCache = { day: '', salt: '' };   // per Cloudflare worker copy, saves a read per view
+let stoppedDay = '';                       // the day HARD_CAP was reached (this copy writes nothing more)
+
+async function daySalt(db, day) {
+    if (saltCache.day === day) return saltCache.salt;
+    const fresh = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    await db.prepare('INSERT OR IGNORE INTO visit_salt (day, salt) VALUES (?1, ?2)').bind(day, fresh).run();
+    const row = await db.prepare('SELECT salt FROM visit_salt WHERE day = ?1').bind(day).first();
+    if (!row || typeof row.salt !== 'string') return null;
+    saltCache = { day, salt: row.salt };
+    return row.salt;
+}
+
+/** Adds one home-page view to today's totals. Never throws: a failed count is simply not counted. */
+async function countVisit(request, env, ms = Date.now()) {
+    try {
+        const db = env && env.VISITS;
+        if (!db || typeof db.prepare !== 'function') return 'off';
+        const purpose = (request.headers.get('Sec-Purpose') || request.headers.get('Purpose') || '').toLowerCase();
+        if (purpose.includes('prefetch') || purpose.includes('prerender')) return 'prefetch';
+        const day = sgDay(ms);
+        if (stoppedDay === day) return 'capped';
+        const ua = (request.headers.get('User-Agent') || '').slice(0, 400);
+        const bot = !ua || BOT_UA.test(ua);
+        const row = await db.prepare(bot
+            ? 'INSERT INTO visit_days (day, views, bots) VALUES (?1, 0, 1) ON CONFLICT(day) DO UPDATE SET bots = bots + 1 RETURNING views, bots'
+            : 'INSERT INTO visit_days (day, views, bots) VALUES (?1, 1, 0) ON CONFLICT(day) DO UPDATE SET views = views + 1 RETURNING views, bots').bind(day).first();
+        if (!row) return 'error';
+        if (row.views + row.bots >= HARD_CAP) stoppedDay = day;
+        if (bot) return 'bot';
+        if (row.views > SEEN_CAP) return 'view';
+        const ip = request.headers.get('CF-Connecting-IP') || '';
+        if (!ip) return 'view';
+        const salt = await daySalt(db, day);
+        if (!salt) return 'view';
+        const h = (await sha256hex(`${salt}|${ip}|${ua}`)).slice(0, 32);
+        await db.prepare('INSERT OR IGNORE INTO visit_seen (day, h) VALUES (?1, ?2)').bind(day, h).run();
+        return 'visitor';
+    } catch {
+        return 'error';
+    }
+}
+
 function secure(res) {
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) out.headers.set(k, v);
@@ -89,6 +157,7 @@ export default {
         const { pathname } = new URL(request.url);
         const isHome = pathname === '/' || pathname === '/index.html';
         if (!isHome || request.method !== 'GET' || !res.ok || !(res.headers.get('Content-Type') || '').includes('text/html')) return secure(res);
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(countVisit(request, env));
         const stats = await getStats(env, ctx);
         if (!stats || stats.completed <= SHOW_ABOVE) return secure(res);
         const html = withCounter(await res.text(), stats);

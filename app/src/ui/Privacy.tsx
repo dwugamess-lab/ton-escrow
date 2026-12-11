@@ -1,4 +1,4 @@
-// Deal chat privacy notes (items 50 and 51). The other person in a chat sees only your wallet
+// Deal chat privacy notes (items 52 and 53). The other person in a chat sees only your wallet
 // address, but a wallet address is public. These notes tell people what in their wallet can
 // point to them. Best effort: if the indexer can't be reached, nothing is shown.
 import { useEffect, useState } from 'react';
@@ -43,7 +43,7 @@ export function GiftOriginLine({ line }: { line: string | null }) {
 // One look per wallet per app session: the indexer is shared with the rest of the app.
 const checked = new Map<string, Exposure | null>();
 
-/** Chats screen: what in the chat wallet can point to its owner (item 51). */
+/** Chats screen: what in the chat wallet can point to its owner (item 53). */
 export function WalletPrivacyNote({ wallet }: { wallet: string }) {
     const [found, setFound] = useState<Exposure | null | undefined>(() => checked.get(wallet));
     const [hidden, setHidden] = useState(false);

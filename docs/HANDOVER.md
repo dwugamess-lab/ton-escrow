@@ -58,6 +58,7 @@ renamed in PR #20; the app moved to twinseal.pages.dev.
 | Telegram @BotFather (owner's account) | @TwinsealBot settings: menu button, Mini App URL, description, about, avatar | Claude in the owner's Telegram Web when asked; owner approves |
 | Telegram Desktop on the owner's PC, or the phone app | Where bot **previews** can be added (not Telegram Web). **Videos fail silently from Desktop** (tested again 9 Dec 2026): add videos from the phone app. New previews are added in front of the old ones, so add them last-to-first | Claude via computer use, or the owner |
 | @tonapibot | The toncenter API key "Pactly app" (mainnet). The name is internal; users never see it | Owner |
+| Cloudflare → Workers & Pages → **twinseal-home** → Settings → Bindings | D1 binding `VISITS` = database `twinseal-chat`, for the private website visitor count (item 50). Without it nothing is counted and the site works as before | Owner |
 | multisig.ton.org | All admin actions on the mainnet registry (fees, collections, pause) | Owner only, 2 of 3 signatures |
 
 ## 3. The checklist

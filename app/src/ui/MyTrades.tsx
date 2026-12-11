@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
 import { BOT_USERNAME, EXPLORER, GAS } from '../config';
-import { Verification, nftData, nftSentTo, ton, short, txCloseOffer, txDealClose, txDealCommit, txDealPay, txNftToChecked, txRetryDelivery, verifyItem } from '../chain';
+import { Verification, checkDomainNow, nftData, nftSentTo, ton, short, txCloseOffer, txDealClose, txDealCommit, txDealPay, txNftToChecked, txRetryDelivery, verifyItem } from '../chain';
 import { Item, Monogram, Send, ago, nameOf } from './common';
+import { isTonDnsCollection } from '../tonDomains';
 import { cancelListingMsg, lockMsg } from './Sell';
 
 type Row = { key: string; seg: 'listings' | 'offers' | 'deals' | 'history'; item: Item; title: string; badge: string; tone: 'amber' | 'green' | 'blue' | 'grey'; text: string; actions: JSX.Element[]; action: boolean;
@@ -120,14 +121,23 @@ function DealActions({ addr, s, me, name, send }: { addr: Address; s: any; me: A
     const isSeller = s.cfg.seller.equals(me), isBuyer = s.cfg.buyer.equals(me);
     const [v, setV] = useState<Verification | null>(null);
     const [nftHere, setNftHere] = useState<boolean | null>(null);
+    const [payErr, setPayErr] = useState('');
+    const [checking, setChecking] = useState(false);
     useEffect(() => {
-        verifyItem({ nft: s.cfg.nft, collection: s.cfg.collection, feeBps: null, royaltyBps: s.cfg.royaltyBps, royaltyAddr: s.cfg.royaltyAddr }).then(setV);
+        verifyItem({ nft: s.cfg.nft, collection: s.cfg.collection, feeBps: null, royaltyBps: s.cfg.royaltyBps, royaltyAddr: s.cfg.royaltyAddr, until: Number(s.cfg.expiry) }).then(setV);
         nftData(s.cfg.nft).then((d) => setNftHere(!!d && d.owner.equals(addr))).catch(() => setNftHere(false));
     }, [addr.toString(), s.sellerDeposited, s.closed]);
     const payReady = !!v?.ok && s.sellerDeposited && nftHere === true;
     const link = BOT_USERNAME ? `https://t.me/${BOT_USERNAME}?startapp=deal_${addr.toString()}` : `${window.location.origin}${window.location.pathname}?deal=${addr.toString()}`;
     if (s.closed) return null;
-    const pay = () => {
+    const pay = async () => {
+        setPayErr('');
+        if (isTonDnsCollection(s.cfg.collection)) {
+            // Re-read the domain right before paying: it must stay valid past the deal's deadline.
+            setChecking(true);
+            const d = await checkDomainNow(s.cfg.nft, Number(s.cfg.expiry)).finally(() => setChecking(false));
+            if (!d.ok) return setPayErr(d.reason);
+        }
         const extra = toNano(s.buyerCommitted ? GAS.payExtraCommitted : GAS.payExtraUncommitted);
         send({ ...txDealPay(addr, s.cfg.price, s.buyerCommitted),
             item: { name, collection: v?.ok ? v.label : 'Unverified collection', address: s.cfg.nft.toString() },
@@ -142,17 +152,18 @@ function DealActions({ addr, s, me, name, send }: { addr: Address; s: any; me: A
     return (
         <div className="stack">
             <div className="small muted">Seller {short(s.cfg.seller)} · item {s.sellerDeposited ? 'locked ✓' : 'not yet locked'} · buyer {s.buyerPaid ? 'paid ✓' : 'not yet paid'}</div>
-            {isBuyer && !expired && !s.buyerPaid && !payReady && <div className="small muted">{!v ? 'Checking the item…' : !v.ok ? 'Paying is turned off: this item could not be verified.' : 'You can pay once the seller has locked the item in this deal.'}</div>}
+            {isBuyer && !expired && !s.buyerPaid && !payReady && <div className="small muted">{!v ? 'Checking the item…' : !v.ok ? (v.detail ? `Paying is turned off. ${v.detail}` : 'Paying is turned off: this item could not be verified.') : 'You can pay once the seller has locked the item in this deal.'}</div>}
             <div className="row wrap">
                 {isSeller && !expired && !s.sellerDeposited && <button className="btn sm" onClick={async () => send({ ...(await txNftToChecked(s.cfg.nft, me, addr, 'deal')), action: `Yes, lock ${name} in the deal`, done: `${name} is locked in the deal. Your buyer can pay now.`,
                     dest: { title: 'Moves to: your private deal', explain: 'The escrow contract for this deal. If the buyer does not pay by the deadline, it comes back to you.', tag: 'Goes to' },
                     itemRole: { title: `What moves: ${name}`, explain: 'The item itself (its ID on the TON network).', tag: 'Your item' } })}>Lock {name}</button>}
                 {/* Commit is only useful before the seller has locked the item (agreed: hide it after). */}
                 {isBuyer && !expired && !s.buyerCommitted && !s.sellerDeposited && <button className="ghost sm" onClick={() => send({ ...txDealCommit(addr), plain: true, action: 'Yes, commit 0.1 GRAM', done: 'Committed.' })}>Commit (0.1 GRAM)</button>}
-                {isBuyer && !expired && !s.buyerPaid && <button className="btn sm" disabled={!payReady} onClick={pay}>Pay {ton(s.cfg.price)} GRAM</button>}
+                {isBuyer && !expired && !s.buyerPaid && <button className="btn sm" disabled={!payReady || checking} onClick={pay}>{checking ? 'Checking the domain…' : `Pay ${ton(s.cfg.price)} GRAM`}</button>}
                 {(isSeller || isBuyer) && !expired && <button className="ghost sm" onClick={() => send({ ...txDealClose(addr, false), plain: true, action: 'Yes, cancel the deal', done: 'Deal cancelled. Deposits are on their way back.' })}>Cancel deal</button>}
                 {expired && <button className="btn sm" onClick={() => send({ ...txDealClose(addr, true), plain: true, action: 'Yes, return all deposits', done: 'Deposits are on their way back.' })}>Get deposits back</button>}
             </div>
+            {payErr && <div className="small warnc">{payErr}</div>}
             {isSeller && <div className="small">Send this link to your buyer: <code className="addr">{link}</code> <button className="link" onClick={() => navigator.clipboard?.writeText(link)}>Copy</button></div>}
         </div>
     );

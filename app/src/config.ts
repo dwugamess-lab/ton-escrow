@@ -1,5 +1,6 @@
 import { Address } from '@ton/core';
 import { type ItemKind, TG_NUMBERS, TG_USERNAMES } from './telegramItems';
+import { TON_DNS } from './tonDomains';
 import { GIFT_COLLECTIONS_MAINNET } from './giftCollections';
 
 export const NETWORK = (import.meta.env.VITE_NETWORK ?? 'testnet') as 'testnet' | 'mainnet';
@@ -26,6 +27,10 @@ export const EXPLORER = NETWORK === 'mainnet' ? 'https://tonviewer.com' : 'https
 // POLICY: only add collections whose items CANNOT be edited (no editor that can
 // change an item's content): escrow trades an NFT's address, so an editable item
 // could be swapped for something worth less in the middle of a trade.
+// .ton domains are the one exception, on purpose: what is traded is the domain NAME, which
+// is fixed when the item is made and can never change. The owner can only edit its DNS
+// records (where the name points), and while the domain sits in escrow the owner is the
+// escrow contract, so nobody can. The buyer sets the records after buying.
 // Vetted collections, per network. ONLY these can be bought or paid for in the
 // app: any other collection, even one that confirms its own items on-chain,
 // may be a lookalike made by a scammer. Fee terms always come from the registry.
@@ -36,6 +41,10 @@ const KNOWN_COLLECTIONS: Record<'mainnet' | 'testnet', Record<string, string>> =
         // verify on tonviewer before launch
         [TG_USERNAMES]: 'Telegram Usernames',
         [TG_NUMBERS]: 'Anonymous Telegram Numbers',
+        // .ton domains (item 48, 11 Dec 2026): official TON DNS collection, no owner, no royalty.
+        // Items have an "editor", but it is always the owner (get_editor returns the owner), and
+        // buying is refused when the yearly renewal is under 60 days away (tonDomains.ts).
+        [TON_DNS]: 'TON DNS Domains',
     },
     testnet: {},
 };
@@ -52,7 +61,7 @@ const extraCollections: Record<string, string> = (() => {
     try { return JSON.parse((import.meta.env.VITE_KNOWN_COLLECTIONS as string | undefined) || '{}'); } catch { return {}; }
 })();
 const vetted: { address: Address; name: string; kind: ItemKind }[] = [
-    ...Object.entries(KNOWN_COLLECTIONS[NETWORK]).map(([a, name]) => ({ a, name, kind: (a === TG_USERNAMES ? 'username' : a === TG_NUMBERS ? 'number' : 'other') as ItemKind })),
+    ...Object.entries(KNOWN_COLLECTIONS[NETWORK]).map(([a, name]) => ({ a, name, kind: (a === TG_USERNAMES ? 'username' : a === TG_NUMBERS ? 'number' : a === TON_DNS ? 'domain' : 'other') as ItemKind })),
     ...Object.entries(GIFT_COLLECTIONS[NETWORK]).map(([a, name]) => ({ a, name, kind: 'gift' as ItemKind })),
     ...Object.entries(extraCollections).map(([a, name]) => ({ a, name, kind: 'other' as ItemKind })),
 ].flatMap(({ a, name, kind }) => { try { return [{ address: Address.parse(a), name, kind }]; } catch { return []; } });
@@ -69,6 +78,8 @@ export function knownCollectionKind(collection: Address): ItemKind | null {
 
 /** True when at least one gift collection is vetted on this network (wording and filters). */
 export const HAS_GIFTS = vetted.some((c) => c.kind === 'gift');
+/** True when .ton domains are vetted on this network (mainnet only). */
+export const HAS_DOMAINS = vetted.some((c) => c.kind === 'domain');
 
 // Amounts attached to each action (TON). Contracts refund what is not used.
 export const GAS = {

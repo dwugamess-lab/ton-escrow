@@ -4,7 +4,7 @@ import {
     EXPOSURE_INTRO, EXPOSURE_TIP, EXPOSURE_TITLE, TON_DNS, exposureKey, exposureLines, giftOriginText, walletExposure,
 } from '../app/src/privacy';
 
-// Items 50 and 51 (11 Dec 2026): deal chat shows the other person only your wallet address,
+// Items 52 and 53 (11 Dec 2026): deal chat shows the other person only your wallet address,
 // but a wallet is public. Telegram gifts can carry "original details" (who sent and received
 // them, with Telegram user ids) in public metadata, and usernames, numbers and .ton names can
 // be tied to a person. Shapes below are copied from toncenter v3 token_info, read 11 Dec 2026
@@ -27,7 +27,7 @@ const plain = {
     extra: { attributes: [{ trait_type: 'Model', value: 'Nurse' }] },
 };
 
-describe('Gift "Gifted by" line (item 50)', () => {
+describe('Gift "Gifted by" line (item 52)', () => {
     it('reads the public line from the description', () => {
         expect(giftOriginText(withBoth)).toBe('Gifted by Alice to Bob on 14 February 2025.');
         expect(giftOriginText(recipientOnly)).toBe('Gifted to Carol on 14 February 2025.');
@@ -62,7 +62,7 @@ describe('Gift "Gifted by" line (item 50)', () => {
     });
 });
 
-describe('Wallet check (item 51)', () => {
+describe('Wallet check (item 53)', () => {
     const username = { collection: Address.parse(TG_USERNAMES), name: '@alangesohne' };
     const number = { collection: Address.parse(TG_NUMBERS), name: '+88801234567' };
     const domain = { collection: Address.parse(TON_DNS), name: 'alexbecker.ton' };

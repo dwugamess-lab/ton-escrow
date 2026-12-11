@@ -74,7 +74,7 @@ export function TermsPage({ onBack }: { onBack: () => void }) {
                     <li><b>No professional audit yet.</b> The contracts{CHAT ? ' and the deal chat server' : ''} were checked with automated tests, security scanners and several AI-assisted reviews (<a href={REVIEW_URL} target="_blank" rel="noreferrer">security summary</a>). That lowers the risk; it does not remove it. A bug could still lose funds.</li>
                     <li><b>Blockchain transactions are final.</b> Before you sign, check the item, the amount and the full address in your wallet.</li>
                     <li><b>Scams.</b> Only use {bot}. We never message you first and never ask for your recovery words. Fake bots and look-alike addresses are common.</li>
-                    <li><b>Outside services.</b> Telegram controls usernames, numbers and gifts and may change how they work. The TON network, your wallet app or the data service the app reads from can be slow or down for a while.</li>
+                    <li><b>Outside services.</b> Telegram controls usernames, numbers and gifts and may change how they work. TON DNS controls .ton domains: a domain must be renewed once a year by its owner, or anyone can start an auction for it. The TON network, your wallet app or the data service the app reads from can be slow or down for a while.</li>
                     <li><b>Prices.</b> We do not value items or promise you can resell them.</li>
                 </ul>
             </Section>
@@ -110,6 +110,7 @@ export function TermsPage({ onBack }: { onBack: () => void }) {
                     <p className="small muted2">Chat can never move GRAM or items, and nothing said in chat changes a trade. Prices and trades only count once they are on the blockchain and you sign in your wallet.</p>
                 </>}
                 <p><b>On your own device</b>, the app keeps {CHAT ? 'a few' : 'two'} small settings in your browser storage: that you have seen the beta notice, and how you like the item list shown{CHAT ? ', and, if you use chat, that you have seen the chat notice and confirmed a wallet for chat on this device, whether you closed the wallet privacy note, and whether you turned on new-listing alerts' : ''}. Clearing the app's data removes them.</p>
+                <p id="t-website"><b>Our website</b> (twinseal-home.pages.dev) has no scripts, no cookies and no trackers. To know roughly how many people visit, our server at Cloudflare adds each visit to the home page to a daily total. To count different visitors, it makes a one-day code from your IP address and browser name mixed with a random value that changes every day. Your IP address and browser name are not stored, and the codes are deleted the next day. We keep only the daily totals, and only we see them.</p>
                 <p><b>On the blockchain</b>, which is public and permanent: your wallet address, the items you trade, the prices and the times. Anyone can see these, and nobody can delete them. {CHAT ? 'Apart from the deal chat (only if you use it, see above), we do not link wallet addresses to Telegram accounts.' : 'We do not link wallet addresses to Telegram accounts.'}</p>
                 <p><b>Services the app talks to</b>, each with its own privacy policy:</p>
                 <ul className="tlist">

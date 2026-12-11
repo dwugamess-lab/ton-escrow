@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
 import { GAS, HAS_GIFTS, knownCollectionName } from '../config';
-import { OwnedNft, TxMessage, client, giftOrigin, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
+import { OwnedNft, TxMessage, client, domainStatus, giftOrigin, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
 import { NftPicker } from './Picker';
 import { GiftWalletNote, Item, Monogram, Send } from './common';
+import { DomainStatus, dayText, domainExpiresAt, isTonDnsCollection } from '../tonDomains';
 import { GiftOriginWarning, useGiftOrigin } from './Privacy';
 
 type Picked = { address: Address; name: string; collection: Address | null; collectionLabel: string; vetted: boolean };
@@ -25,7 +26,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
     const [price, setPrice] = useState('');
     const [err, setErr] = useState('');
     const meA = me ? Address.parse(me) : null;
-    // A gift whose public page names people (item 50): the seller ticks that they saw it.
+    // A gift whose public page names people (item 52): the seller ticks that they saw it.
     const origin = useGiftOrigin(picked?.address);
     const [originAck, setOriginAck] = useState(false);
     useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
@@ -128,8 +129,12 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
 function Review({ me, picked, price, card, onBack, onStart }: { me: string; picked: Picked; price: bigint; card: JSX.Element; onBack: () => void; onStart: () => void }) {
     const [topUp, setTopUp] = useState<bigint | null>(null);
     const [bal, setBal] = useState<bigint | null>(null);
+    const isDomain = isTonDnsCollection(picked.collection);
+    // .ton domains: undefined = still reading, null = could not read.
+    const [dom, setDom] = useState<DomainStatus | null | undefined>(undefined);
     useEffect(() => {
         telemintTopUp(picked.address).then(setTopUp).catch(() => setTopUp(0n));
+        if (isDomain) domainStatus(picked.address).then(setDom).catch(() => setDom(null));
         client.getBalance(Address.parse(me)).then(setBal).catch(() => setBal(null));
     }, [picked.address.toString(), me]);
     const lock = toNano(GAS.nftIntoSale) + (topUp ?? 0n);
@@ -159,9 +164,12 @@ function Review({ me, picked, price, card, onBack, onStart }: { me: string; pick
                 <div className="trow total"><b>You send in total</b><b>≈ {fromNano(total)} GRAM</b></div>
                 <div className="small">≈ {fromNano(back)} comes back right after signature 2. When it sells you receive {ton(price)} GRAM.</div>
             </div>
+            {isDomain && (dom === undefined ? <div className="small muted">Checking the domain's yearly renewal…</div>
+                : dom?.inAuction ? <div className="warnc small">This domain is in a TON DNS auction, so it can't be listed right now.</div>
+                : <div className="note small">{dom ? `Yearly renewal: due ${dayText(domainExpiresAt(dom.lastFillUp))}. ` : ''}Locking it in your listing renews it for a year (TON DNS renews a domain every time it changes owner). If it is still unsold about 10 months from now, buying is turned off until you cancel and list it again.</div>)}
             {short && <div className="warnc small">Your wallet holds {fromNano(bal!)} GRAM. You need about {fromNano(total + toNano('0.05'))} GRAM including network fees. Top up first.</div>}
             <div className="small muted2">Stop after signature 1? Your listing waits for you under My trades. Finish it or cancel any time.</div>
-            <div className="cta"><button className="btn" disabled={topUp === null || short} onClick={onStart}>Start: signature 1 of 2</button></div>
+            <div className="cta"><button className="btn" disabled={topUp === null || short || (isDomain && (dom === undefined || !!dom?.inAuction))} onClick={onStart}>Start: signature 1 of 2</button></div>
         </div>
     );
 }

@@ -1,4 +1,4 @@
-// Deal chat privacy helpers (items 50 and 51, 11 Dec 2026). No Vite or React here, so the
+// Deal chat privacy helpers (items 52 and 53, 11 Dec 2026). No Vite or React here, so the
 // tests can check these rules directly.
 //
 // In deal chat the other person sees your wallet address, never your Telegram name, username
@@ -13,9 +13,8 @@
 // can't see its history or what its owner said elsewhere.
 import { Address } from '@ton/core';
 import { TG_NUMBERS, TG_USERNAMES } from './telegramItems';
-
-/** The official TON DNS (.ton names) collection. */
-export const TON_DNS = 'EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz';
+import { TON_DNS } from './tonDomains';
+export { TON_DNS };
 
 // Control characters, invisible characters and text-direction tricks: metadata is written by
 // whoever sent the gift, so a name could try to rearrange the sentence it sits in.
