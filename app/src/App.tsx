@@ -18,7 +18,7 @@ import { useTgBack } from './tg';
 import { Footer, TermsPage } from './ui/Terms';
 import { knownCollectionName } from './config';
 import { ChatList, ChatScreen, StartEscrow, chatConfigured, useChatList, useChatOn } from './ui/Chat';
-import { chatIdFromStart, escrowPrefill } from './chatCore';
+import { chatIdFromStart, escrowPrefill, itemFromStart } from './chatCore';
 
 type Tab = 'market' | 'sell' | 'trades';
 
@@ -46,6 +46,16 @@ function startParamChat(): string | null {
         || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
     return chatIdFromStart(sp);
 }
+
+/** Listing link from a new-listing alert: t.me/<bot>?startapp=item_<listing address>. */
+function startParamItem(): string | null {
+    const url = new URL(window.location.href);
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+    const sp: string | undefined = (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param
+        || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
+    return itemFromStart(sp);
+}
+let itemLinkUsed = false; // the alert link opens its listing once, not again on every refresh
 
 /** Open straight on Terms & Privacy: ?page=terms, or t.me/<bot>?startapp=terms. */
 function startOnTerms(): boolean {
@@ -344,8 +354,18 @@ function Main() {
             const genuine = await Promise.all(states.map(async (x) =>
                 x.st && x.st.s.deployed && REGISTRY && x.st.s.registry.equals(REGISTRY)
                     && (await expectedAddress(x.st)).equals(x.c.address) ? x : null));
-            setItems(genuine.filter((x): x is Item => !!x));
+            const list = genuine.filter((x): x is Item => !!x);
+            setItems(list);
             setUpdated(Date.now());
+            // From a new-listing alert: open that listing, but only if it is on our own checked list.
+            const want = itemLinkUsed ? null : startParamItem();
+            if (want) {
+                itemLinkUsed = true;
+                const wa = parseAddr(want);
+                const hit = wa ? list.find((i) => i.st.kind === 'sale' && i.c.address.equals(wa)) : undefined;
+                if (hit && hit.st.kind === 'sale' && hit.st.s.active && !hit.st.s.closed) setOverlay({ kind: 'item', item: hit });
+                else setError('That listing is no longer for sale. Here is everything that is.');
+            }
             const d = startParamDeal();
             const a = d ? parseAddr(d) : null;
             if (d && !a) setError('This deal link is broken. Ask the seller to send it again.');

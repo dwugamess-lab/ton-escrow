@@ -3,6 +3,7 @@ import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
 import { EXPLORER, GAS, HAS_GIFTS, knownCollectionKind, knownCollectionName } from '../config';
 import { Verification, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
+import { AlertsButton } from './ListingAlerts';
 import { GiftWalletNote, Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
 
 type Cat = 'all' | 'user' | 'num' | 'gift';
@@ -71,6 +72,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
             {cat === 'gift' && <GiftWalletNote />}
             <div className="row small muted refreshrow">
                 <span className="grow">{refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
+                <AlertsButton />
                 <button className="link" disabled={refreshing} onClick={onRefresh}>Refresh</button>
             </div>
             {!shown.length && !q.trim() && <p className="muted">No listings yet. Be the first: tap Sell below.</p>}

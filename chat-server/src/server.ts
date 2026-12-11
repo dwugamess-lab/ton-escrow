@@ -6,6 +6,10 @@ import {
     encryptText, decryptText, hex, TgUser, TonProof, cleanText, messageFlags,
 } from './lib';
 import { ChainReads, ChainCheckError, ChainUnavailable, ReadHooks, resolveItem, sellerStillHolds } from './chain';
+import {
+    ListingReads, RUN_BUDGET, STOP_DATA, confirmText, kindNames, listingCleanup, parseChoice, runListingAlerts, setMeta, RunResult,
+} from './listings';
+import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
 export interface D1Stmt {
@@ -45,6 +49,8 @@ export interface Env {
     RETENTION_DAYS?: string;    // delete a chat this many days after its last message (default 365); reported chats are kept
     TESTERS?: string;           // secret, optional: comma list of Telegram user ids. Set = only these people can use chat (testing phase). Empty = open to all.
     REPORTS_TO?: string;        // secret, optional: the owner's Telegram user id. The bot tells them when a chat is reported (never the chat text).
+    PUBLIC_URL?: string;        // this server's own address, e.g. https://twinseal-chat.dwu-gamess.workers.dev: where Telegram sends button taps (/tg/webhook)
+    MAX_LISTING_ALERT_USERS?: string; // most people who can have new-listing alerts on at once (default 2000; what the free plan can send)
 }
 
 /** What a Worker hands to fetch(): lets work (like an alert) finish after the reply is sent. */
@@ -82,6 +88,7 @@ export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Prom
         env.DB.prepare('DELETE FROM limits WHERE at < ?').bind(t - 2 * DAY),
         env.DB.prepare('DELETE FROM holds WHERE at < ?').bind(t - DAY),
         env.DB.prepare('DELETE FROM pending_links WHERE at < ?').bind(t - (num(env.WALLET_MOVE_HOURS, 24) * 3600 + MOVE_WINDOW)),
+        listingCleanup(env.DB, t),
     ]);
     const u = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${gone})`).bind(t - DAY, cutoff).first<{ n: number }>();
     await env.DB.batch([
@@ -115,7 +122,11 @@ const LIMITS = {
     verify: { n: 10, per: 3600 },        // history checks per Telegram account per hour
     decrypt: { n: 5000, per: 3600 },     // messages + previews decrypted per Telegram account per hour (MAX_DECRYPTS_PER_HOUR)
     chainTg: { n: 30, per: 60 },         // toncenter requests one Telegram account may cause per minute (a quarter of the shared budget; MAX_CHAIN_READS_PER_ACCOUNT_MINUTE)
+    listingAlerts: { n: 20, per: 3600 }, // new-listing alert changes per Telegram account per hour (turning on sends one confirmation)
+    bot: { n: 10, per: 3600 },           // replies to /start, /stop and button taps per Telegram account per hour
 };
+/** The cron that runs the new-listing alerts (wrangler.toml). Any other cron is the daily clean-up. */
+export const ALERTS_CRON = '*/15 * * * *';
 
 const now = () => Math.floor(Date.now() / 1000);
 const newId = () => hex(crypto.getRandomValues(new Uint8Array(12)));
@@ -125,6 +136,19 @@ const num = (v: string | undefined, d: number) => (v && /^\d+$/.test(v) ? parseI
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const moveWait = (env: Env) => num(env.WALLET_MOVE_HOURS, 24) * 3600;
 const hoursText = (sec: number) => { const h = Math.max(1, Math.ceil(sec / 3600)); return h === 1 ? '1 hour' : `${h} hours`; };
+
+/** The secret Telegram sends with every webhook call: made from the bot token, so it is never stored. */
+export async function webhookSecret(botToken: string): Promise<string> {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(botToken), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('twinseal-webhook-v1')));
+}
+/** Compares two strings in the same time whatever they hold (no hints from timing). */
+function safeEqual(a: string, b: string): boolean {
+    if (a.length !== b.length) return false;
+    let d = 0;
+    for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return d === 0;
+}
 
 export class HttpError extends Error {
     constructor(public status: number, message: string, public code?: string) { super(message); }
@@ -283,7 +307,7 @@ async function blockedBy(env: Env, blocker: string, me: Me & { wallet: string })
 }
 
 // ---------- handlers ----------
-export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainReads, opts: { fetch?: FetchLike } = {}) {
+export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainReads & Partial<ListingReads>, opts: { fetch?: FetchLike } = {}) {
     const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
     /**
      * Blockchain reads for one request: each retry of a failed read books one more unit, from this account's
@@ -387,6 +411,178 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 { text: 'Open chat', url: `https://t.me/${env.BOT_USERNAME}?startapp=chat_${chatId}` });
         } catch (e: any) {
             console.log('alert failed', redact(e?.message));
+        }
+    }
+
+    // ---------- new-listing alerts (item 39) ----------
+    /** One Telegram Bot API call. Returns the HTTP status (0 = Telegram could not be reached) and the answer. */
+    async function tgCall(env: Env, method: string, payload: unknown): Promise<{ status: number; data: any }> {
+        try {
+            const res = await doFetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+            });
+            if (res.status !== 200) console.log('telegram', method, 'answered', res.status);
+            return { status: res.status, data: await res.json().catch(() => null) };
+        } catch (e: any) {
+            console.log('telegram', method, 'failed', redact(e?.message));
+            return { status: 0, data: null };
+        }
+    }
+
+    const alertsAvailable = (env: Env) => env.ALERTS !== '0' && env.CHAT_PAUSED !== '1' && !!env.BOT_USERNAME && !!env.BOT_TOKEN;
+    const ALERT_DEFAULTS = { on: false, every: 24, kinds: ['username', 'number', 'gift'], maxPrice: null as string | null };
+
+    async function listingAlertsView(env: Env, tgId: number) {
+        const r = await env.DB.prepare('SELECT every_h, kinds, max_price FROM listing_alerts WHERE tg_id = ?').bind(tgId)
+            .first<{ every_h: number; kinds: number; max_price: number | null }>();
+        const base = r
+            ? { on: true, every: r.every_h, kinds: kindNames(r.kinds), maxPrice: r.max_price === null ? null : fromNano(BigInt(r.max_price)) }
+            : ALERT_DEFAULTS;
+        return { ...base, available: alertsAvailable(env), bot: env.BOT_USERNAME || null };
+    }
+
+    async function listingAlertsGet(req: Request, env: Env) {
+        const m = await auth(req, env);
+        return listingAlertsView(env, m.tg.id);
+    }
+
+    /**
+     * Turn new-listing alerts on, change them or turn them off. No wallet needed: alerts only go to the
+     * Telegram account that asked, in its own chat with the bot. Turning on sends a confirmation first;
+     * if Telegram says the bot can't message this person (never started it, or blocked it), nothing is saved.
+     * Turning off deletes the row (nothing about the person is kept).
+     */
+    async function listingAlertsSet(req: Request, env: Env) {
+        const m = await auth(req, env);
+        const b = await body(req);
+        if (typeof b?.on !== 'boolean') throw new HttpError(400, 'Bad request');
+        const id = m.tg.id;
+        const cur = await env.DB.prepare('SELECT every_h, kinds, max_price, since FROM listing_alerts WHERE tg_id = ?').bind(id)
+            .first<{ every_h: number; kinds: number; max_price: number | null; since: number }>();
+        if (!b.on) {
+            if (cur) await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(id).run();
+            return listingAlertsView(env, id);
+        }
+        const c = parseChoice(b);
+        if (typeof c === 'string') throw new HttpError(400, c);
+        const maxPrice = c.maxPrice === null ? null : Number(c.maxPrice);
+        if (cur && cur.every_h === c.every && cur.kinds === c.kinds && cur.max_price === maxPrice) return listingAlertsView(env, id);
+        if (!(await allow(env, `la:${id}`, LIMITS.listingAlerts.n, LIMITS.listingAlerts.per))) throw new HttpError(429, 'Too many changes. Try again in an hour.');
+        const t = now();
+        if (cur) {
+            const next = Math.max(t, cur.since + c.every * 3600);
+            await env.DB.prepare('UPDATE listing_alerts SET every_h = ?2, kinds = ?3, max_price = ?4, next_at = ?5 WHERE tg_id = ?1')
+                .bind(id, c.every, c.kinds, maxPrice, next).run();
+            return listingAlertsView(env, id);
+        }
+        if (!alertsAvailable(env)) throw new HttpError(503, 'Alerts are paused right now. Try again later.', 'alerts-paused');
+        const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM listing_alerts').first<{ n: number }>();
+        if ((n?.n ?? 0) >= num(env.MAX_LISTING_ALERT_USERS, 2000)) throw new HttpError(503, 'Alerts are full right now. Please try again in a few days.', 'alerts-full');
+        // The confirmation proves the bot may message this person. Only then is anything saved.
+        const r = await tgCall(env, 'sendMessage', {
+            chat_id: id, text: confirmText(c), disable_web_page_preview: true,
+            reply_markup: { inline_keyboard: [[{ text: 'Stop alerts', callback_data: STOP_DATA }]] },
+        });
+        if (r.status === 403 || r.status === 400) {
+            throw new HttpError(409, `@${env.BOT_USERNAME} can't message you yet. Open @${env.BOT_USERNAME} in Telegram, press Start, then try again.`, 'bot-cant-message');
+        }
+        if (r.status !== 200) throw new HttpError(503, "Couldn't reach Telegram just now. Try again in a minute.");
+        await env.DB.prepare(`INSERT INTO listing_alerts (tg_id, every_h, kinds, max_price, since, next_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?5)
+            ON CONFLICT(tg_id) DO UPDATE SET every_h = ?2, kinds = ?3, max_price = ?4`).bind(id, c.every, c.kinds, maxPrice, t, t + c.every * 3600).run();
+        return listingAlertsView(env, id);
+    }
+
+    /**
+     * Telegram calls this when someone taps "Stop alerts" or sends /start or /stop to the bot. Only calls
+     * that carry the webhook secret (made from the bot token, never stored) are accepted. Telegram always
+     * gets 200 back for accepted calls, so it does not repeat them.
+     */
+    async function telegramUpdate(req: Request, env: Env): Promise<Response> {
+        const ok = () => new Response('ok', { status: 200 });
+        if (!env.BOT_TOKEN || !safeEqual(req.headers.get('X-Telegram-Bot-Api-Secret-Token') || '', await webhookSecret(env.BOT_TOKEN))) {
+            return new Response('Forbidden', { status: 403 });
+        }
+        let u: any;
+        try { u = await body(req); } catch { return ok(); }
+        const bot = env.BOT_USERNAME || 'TwinsealBot';
+        const cq = u?.callback_query;
+        if (cq && typeof cq.id === 'string' && Number.isSafeInteger(cq.from?.id)) {
+            if (!(await allow(env, `bot:${cq.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
+            if (cq.data === STOP_DATA) {
+                await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(cq.from.id).run();
+                await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id, show_alert: true, text: 'New-listing alerts are off. You can turn them on again in the app: Market → Alerts.' });
+            } else {
+                await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id });
+            }
+            return ok();
+        }
+        const msg = u?.message;
+        if (msg?.chat?.type !== 'private' || !Number.isSafeInteger(msg.from?.id) || msg.chat.id !== msg.from.id || typeof msg.text !== 'string') return ok();
+        const cmd = /^\/(start|stop)(?:@\w+)?(?:\s|$)/i.exec(msg.text.trim())?.[1]?.toLowerCase();
+        if (!cmd || !(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
+        if (cmd === 'stop') {
+            const r = await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(msg.from.id).run();
+            await tgCall(env, 'sendMessage', {
+                chat_id: msg.from.id,
+                text: r.meta.changes ? 'New-listing alerts are off. You can turn them on again in the app: Market → Alerts.' : 'You have no new-listing alerts on.',
+            });
+        } else {
+            await tgCall(env, 'sendMessage', {
+                chat_id: msg.from.id, disable_web_page_preview: true,
+                text: 'Welcome to Twinseal: buy and sell Telegram usernames, numbers and gifts with on-chain escrow.\n\n'
+                    + 'Tap Open Twinseal to start. Want to hear about new listings? Turn on alerts in the app: Market → Alerts.\n\n'
+                    + 'Twinseal never asks you to send GRAM or sign anything outside the app.',
+                reply_markup: { inline_keyboard: [[{ text: 'Open Twinseal', url: `https://t.me/${bot}?startapp=market` }]] },
+            });
+        }
+        return ok();
+    }
+
+    /**
+     * Points the bot's webhook at this server, once (remembered by a fingerprint, never the secret). If the
+     * bot already sends its updates somewhere else, it is left alone and the log says so.
+     */
+    async function ensureWebhook(env: Env, tg: (method: string, payload: unknown) => Promise<{ status: number; data: any }>) {
+        if (!env.PUBLIC_URL || !env.BOT_TOKEN || !/^https:\/\/[a-z0-9.-]+$/i.test(env.PUBLIC_URL.replace(/\/$/, ''))) return;
+        const url = env.PUBLIC_URL.replace(/\/$/, '') + '/tg/webhook';
+        const secret = await webhookSecret(env.BOT_TOKEN);
+        const mark = await sha256hex(url + '|' + secret);
+        const have = await env.DB.prepare('SELECT value FROM meta WHERE key = \'webhook\'').first<{ value: string }>();
+        if (have?.value === mark) return;
+        const info = await tg('getWebhookInfo', {});
+        const current = info.data?.result?.url;
+        if (info.status !== 200 || typeof current !== 'string') return;
+        if (current && current !== url) { console.log('listing alerts: the bot already has another webhook; left as it is'); return; }
+        const r = await tg('setWebhook', { url, secret_token: secret, allowed_updates: ['message', 'callback_query'], max_connections: 5 });
+        if (r.status === 200 && r.data?.ok) await setMeta(env.DB, 'webhook', mark);
+    }
+
+    /** One run of the new-listing alerts (every 15 minutes). Never more than RUN_BUDGET outside requests. */
+    async function alertsRun(env: Env, t = now()): Promise<RunResult> {
+        const budget = { left: RUN_BUDGET };
+        const take = () => (budget.left > 0 ? (budget.left--, true) : false);
+        let booked = 0, used = 0;
+        const tg = async (method: string, payload: unknown) => (take() ? tgCall(env, method, payload) : { status: 0, data: null });
+        if (alertsAvailable(env)) await ensureWebhook(env, tg);
+        const base = makeReads(env, { beforeRetry: async () => take() && allow(env, 'chain', chainLimit(env), 60, t) });
+        const reads = {} as ChainReads & Partial<ListingReads>;
+        for (const k of Object.keys(base) as (keyof typeof base)[]) {
+            (reads as any)[k] = (...a: unknown[]) => {
+                if (!take()) throw new ChainUnavailable();
+                used++;
+                return (base[k] as (...x: unknown[]) => unknown)(...a);
+            };
+        }
+        try {
+            return await runListingAlerts({
+                db: env.DB, reads, registry: Address.parse(env.REGISTRY),
+                collections: String(env.COLLECTIONS || '').split(',').map((s) => s.trim()).filter(Boolean).map((s) => Address.parse(s)),
+                tg: async (method, payload) => (await tg(method, payload)).status,
+                chainBook: async (n) => { if (await allow(env, 'chain', chainLimit(env), 60, t, n)) { booked += n; return true; } return false; },
+                bot: env.BOT_USERNAME || 'TwinsealBot', testnet: testnet(env), sending: alertsAvailable(env), budget,
+            }, t);
+        } finally {
+            await giveBack(env, [['chain', 60]], t, booked - used);
         }
     }
 
@@ -787,6 +983,9 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             if (p === '/api/proof/payload' && M === 'GET') return json(env, req, await proofPayload(req, env));
             if (p === '/api/wallet/link' && M === 'POST') return json(env, req, await linkWallet(req, env, ctx));
             if (p === '/api/settings' && M === 'POST') return json(env, req, await settings(req, env));
+            if (p === '/api/listing-alerts' && M === 'GET') return json(env, req, await listingAlertsGet(req, env));
+            if (p === '/api/listing-alerts' && M === 'POST') return json(env, req, await listingAlertsSet(req, env));
+            if (p === '/tg/webhook' && M === 'POST') return await telegramUpdate(req, env);
             if (p === '/api/chats' && M === 'GET') return json(env, req, await listChats(req, env, url));
             if (p === '/api/chats' && M === 'POST') return json(env, req, await openChat(req, env));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})$/.exec(p)) && M === 'GET') return json(env, req, await getChat(req, env, m[1], url));
@@ -807,6 +1006,13 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
     return {
         fetch: route,
         // Daily clean-up, run by the cron trigger in wrangler.toml.
-        scheduled: async (_event: unknown, env: Env, ctx: Ctx) => { ctx.waitUntil(cleanup(env).then((r) => console.log('cleanup', r))); },
+        scheduled: async (event: { cron?: string } | undefined, env: Env, ctx: Ctx) => {
+            if (event?.cron === ALERTS_CRON) {
+                ctx.waitUntil(alertsRun(env).then((r) => console.log('listing alerts', r)).catch((e) => console.log('listing alerts failed', redact(e?.stack || e?.message))));
+            } else {
+                ctx.waitUntil(cleanup(env).then((r) => console.log('cleanup', r)));
+            }
+        },
+        alertsRun,
     };
 }

@@ -115,3 +115,39 @@ CREATE TABLE IF NOT EXISTS pending_links (
   tg_id  INTEGER NOT NULL,            -- the Telegram account that asked to take it
   at     INTEGER NOT NULL
 );
+
+-- Item 39 (11 Dec 2026): new-listing alerts.
+-- New Twinseal listings noticed from the registry's own deploy messages. Only rows with state 'ok' were
+-- checked on the blockchain (genuine, active, allowed and confirmed item). Deleted after 7 days.
+CREATE TABLE IF NOT EXISTS listings (
+  address    TEXT PRIMARY KEY,       -- the Sale contract, raw form
+  seen_at    INTEGER NOT NULL,       -- when the registry deployed it
+  state      TEXT NOT NULL,          -- 'wait' (not checked yet, or the item has not arrived), 'ok', 'no'
+  checks     INTEGER NOT NULL DEFAULT 0,
+  next_check INTEGER NOT NULL,
+  nft        TEXT,
+  kind       INTEGER,                -- 1 username, 2 number, 4 gift
+  label      TEXT,                   -- from the item's own on-chain name, e.g. "@durov"
+  price      INTEGER,                -- nanoGRAM, when checked
+  ready_at   INTEGER                 -- when it was confirmed as listed
+);
+CREATE INDEX IF NOT EXISTS idx_listings_state ON listings(state, next_check);
+CREATE INDEX IF NOT EXISTS idx_listings_ready ON listings(state, ready_at);
+
+-- People who turned new-listing alerts on (off = no row). Only their Telegram user id and their choices.
+CREATE TABLE IF NOT EXISTS listing_alerts (
+  tg_id      INTEGER PRIMARY KEY,
+  every_h    INTEGER NOT NULL,       -- 4, 8, 12 or 24
+  kinds      INTEGER NOT NULL,       -- 1 usernames | 2 numbers | 4 gifts
+  max_price  INTEGER,                -- nanoGRAM, or NULL for any price
+  since      INTEGER NOT NULL,       -- listings confirmed after this time are new for this person
+  next_at    INTEGER NOT NULL,       -- next summary due
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_listing_alerts_next ON listing_alerts(next_at);
+
+-- Small server notes: where the registry scan stopped ('scan_lt'), webhook fingerprint ('webhook').
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
