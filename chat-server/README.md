@@ -45,7 +45,7 @@ blockchain. It only reads the blockchain to check who is who.
   Cloudflare secret, never shown, never in the database. It is never replaced once set. There is no copy:
   if it is deleted, old messages become unreadable (they show "[could not decrypt]"); new ones work with a new key.
 - `TONCENTER_API_KEY` (optional): a separate key, not the app's.
-- `TEST_WALLETS` (optional): comma list of the owner's own test wallets. Their trades are left out of `GET /api/stats`. Only a hash of the list is stored; changing it redoes the count from the registry's history.
+- `TEST_WALLETS` (optional, not set: the owner decided on 11 Dec 2026 to count every completed trade): comma list of wallets whose trades are left out of `GET /api/stats`. Only a hash of the list is stored; changing it redoes the count from the registry's history.
 
 ## How it is deployed
 

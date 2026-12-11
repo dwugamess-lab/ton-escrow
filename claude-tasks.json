@@ -332,7 +332,8 @@
       "task": "Live 'completed trades' counter, owner steps: after the merge, add the secret TEST_WALLETS on Cloudflare worker twinseal-chat (the owner's own test wallets, so their test trades are not counted), then open twinseal-home.pages.dev and check that no counter shows yet (today's count is below 11)",
       "test": "Owner confirms the secret is saved; /api/stats answers; the website shows no counter while the count is 10 or less",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "Not needed: the owner decided on 11 Dec 2026 to count every completed trade, including their own test trades, so TEST_WALLETS stays unset (the option remains in the code). The website's Safety line says the count includes our own early test trades."
     },
     {
       "id": 47,

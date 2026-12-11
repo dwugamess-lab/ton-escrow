@@ -2,7 +2,7 @@
 //
 // This runs on Cloudflare's servers (Pages "advanced mode"), never in the visitor's browser: the page
 // itself still has no scripts at all. For the home page it asks the chat server for the lifetime count
-// of completed trades (GET /api/stats, item 44) and writes the number into the HTML, but ONLY when more
+// of completed trades (GET /api/stats, item 44; every completed trade counts, including the owner's own early tests) and writes the number into the HTML, but ONLY when more
 // than 10 trades have completed. If the count is 10 or less, still being counted, odd, or the chat
 // server can't be reached within 2 seconds, the page is served exactly as it is in site/index.html.
 // Everything else (pictures, fonts, CSS) is served unchanged. The answer is cached for 10 minutes.
@@ -50,8 +50,8 @@ function withCounter(html, stats) {
     const n = group(String(stats.completed));
     const counter = `<p class="live"><i aria-hidden="true"></i><span><b>${n}</b> trades completed on-chain</span>`
         + `<span><b>${formatGram(stats.gram)}</b> GRAM traded</span><a href="${RECORD_URL}">See the record ↗</a></p>`;
-    const record = `<div class="st"><b>A short track record.</b><p>${n} completed trades on mainnet so far, `
-        + 'counted from the blockchain, not counting our own tests. A start, not proof.</p></div>';
+    const record = `<div class="st"><b>A short track record.</b><p>${n} trades completed on mainnet so far, `
+        + 'counted from the blockchain, including our own early test trades. A start, not proof.</p></div>';
     return html
         .replace('<!--trade-counter-->', counter)
         .replace(/<!--track-record-->[\s\S]*?<!--\/track-record-->/, record);
