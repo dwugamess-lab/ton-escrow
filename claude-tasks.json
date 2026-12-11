@@ -311,6 +311,26 @@
       "test": "Every entry matches a merged PR (dates in SGT from the merge time); the website shows the list on a phone-sized window with no console errors and its link opens the full log; npm test passes; cd app && npm run build passes",
       "done": true,
       "note": "Dec 11 (SGT): 'Security updates' section at the top of docs/SECURITY_REVIEW.md (6, 8, 9, 10, 11 Dec plus a 3-5 Dec summary line; each entry names its PRs, dates from merge times in SGT); website section #updates (nav link Updates, footer link), checked at 390x844 and 1280x900 with no console errors; app Beta and safety sheet links to the log; rule 7 in CLAUDE.md. npm test 244/244; app build passes."
+    },
+    {
+      "id": 44,
+      "task": "Live 'completed trades' counter for the website (owner idea 11 Dec 2026), step 1, chat server: keep a lifetime count of completed Twinseal trades and the GRAM paid in them, in a new table (the trades table deletes closed rows after 7 days, so it can't be used for a lifetime total). Count only what the sales recap already counts (genuine registry trade, seen open then closed with the item sent to the buyer, allowed and confirmed collection). Leave out every trade where a known side (listing seller or buyer, offer buyer, deal seller or buyer) is in the optional secret TEST_WALLETS (comma list; never in the public repo). One-time recount from the registry's history so trades since 5 Dec 2026 are included. Public read-only GET /api/stats returning {completed, gram, updated} only (no names, no wallets), cached by Cloudflare for 10 minutes. No smart contract change; stays inside the 45-requests-per-run budget",
+      "test": "New tests in tests/: bought listing, accepted offer and paid deal counted once each (also when seen twice); cancelled, refunded, fake, wrong-collection and TEST_WALLETS trades not counted; offer with a test-wallet buyer not counted; /api/stats returns only the three fields; the recount stays within the request budget. npm test passes; wrangler deploy --dry-run passes",
+      "done": false
+    },
+    {
+      "id": 45,
+      "task": "Live 'completed trades' counter, step 2, website: the twinseal-home site shows 'N trades completed on-chain' (and the GRAM total) only when the count is MORE than 10, with a link to the on-chain record. The page keeps NO scripts: a small Cloudflare Pages Function reads /api/stats on the server, caches it 10 minutes and writes the number into the HTML; if the chat server can't be reached or the count is 10 or less, the page is served exactly as today. The Safety 'A short track record' line keeps matching the real count (CLAUDE.md rule 8)",
+      "test": "Tests in tests/ for the function: count 10 -> no counter; 11 -> counter with the right number; server down or bad answer -> page unchanged; no script tag ever added. Website checked at 390x844 and 1280x900 with a mocked count of 11, no console errors. npm test passes",
+      "owner": false,
+      "done": false
+    },
+    {
+      "id": 46,
+      "task": "Live 'completed trades' counter, owner steps: after the merge, add the secret TEST_WALLETS on Cloudflare worker twinseal-chat (the owner's own test wallets, so their test trades are not counted), then open twinseal-home.pages.dev and check that no counter shows yet (today's count is below 11)",
+      "test": "Owner confirms the secret is saved; /api/stats answers; the website shows no counter while the count is 10 or less",
+      "owner": true,
+      "done": false
     }
   ]
 }

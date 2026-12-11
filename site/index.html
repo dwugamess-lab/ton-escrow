@@ -107,15 +107,15 @@
         <span class="kick">Protects you today</span>
         <div class="st"><b>We never hold your item or GRAM.</b><p>Each trade is its own contract.</p></div>
         <div class="st"><b>Admins can't touch a trade.</b><p>2 of 3 signatures for any change; fee never above 3%. <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md">How ↗</a></p></div>
-        <div class="st"><b>Only real Telegram items.</b><p>Checked against Telegram's own collection.</p></div>
+        <div class="st"><b>Only real Telegram items.</b><p>Usernames, +888 numbers and 56 Telegram gift collections. Each collection is checked on-chain, and items that can be edited after you buy them are never allowed.</p></div>
         <div class="st"><b>Chat can't move money.</b><p>Deal chat only carries words. You still check and sign every trade in your own wallet.</p></div>
-        <div class="st"><b>Open code, 100+ tests.</b><p>Public source, fuzz tests, free scanners. <a href="https://github.com/dwugamess-lab/ton-escrow">Code ↗</a></p></div>
+        <div class="st"><b>Open code, 240+ tests.</b><p>Public source, fuzz tests, free scanners. <a href="https://github.com/dwugamess-lab/ton-escrow">Code ↗</a></p></div>
         <div class="addr"><div><small>Registry contract</small><code>EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3</code></div><a class="btn b2 sm" href="https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3">Verify ↗</a></div>
       </div>
       <div class="col no">
         <span class="kick">Not done yet</span>
         <div class="st"><b>No professional audit yet.</b><p>Tests are not an audit. One comes before limits rise.</p></div>
-        <div class="st"><b>A short track record.</b><p>Eight real-GRAM test trades worked. A start, not proof.</p></div>
+        <div class="st"><b>A short track record.</b><p>On mainnet so far: 4 completed sales, 2 cancelled listings and 1 refund, each ending as it should. All were our own test trades. A start, not proof.</p></div>
         <div class="st"><b>Refunds after a deadline need a tap.</b><p>Tap the button in My trades, or our helper bot does it, which can take a few hours.</p></div>
         <div class="st"><b>Bug bounty: rewards not set yet.</b><p>Report flaws privately; valid reports are credited. <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">Report ↗</a></p></div>
         <div class="st"><b>Chat is not end-to-end encrypted.</b><p>Our server could technically read messages. Quiet chats are archived after 30 days and deleted 1 year after the last message.</p></div>
@@ -127,7 +127,7 @@
 <section class="log" id="updates">
   <div class="w">
     <div class="shead"><span class="kick">Security updates</span><h2 class="mt22">Safer, day by day.</h2><p class="lede">Every change that makes Twinseal safer, newest first. Facts only: Twinseal is not professionally audited yet.</p></div>
-    <ol class="days">
+    <ol class="days" tabindex="0" aria-label="Security updates, newest first. Scroll for older days.">
       <li><time datetime="2026-12-11">11 Dec 2026</time><ul>
         <li><b>Deal chat reviewed line by line.</b> Five AIs argued over the chat server until all agreed: 30 problems found and fixed, each with a test. Chat can't move GRAM or items.</li>
         <li><b>Free scanners on every change.</b> Eight scanners check the chat, the app, the helper bot, the website and every past commit. No new problems found.</li>
@@ -150,6 +150,7 @@
         <li><b>Clearer screens before you sign.</b> Every amount itemised and every address labelled; the button names the exact action.</li>
       </ul></li>
     </ol>
+    <p class="hint">Scroll inside the list for older days.</p>
     <p class="more"><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md#security-updates">The full log, with details ↗</a></p>
   </div>
 </section>
@@ -163,7 +164,7 @@
       <details><summary>Can Twinseal or its admins take my item?</summary><p>No. Admin changes need 2 of 3 signatures, and the contracts don't let them move what a trade holds or set a fee above 3%.</p></details>
       <details><summary>What do I need to start?</summary><p>Telegram and a wallet that works with it, such as Tonkeeper or Wallet in Telegram. No account, no email.</p></details>
       <details><summary>What does it cost?</summary><p>0% Twinseal fee during the beta. You pay the network gas for each step, and the unused part is sent back to you. After the beta, any fee is announced first and can never go above 3%.</p></details>
-      <details><summary>What can I trade?</summary><p>Telegram usernames and anonymous +888 numbers. More collections later, but only if their items can't be changed after you buy them.</p></details>
+      <details><summary>What can I trade?</summary><p>Telegram usernames, anonymous +888 numbers and 56 collections of Telegram gifts (gifts must be minted to your TON wallet first). More collections later, but only if their items can't be changed after you buy them.</p></details>
       <details><summary>Why the 500 GRAM limit?</summary><p>Twinseal is new and not professionally audited. The limit keeps any mistake small. It goes up only after an audit.</p></details>
       <details><summary>What if Twinseal disappears?</summary><p>Each trade lives in its own contract on the blockchain, not on our servers. Cancelling and refunding are messages from your wallet straight to that contract, though without our app this needs some technical help.</p></details>
       <details><summary>I found a bug. What do I do?</summary><p>Please don't post it publicly. Use the private form on the <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">bug bounty</a> page. Reward amounts are not set yet; valid reports are credited.</p></details>
