@@ -210,7 +210,8 @@
       "id": 29,
       "task": "Give the rest of Twinseal's code the same free scanners as the chat server: add the keeper bot and admin scripts (scripts/, the keeper holds a wallet's recovery words) and the website (site/) to CodeQL, Semgrep, ESLint and njsscan; for the Tact contracts, check the latest Misti and TSA results, look for any other free Tact/FunC scanner and check the contracts against the defect lists those tools use. Contracts only change with the owner's OK",
       "test": "Every new scanner finding is fixed with a test or written down with the reason (docs/SECURITY_REVIEW.md); the workflow runs on scripts/ and site/; npm test passes",
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): the scanner workflow (chat-security-scan.yml, 'Security scan (code, secrets, libraries)') now also covers scripts/ (keeper bot and admin scripts) and site/ with CodeQL, Semgrep (11 packs) and ESLint; njsscan run once on the compiled scripts. Result: 0 security findings; 6 ESLint file-path warnings in scripts are false alarms (paths come from the workflow or fixed names). Contracts: Misti 0.9 + TSA v0.5.3 weekly (last 7 Dec: only gas/style hints and intended rejections); no other free Tact scanner exists; checked by hand against TONScanner's 8 defects and Trail of Bits' TON checklist: nothing new, no contract change. Details in docs/SECURITY_REVIEW.md. npm test 195 passed (no code changed since that run)."
     }
   ]
 }
