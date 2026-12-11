@@ -7,6 +7,7 @@ import { useTonConnectUI } from '@tonconnect/ui-react';
 import { BOT_USERNAME, CHAT_API, CHAIN_ID, EXPLORER } from '../config';
 import { LockedPanel, useLocked } from './Locked';
 import { DevicesSheet } from './Devices';
+import { LegacyNotice, OlderMessages } from './Older';
 import type { WalletProof } from '../e2ee/client';
 import {
     ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText, signInErrorText, retryUnreachable, whenVisible,
@@ -630,6 +631,8 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 <div className="chatfeed" ref={feed} aria-live="polite">
                     <div className="sysline">Messages are just words. Only On-chain cards are real, and nothing moves until you sign in your wallet.</div>
                     {trades.map((t) => <ChainCard key={t.address} t={t} />)}
+                    <OlderMessages v={locked} chat={chat} otherName={role === 'buyer' ? 'Seller' : 'Buyer'} api={chatApi} />
+                    <LegacyNotice chat={chat} otherName={role === 'buyer' ? 'Seller' : 'Buyer'} />
                     {!chat.messages.length && <div className="sysline">{role === 'buyer' ? 'Say hello, ask a question, or suggest a price. The seller sees this chat once you write.' : 'No messages yet.'}</div>}
                     {shown.map((m) => {
                         if (m.problem) return <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}><span className="btext small">{m.problem}</span><span className="btime">{m.at ? clock(m.at) : ''}</span></div>;

@@ -8,6 +8,8 @@ import { Address } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { createServer, Env, D1, D1Stmt } from '../chat-server/src/server';
 import { makeDailyRoot } from '../chat-server/src/keys';
+import { convertLegacy } from '../chat-server/src/server';
+import { LEGACY_LABEL, openLegacy } from '../app/src/e2ee/legacy';
 import { leafKey, mapRoot, verifyProof, checkLogAgainstRoot } from '../app/src/e2ee/keyroot';
 import { ChainReads, NftInfo } from '../chat-server/src/chain';
 import {
@@ -523,5 +525,74 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 0 });
         env.E2EE = '0';
         expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: items })).status).toBe(404);
+    });
+});
+
+describe('old messages from before end-to-end encryption (item 64)', () => {
+    async function plainChat() {
+        for (const [p, t] of [[alice, 'hi, is it for sale?'], [bob, 'yes, 480 GRAM'], [alice, 'deal, see you in escrow']] as const) {
+            expect((await call(p.tg, 'POST', `/api/chats/${chatId}/messages`, { text: t })).status).toBe(200);
+        }
+    }
+
+    it('before the date: a notice with the date, plain chat still works', async () => {
+        const after = now() + 7 * 86400;
+        env.LEGACY_CONVERT_AFTER = String(after);
+        await plainChat();
+        const c = (await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data;
+        expect(c.legacyNotice).toBe(after);
+        expect(c.legacySection).toBe(false);
+        expect(c.messages.map((m: any) => m.text)).toEqual(['hi, is it for sale?', 'yes, 480 GRAM', 'deal, see you in escrow']);
+        expect(await convertLegacy(env, now())).toBe(0); // not before the date
+        const health = await (await server.fetch(new Request('https://chat.example/health'), env)).json() as any;
+        expect(health.legacyChatsLeft).toBe(1);
+    });
+
+    it('after the date: plain sending is refused (410) and old messages move into a labelled section only the person can open', async () => {
+        await plainChat();
+        const a1 = await alice.addDevice('A phone'); // Alice set up locked chat; Bob did not
+        env.LEGACY_CONVERT_AFTER = String(now() - 1);
+        const refused = await call(bob.tg, 'POST', `/api/chats/${chatId}/messages`, { text: 'still there?' });
+        expect(refused.status).toBe(410);
+        expect(refused.data.code).toBe('plain-off');
+        expect(await convertLegacy(env, now())).toBe(1);
+        expect(await convertLegacy(env, now())).toBe(0); // nothing left
+        // the server's readable copy is gone
+        const rows = db.prepare('SELECT iv, ciphertext FROM messages').all() as any[];
+        expect(rows.every((r) => r.iv === 'moved' && r.ciphertext === '')).toBe(true);
+        const c = (await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data;
+        expect(c.messages).toEqual([]);           // never mixed in with the chat
+        expect(c.legacySection).toBe(true);
+        expect(c.legacyNotice).toBeUndefined();
+        expect((await call(bob.tg, 'GET', `/api/chats/${chatId}`)).data.legacySection).toBe(false); // Bob had no keys
+        const r = (await call(alice.tg, 'GET', `/api/chats/${chatId}/legacy`)).data;
+        expect(r.label).toBe(LEGACY_LABEL);
+        expect(r.label).toMatch(/before end-to-end encryption.*server could read these/);
+        const acc = (await accountKeysFor((await alice.log()).entries, softDevice(a1, sodium)))[0];
+        const items = await openLegacy(globalThis.crypto.subtle, (sk, pk) => sodium.crypto_scalarmult(sk, pk), acc, fromB64(r.section.blob), chatId);
+        expect(items.map((x) => x.text)).toEqual(['hi, is it for sale?', 'yes, 480 GRAM', 'deal, see you in escrow']);
+        expect(items[1].from).toBe(bob.w.raw);
+        // someone else's key can't open it, and it is tied to this chat
+        await expect(openLegacy(globalThis.crypto.subtle, (sk, pk) => sodium.crypto_scalarmult(sk, pk), newAccountKey(), fromB64(r.section.blob), chatId)).rejects.toThrow();
+        await expect(openLegacy(globalThis.crypto.subtle, (sk, pk) => sodium.crypto_scalarmult(sk, pk), acc, fromB64(r.section.blob), 'f'.repeat(24))).rejects.toThrow();
+        // the chain check still links through the moved messages; the list shows a neutral preview
+        expect((await call(alice.tg, 'GET', `/api/chats/${chatId}/verify`)).data.ok).toBe(true);
+        expect((await call(alice.tg, 'GET', '/api/chats')).data.chats[0].preview).toBe('Older message');
+    });
+
+    it('once MSG_KEY is gone (LEGACY_DONE), the server never decrypts anything', async () => {
+        await plainChat();
+        env.LEGACY_DONE = '1';
+        env.MSG_KEY = 'not-a-key';
+        const spy = jest.spyOn(globalThis.crypto.subtle, 'decrypt');
+        try {
+            const c = (await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data;
+            expect(c.messages).toEqual([]);
+            expect((await call(alice.tg, 'GET', '/api/chats')).data.chats[0].preview).toBe('Older message');
+            expect((await call(alice.tg, 'GET', `/api/chats/${chatId}/verify`)).data.ok).toBe(true);
+            expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { text: 'plain' })).status).toBe(410);
+            expect(await convertLegacy(env, now())).toBe(0);
+            expect(spy).not.toHaveBeenCalled();
+        } finally { spy.mockRestore(); }
     });
 });

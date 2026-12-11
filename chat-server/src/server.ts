@@ -15,7 +15,9 @@ import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
 import { visitsDaily, visitsNow, ownerId } from './visits';
-import { keyRoutes, checkLockedSend, checkAck, checkLockedReport, e2eeOn, makeDailyRoot, rootFile, REPORT_MAX_MESSAGES } from './keys';
+import { keyRoutes, checkLockedSend, checkAck, checkLockedReport, e2eeOn, loadLog, makeDailyRoot, rootFile, REPORT_MAX_MESSAGES } from './keys';
+import { LEGACY_LABEL, LegacyItem, sealLegacy } from '../../app/src/e2ee/legacy';
+import { b64url, fromB64url } from '../../app/src/e2ee/keylog';
 
 export interface D1Stmt {
     bind(...args: unknown[]): D1Stmt;
@@ -58,6 +60,9 @@ export interface Env {
     MAX_LISTING_ALERT_USERS?: string; // most people who can have new-listing alerts on at once (default 2000; what the free plan can send)
     TEST_WALLETS?: string;      // secret, optional: comma list of the owner's own test wallets. Their trades are left out of the public trade count (GET /api/stats).
     E2EE?: string;              // "1" = locked (end-to-end encrypted) chat switched on. Default off until the owner's phone test (item 66).
+    LEGACY_CONVERT_AFTER?: string; // item 64: unix time. Before it, chats show a notice (copy your old messages). From it, plain
+                                   // messages are refused and old ones are locked to each person's own key, then wiped here.
+    LEGACY_DONE?: string;       // item 64: "1" once the owner destroyed MSG_KEY: the server never decrypts anything again.
     KEYS_DB?: D1;               // optional own database for locked-chat keys (falls back to DB)
 }
 
@@ -96,6 +101,7 @@ export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Prom
         env.DB.prepare(`DELETE FROM locked_counters WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM locked_acks WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM locked_waiting WHERE chat_id IN (${old})`).bind(cutoff),
+        env.DB.prepare(`DELETE FROM legacy_sections WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM chats WHERE id IN (${old})`).bind(cutoff),
         env.DB.prepare('DELETE FROM proof_payloads WHERE expires_at < ?').bind(t),
         env.DB.prepare('DELETE FROM limits WHERE at < ?').bind(t - 2 * DAY),
@@ -148,6 +154,46 @@ const LIMITS = {
 };
 /** The cron that runs the new-listing alerts (wrangler.toml). Any other cron is the daily clean-up. */
 export const ALERTS_CRON = '*/15 * * * *';
+
+// ---------- old (server-readable) messages, item 64 ----------
+const legacyAfter = (env: Env) => { const n = Number(env.LEGACY_CONVERT_AFTER || 0); return Number.isSafeInteger(n) && n > 0 ? n : null; };
+/** Plain (server-readable) sending is over: after the switch date, or once MSG_KEY is gone. */
+const plainClosed = (env: Env, t: number) => env.LEGACY_DONE === '1' || (e2eeOn(env) && legacyAfter(env) !== null && t >= legacyAfter(env)!);
+const PLAIN = `iv NOT IN ('e2ee', 'moved')`;
+
+/**
+ * Lock old messages, a few chats per run: read them one last time, seal them to each person's current
+ * account key (only for people who set up locked chat), and wipe the readable copy (ciphertext emptied,
+ * iv = 'moved'; the hash chain fields stay so the tamper check still links). Atomic per chat.
+ */
+export async function convertLegacy(env: Env, t: number, limit = 20): Promise<number> {
+    const after = legacyAfter(env);
+    if (!e2eeOn(env) || env.LEGACY_DONE === '1' || after === null || t < after) return 0;
+    const { results } = await env.DB.prepare(`SELECT DISTINCT chat_id FROM messages WHERE ${PLAIN} LIMIT ?`).bind(limit).all<{ chat_id: string }>();
+    let done = 0;
+    for (const { chat_id: id } of results) {
+        const c = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(id).first<any>();
+        const rows = (await env.DB.prepare(`SELECT id, seq, from_wallet, ciphertext, iv, created_at FROM messages WHERE chat_id = ? AND ${PLAIN} ORDER BY seq`).bind(id).all<any>()).results;
+        const items: LegacyItem[] = [];
+        for (const m of rows) {
+            let text: string;
+            try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { text = '[could not be read]'; }
+            items.push({ seq: m.seq, from: m.from_wallet, text, at: m.created_at });
+        }
+        const stmts = [];
+        for (const wallet of c ? [c.seller, c.buyer] : []) {
+            const { state } = await loadLog(env, wallet);
+            if (!state.account) continue; // never set up locked chat: their copy ends here (they had the notice)
+            const blob = await sealLegacy(crypto.subtle, fromB64url(state.account.pk), { v: 1, chat: id, items });
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO legacy_sections (chat_id, wallet, account_pk, blob, created_at) VALUES (?, ?, ?, ?, ?)')
+                .bind(id, wallet, state.account.pk, b64url(blob), t));
+        }
+        stmts.push(env.DB.prepare(`UPDATE messages SET ciphertext = '', iv = 'moved' WHERE chat_id = ? AND ${PLAIN}`).bind(id));
+        await env.DB.batch(stmts);
+        done++;
+    }
+    return done;
+}
 
 const now = () => Math.floor(Date.now() / 1000);
 const newId = () => hex(crypto.getRandomValues(new Uint8Array(12)));
@@ -836,7 +882,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const more = results.length > MAX_LIST; // the app then offers "Show older chats"
         if (more) results.length = MAX_LIST;
         const next = more ? `${results[MAX_LIST - 1].last_at}.${results[MAX_LIST - 1].id}` : null;
-        await decryptBudget(env, m.tg.id, results.filter((c) => c.last_ct && !(since && c.last_at < since)).length);
+        await decryptBudget(env, m.tg.id, results.filter((c) => c.last_ct && c.last_iv !== 'e2ee' && c.last_iv !== 'moved' && !(since && c.last_at < since)).length);
         const chats = [];
         for (const c of results) {
             let preview: string | null = '';
@@ -844,6 +890,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             else if (c.last_iv === 'e2ee') {
                 preview = 'Locked message'; // the server can't read it; the app shows the real text once opened
                 if (c.last_from === w) preview = 'You: ' + preview;
+            } else if (c.last_iv === 'moved' || (c.last_ct && env.LEGACY_DONE === '1')) {
+                preview = 'Older message';
             } else if (c.last_ct && c.last_iv) {
                 try { preview = [...(await decryptText(c.last_ct, c.last_iv, env.MSG_KEY))].slice(0, 80).join(''); } catch { preview = '…'; }
                 if (c.last_from === w) preview = 'You: ' + preview;
@@ -871,6 +919,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 messages.push({ id: m.id, seq: m.seq, mine: m.from_wallet === w, envelope: m.ciphertext, at: m.created_at, locked: true });
                 continue;
             }
+            // Moved into the "Older messages" section (item 64), or MSG_KEY is gone: never decrypted here.
+            if (m.iv === 'moved' || env.LEGACY_DONE === '1') continue;
             let text: string;
             try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { text = '[could not decrypt]'; }
             messages.push({ id: m.id, seq: m.seq, mine: m.from_wallet === w, text, at: m.created_at, ...messageFlags(text) });
@@ -894,7 +944,26 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             blockedByMe: await isBlocked(env, w, other(c, w)),
             paused: env.CHAT_PAUSED === '1',
             ...(e2eeOn(env) ? await lockedExtras(env, c, w) : {}),
+            ...(e2eeOn(env) ? await legacyExtras(env, c.id, w) : {}),
         });
+    }
+
+    /** Item 64: the switch date (notice) and whether this chat has a locked "Older messages" section for me. */
+    async function legacyExtras(env: Env, id: string, w: string) {
+        const after = legacyAfter(env);
+        const t = now();
+        const section = await env.DB.prepare('SELECT 1 AS x FROM legacy_sections WHERE chat_id = ? AND wallet = ?').bind(id, w).first();
+        return { legacyNotice: after !== null && t < after && env.LEGACY_DONE !== '1' ? after : undefined, legacySection: !!section };
+    }
+
+    /** Item 64: my locked copy of this chat's old messages (only I can open it, with my account key). */
+    async function legacyGet(req: Request, env: Env, id: string) {
+        if (!e2eeOn(env)) throw new HttpError(404, 'Not found');
+        const m0 = await auth(req, env);
+        const w = needWallet(m0);
+        await chatFor(env, id, w);
+        const r = await env.DB.prepare('SELECT account_pk, blob FROM legacy_sections WHERE chat_id = ? AND wallet = ?').bind(id, w).first<{ account_pk: string; blob: string }>();
+        return { label: LEGACY_LABEL, section: r ? { accountPk: r.account_pk, blob: r.blob } : null };
     }
 
     /** Locked chat extras for one chat view: signed read receipts, and who is waiting for keys. */
@@ -967,6 +1036,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const isLocked = envelope !== undefined;
         if (isLocked && !e2eeOn(env)) throw new HttpError(400, 'Locked chat is not switched on yet');
         if (!isLocked && lockedChat) throw new HttpError(400, 'This chat is locked. Update Twinseal to keep writing.', 'locked-only');
+        if (!isLocked && plainClosed(env, now())) throw new HttpError(410, 'Chat is end-to-end encrypted now. Update Twinseal and turn on locked chat to keep writing.', 'plain-off');
         const msg = isLocked ? '' : cleanText(String(text ?? ''));
         if (!isLocked && !msg) throw new HttpError(400, 'Message is empty');
         if (msg.length > MAX_LEN) throw new HttpError(400, `Message is too long (max ${MAX_LEN} characters)`);
@@ -1135,7 +1205,13 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             if (m.seq !== n || m.prev_hash !== prev) return { ok: false, count: n - 1, problem: `Message ${n} is missing or out of place` };
             let text: string;
             if (m.iv === 'e2ee') text = m.ciphertext;
-            else try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { return { ok: false, count: n - 1, problem: `Message ${n} was altered` }; }
+            else if (m.iv === 'moved' || env.LEGACY_DONE === '1') {
+                // Its text moved to the locked "Older messages" section: the link in the chain is still checked.
+                const h = await chainHash({ prevHash: prev, id: m.id, chatId: id, seq: m.seq, from: m.from_wallet, createdAt: m.created_at, bodyHash: m.body_hash });
+                if (h !== m.hash) return { ok: false, count: n - 1, problem: `Message ${n} was altered` };
+                prev = m.hash;
+                continue;
+            } else try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { return { ok: false, count: n - 1, problem: `Message ${n} was altered` }; }
             if ((await sha256hex(text)) !== m.body_hash) return { ok: false, count: n - 1, problem: `Message ${n} was altered` };
             const h = await chainHash({ prevHash: prev, id: m.id, chatId: id, seq: m.seq, from: m.from_wallet, createdAt: m.created_at, bodyHash: m.body_hash });
             if (h !== m.hash) return { ok: false, count: n - 1, problem: `Message ${n} was altered` };
@@ -1157,7 +1233,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         if (M === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
         try {
             let m: RegExpExecArray | null;
-            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env.E2EE === '1' });
+            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env.E2EE === '1', ...(legacyAfter(env) ? { legacyAfter: legacyAfter(env), legacyChatsLeft: (await env.DB.prepare(`SELECT COUNT(DISTINCT chat_id) AS n FROM messages WHERE ${PLAIN}`).first<{ n: number }>())?.n ?? 0 } : {}) });
             if (p === '/api/stats' && M === 'GET') {
                 // Public totals for the website's trade counter (item 44): numbers only, no names, no wallets.
                 const res = json(env, req, await statsSummary(env.DB));
@@ -1186,6 +1262,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             if ((m = /^\/api\/chats\/([0-9a-f]{24})$/.exec(p)) && M === 'GET') return json(env, req, await getChat(req, env, m[1], url));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/messages$/.exec(p)) && M === 'POST') return json(env, req, await send(req, env, m[1], ctx));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/verify$/.exec(p)) && M === 'GET') return json(env, req, await verify(req, env, m[1], url));
+            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/legacy$/.exec(p)) && M === 'GET') return json(env, req, await legacyGet(req, env, m[1]));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/ack$/.exec(p)) && M === 'POST') return json(env, req, await lockedAck(req, env, m[1]));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/wait$/.exec(p)) && M === 'POST') return json(env, req, await lockedWait(req, env, m[1], ctx));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/(block|unblock|report)$/.exec(p)) && M === 'POST') return json(env, req, await action(req, env, m[1], m[2], ctx));
@@ -1206,6 +1283,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         scheduled: async (event: { cron?: string } | undefined, env: Env, ctx: Ctx) => {
             if (event?.cron === ALERTS_CRON) {
                 ctx.waitUntil(alertsRun(env).then((r) => console.log('listing alerts', r)).catch((e) => console.log('listing alerts failed', redact(e?.stack || e?.message))));
+                // Item 64: after the switch date, lock old messages a few chats at a time.
+                ctx.waitUntil(convertLegacy(env, now()).then((n) => { if (n) console.log('old messages locked in chats:', n); }).catch((e) => console.log('old messages failed', redact(e?.message))));
             } else {
                 ctx.waitUntil(cleanup(env).then((r) => console.log('cleanup', r)));
                 // Daily key check (item 62): today's root; the GitHub publisher job posts it on TON.

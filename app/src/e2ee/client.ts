@@ -3,6 +3,7 @@
 
 import { CHAIN_ID, E2EE_REVOKE, E2EE_ROOT, NETWORK } from '../config';
 import { rootChecker } from './rootcheck';
+import { LegacyItem, openLegacy } from './legacy';
 import { BackupKey, backupParams, deriveBackupKey, makeCode, newSalt, openBackup, sealBackup } from './backup';
 import { REVOKE_GRAM, revokePayloadBoc } from './revoke';
 import type { ChatClient } from '../chatCore';
@@ -151,6 +152,20 @@ export async function newAccountGeneration(api: ChatClient, me: string, device: 
     s.memzero(acc.sk);
     if (restored.length) await vaultStore(device).set('restoreKeys', '[]');
     await refreshBackup(api, me, device).catch(() => null); // keep the backup (if on) up to date
+}
+
+// ---------- old messages (item 64) ----------
+
+/** Open my locked copy of this chat's old messages (sealed to one of my account keys). */
+export async function openOlderMessages(api: ChatClient, chatId: string, me: string, device: DeviceHandle): Promise<{ label: string; items: LegacyItem[] } | null> {
+    const s = await e2eeReady();
+    const r = await api.legacy(chatId);
+    if (!r.section) return null;
+    const { entries } = await myCheckedLog(api, me, device);
+    const acc = (await accountKeysFor(entries, device)).find((k) => b64url(k.pk) === r.section!.accountPk);
+    if (!acc) throw new Error("This device doesn't have the key for the older messages. Open them on the device you used when they were moved, or restore with your backup code.");
+    const items = await openLegacy(crypto.subtle, (sk, pk) => s.crypto_scalarmult(sk, pk), acc, fromB64(r.section.blob), chatId);
+    return { label: r.label, items };
 }
 
 // ---------- optional backup code (item 65) ----------

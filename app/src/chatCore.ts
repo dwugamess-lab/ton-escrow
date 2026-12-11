@@ -27,6 +27,8 @@ export interface ChatDetail extends ChatSummary {
     messages: ChatMessage[]; theyReadUpTo: number; blockedByMe: boolean; paused: boolean;
     // Only when the server's locked-chat switch is on:
     lockedChat?: boolean; me?: string; otherRaw?: string; acks?: LockedAck[]; theyWaitForMe?: boolean; iWait?: boolean;
+    /** Item 64: when old (server-readable) messages move into a locked section; and whether mine exists. */
+    legacyNotice?: number; legacySection?: boolean;
 }
 export interface TonProofItem { timestamp: number; domain: { lengthBytes: number; value: string }; payload: string; signature: string }
 
@@ -162,6 +164,7 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         keyFinish: () => call<{ ok: true }>('POST', '/api/keys/pending/finish', {}),
         keyRequest: (card: { signPk: string; boxPk: string; kind: string; name: string }) => call<{ ok: true; expiresAt: number }>('POST', '/api/keys/request', { card }),
         keyRequests: () => call<{ requests: { card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }; at: number }[] }>('GET', '/api/keys/requests'),
+        legacy: (id: string) => call<{ label: string; section: { accountPk: string; blob: string } | null }>('GET', `/api/chats/${encodeURIComponent(id)}/legacy`),
         keyProof: (wallet: string, n: number) => call<{ n: number; proof: { siblings: string[]; leaf: { key: string; value: string } | null } }>('GET', `/api/keys/proof/${encodeURIComponent(wallet)}?n=${n}`),
         keyCancel: (device: string, sig: string) => call<{ ok: true }>('POST', '/api/keys/pending/cancel', { device, sig }),
         sendLocked: (id: string, envelope: string) => call<{ id: string; seq: number; at: number }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { envelope }),

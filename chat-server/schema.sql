@@ -301,3 +301,14 @@ CREATE TABLE IF NOT EXISTS report_messages (
   data       TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+
+-- Item 64: each person's locked copy of a chat's OLD (server-readable) messages, sealed to their own
+-- account key when the old messages were moved. Twinseal can't open it. Deleted with the chat.
+CREATE TABLE IF NOT EXISTS legacy_sections (
+  chat_id    TEXT NOT NULL,
+  wallet     TEXT NOT NULL,
+  account_pk TEXT NOT NULL,
+  blob       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, wallet)
+);
