@@ -6,7 +6,7 @@ import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
 import { BOT_USERNAME, CHAT_API, CHAIN_ID, EXPLORER } from '../config';
 import {
-    ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText,
+    ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText, signInErrorText,
     chatLink, clock, mergeMessages, shortAddr,
     ChainItemLike, PROPOSAL_HOURS, TradeLite, cleanGram, formatProposal, gramText, latestProposal, parseProposal,
     timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent, ChatAccess, chatAccess,
@@ -103,10 +103,8 @@ export function useChatAuth(me: string) {
             markLinked();
             setAuth({ state: 'in', wallet: r.wallet, error: '', moveAsked: false });
         } catch (e: any) {
-            const msg = e?.message === 'closed' ? 'Nothing was signed. The wallet list was closed.'
-                : e?.message === 'noproof' ? 'Your wallet connected but did not sign the chat code. Try again, or try another wallet app.'
-                : e instanceof Error && !(e as any).status ? 'Nothing was signed. Your wallet closed before signing. Try again.'
-                : chatErrorText(e);
+            const msg = signInErrorText(e);
+            console.warn('chat sign-in failed', e?.name, e?.message);
             setAuth((a) => ({ ...a, state: a.wallet ? 'in' : 'out', error: msg }));
         } finally {
             if (unsub) (unsub as () => void)();

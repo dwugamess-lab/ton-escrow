@@ -55,6 +55,26 @@ export function chatErrorText(e: unknown): string {
     return 'Chat is unreachable right now. Check your connection and try again.';
 }
 
+/**
+ * Plain words for a failed "Confirm wallet" (chat sign-in). Before 11 Dec 2026 every error that was
+ * not from the chat server, including "chat unreachable", showed "Your wallet closed before signing",
+ * which hid the real reason in the first public test. Each case now says what is known, and anything
+ * unexpected keeps a short code so a screenshot tells us what happened.
+ */
+export function signInErrorText(e: unknown): string {
+    if (e instanceof ChatError) return chatErrorText(e);
+    const err = e as { name?: unknown; message?: unknown } | null | undefined;
+    const name = typeof err?.name === 'string' ? err.name : '';
+    const msg = typeof err?.message === 'string' ? err.message : '';
+    if (msg === 'closed') return 'Nothing was signed. The wallet list was closed.';
+    if (msg === 'noproof') return 'Your wallet connected but did not sign the chat code. Try again, or try another wallet app.';
+    if (name === 'UserRejectsError') return 'Nothing was signed. The request was cancelled in your wallet.';
+    if (name === 'WalletWrongNetworkError') return 'Your wallet is on the wrong network. Switch it to mainnet and try again.';
+    if (name === 'WalletMissingRequiredFeaturesError') return 'This wallet app cannot sign the chat code. Update it, or try Tonkeeper or Wallet in Telegram.';
+    const code = (name && name !== 'Error' ? name : msg).replace(/^\[TON_CONNECT_SDK_ERROR\]\s*/, '').replace(/[^\w .:-]/g, '').slice(0, 60);
+    return `Your wallet could not finish signing. Try again, or try another wallet app.${code ? ` (Code: ${code})` : ''}`;
+}
+
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; json(): Promise<any> }>;
 
 export function chatClient(base: string, initData: () => string, fetchImpl: FetchLike) {
