@@ -2,6 +2,7 @@ import { Address } from '@ton/core';
 import { readFileSync } from 'fs';
 import { GIFT_COLLECTIONS_MAINNET, GIFT_DEPLOYER, GIFT_ITEM_CODE_HASHES } from '../app/src/giftCollections';
 import { TG_NUMBERS, TG_USERNAMES } from '../app/src/telegramItems';
+import { TON_DNS } from '../app/src/tonDomains';
 
 // Item 31: the vetted gift list must be the same in the app, the chat server and the
 // evidence file, and must never contain anything but plain mainnet collection addresses.
@@ -33,8 +34,8 @@ describe('Telegram gift collections (vetted list)', () => {
         }
     });
 
-    it('the chat server allows exactly usernames, numbers and the same gift collections', () => {
-        const want = [TG_USERNAMES, TG_NUMBERS, ...GIFT_COLLECTIONS_MAINNET.map((g) => g.address)].map((a) => Address.parse(a).toRawString()).sort();
+    it('the chat server allows exactly usernames, numbers, .ton domains and the same gift collections', () => {
+        const want = [TG_USERNAMES, TG_NUMBERS, TON_DNS, ...GIFT_COLLECTIONS_MAINNET.map((g) => g.address)].map((a) => Address.parse(a).toRawString()).sort();
         const got = chatCollections.map((a) => Address.parse(a).toRawString()).sort();
         expect(got).toEqual(want);
     });

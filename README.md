@@ -22,7 +22,7 @@ These are the only official ones. Anything else using the name is not ours.
 | Smart contracts (registry, sale, offer, private deal) | `contracts/` (Tact 1.6.13) | Live on mainnet since Dec 5, 2026 |
 | Owner of the registry | 2-of-3 multisig `EQBDG1V9-vl19kRoapjwidMqgxMt7Bqm18tEMpjDVzjdfqhr` | Done |
 | Fee wallet | Separate wallet `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` | Done |
-| Tests | `tests/` | **244 tests pass** (`npm test`) |
+| Tests | `tests/` | **265 tests pass** (`npm test`) |
 | Security review | `docs/SECURITY_REVIEW.md` | 7 review rounds and a mainnet smoke test. Internal, **not a professional audit** |
 | Mini App | `app/` | Live at https://twinseal.pages.dev (Cloudflare Pages) |
 | Keeper bot (auto-refunds expired deals and offers) | `scripts/keeper.ts` | Built; running it on mainnet is an open owner task |
@@ -54,12 +54,14 @@ private-deal minimum fee ≤ 1 GRAM. A trade keeps the fee it was created with, 
 touches open trades.
 
 Only vetted collections can be bought or paid for in the app. Today that is Telegram Usernames,
-Anonymous Telegram Numbers and 95 Telegram gift collections (each checked on-chain, see `docs/GIFT_COLLECTIONS.md`). A collection is added only if its items cannot be edited (see the
-"bait-and-switch" policy in `docs/SECURITY_REVIEW.md`).
+Anonymous Telegram Numbers, 95 Telegram gift collections (each checked on-chain, see `docs/GIFT_COLLECTIONS.md`)
+and .ton domains from the official TON DNS collection (see `docs/TON_DOMAINS.md`). A collection is added only if
+what you buy cannot be changed (see the "bait-and-switch" policy in `docs/SECURITY_REVIEW.md`). A .ton domain's name
+can never change; buying one is turned off when its yearly renewal is less than 60 days away.
 
 ## How the security was checked
 
-- **244 automated tests**: for the contracts, unit, attack, recovery, exploit-history and race-ordering tests, plus a
+- **265 automated tests**: for the contracts, unit, attack, recovery, exploit-history and race-ordering tests, plus a
   test that runs Telegram's real username contract (copied from mainnet) against the listing contract; the rest
   cover the deal chat server, alerts and app logic.
 - **3 invariant fuzzers** (sale, offer, private deal) throw random honest, mistaken and hostile actions at each
@@ -83,7 +85,7 @@ Found a security bug? Report it privately: see [docs/BUG_BOUNTY.md](docs/BUG_BOU
 ```bash
 npm install
 npm run build      # compiles the contracts into build/
-npm test           # 244 tests, including 120 fuzz sequences per trade type
+npm test           # 265 tests, including 120 fuzz sequences per trade type
 npm run fuzz       # longer fuzzing: 1,000 sequences per trade type
 ```
 

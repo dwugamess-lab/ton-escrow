@@ -2,6 +2,7 @@ import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuild
 import { TonClient } from '@ton/ton';
 import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionKind, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { indexFetch, throttledAdapter } from './throttle';
+import { DomainCheck, DomainStatus, domainLabel, domainTradeCheck, isTonDnsCollection } from './tonDomains';
 import { TELEMINT_MIN_BALANCE, TG_NUMBERS, TG_USERNAMES, giftImageFromUri, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor } from './telegramItems';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
@@ -132,6 +133,14 @@ export type OwnedNft = { address: Address; collection: Address | null; name: str
  *  collection, so they are shown only as a label: what is traded is always the
  *  item's address, and the collection's vetted status comes from our own list. */
 function nftLabel(n: any, meta: any): string {
+    // .ton domains: the indexer reads the name from the item itself (content.domain). Only
+    // trusted for the official TON DNS collection, and only if it is a plain domain name.
+    try {
+        if (n?.collection_address && isTonDnsCollection(Address.parse(n.collection_address))) {
+            const d = domainLabel(n?.content?.domain);
+            if (d) return d;
+        }
+    } catch { /* fall through */ }
     const uri: string = n?.content?.uri ?? '';
     const fromUri = typeof uri === 'string' ? labelFromUri(uri) : null;
     if (fromUri && !fromUri.includes('#')) return fromUri;   // @username or +888 number
@@ -231,6 +240,15 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
             if (label) nameCache.set(a.toRawString(), label);
         } catch { /* not a Telegram item */ }
     }
+    // .ton domains name themselves too (get_domain), when the indexer had nothing.
+    for (const a of want.filter((x) => !nameCache.has(x.toRawString())).slice(0, 10)) {
+        try {
+            const info = await nftData(a);
+            if (!info || !isTonDnsCollection(info.collection)) continue;
+            const label = domainLabel((await client.runMethod(a, 'get_domain')).stack.readCell().beginParse().loadStringTail());
+            if (label) nameCache.set(a.toRawString(), label);
+        } catch { /* best effort */ }
+    }
     const out = new Map<string, string>();
     for (const a of addrs) { const n = nameCache.get(a.toRawString()); if (n) out.set(a.toRawString(), n); }
     return out;
@@ -273,10 +291,36 @@ export async function collectionTerms(collection: Address): Promise<CollectionCf
 }
 
 /** ok: verified, buying/paying allowed. Only vetted collections can be ok. */
-export interface Verification { ok: boolean; label: string; collection: Address | null; }
+export interface Verification { ok: boolean; label: string; collection: Address | null;
+    /** .ton domains only: when the yearly renewal is due (unix seconds), if it could be read. */
+    domainExpiresAt?: number | null;
+    /** A longer, plain explanation when buying is refused for a reason the buyer should read. */
+    detail?: string; }
 
 /** What a trade contract says about its NFT (from its immutable cfg). */
-export interface ItemTerms { nft: Address; collection: Address; feeBps: bigint | null; royaltyBps: bigint; royaltyAddr: Address; }
+export interface ItemTerms { nft: Address; collection: Address; feeBps: bigint | null; royaltyBps: bigint; royaltyAddr: Address;
+    /** The trade's deadline (unix seconds), if it has one: a .ton domain must stay valid past it. */
+    until?: number; }
+
+/** A .ton domain's renewal time and auction state, read from the item itself. null if unreadable. */
+export async function domainStatus(nft: Address): Promise<DomainStatus | null> {
+    try {
+        const lf = await client.runMethod(nft, 'get_last_fill_up_time');
+        const lastFillUp = lf.stack.readNumber();
+        const au = await client.runMethod(nft, 'get_auction_info');
+        const bidder = au.stack.readAddressOpt();
+        const bid = au.stack.readBigNumber();
+        const end = au.stack.readNumber();
+        return { lastFillUp, inAuction: !!bidder || bid > 0n || end > 0 };
+    } catch {
+        return null;
+    }
+}
+
+/** Fresh .ton domain check, right before paying (see tonDomains.ts). */
+export async function checkDomainNow(nft: Address, until?: number): Promise<DomainCheck> {
+    return domainTradeCheck(await domainStatus(nft), Math.floor(Date.now() / 1000), until);
+}
 
 /**
  * Full buyer-side check. Fails closed: any error, or anything we cannot
@@ -304,6 +348,12 @@ export async function verifyItem(t: ItemTerms): Promise<Verification> {
             || (t.royaltyBps > 0n && !terms.royaltyAddr.equals(t.royaltyAddr))) {
             // Terms may also differ because fees changed after listing; still flag it.
             return { ok: false, label: 'Fee terms do not match this collection', collection: info.collection };
+        }
+        if (isTonDnsCollection(info.collection)) {
+            // .ton domain: refuse if it is in an auction or its yearly renewal is under 60 days away.
+            const d = await checkDomainNow(t.nft, t.until);
+            if (!d.ok) return { ok: false, label: d.short, detail: d.reason, collection: info.collection, domainExpiresAt: d.expiresAt };
+            return { ok: true, label: name, collection: info.collection, domainExpiresAt: d.expiresAt };
         }
         return { ok: true, label: name, collection: info.collection };
     } catch {

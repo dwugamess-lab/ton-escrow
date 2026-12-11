@@ -247,7 +247,8 @@
       "task": "Later: .ton domains (TON DNS). Only with an expiry check: show the expiry date and refuse listings or deals that could expire within 60 days of the trade deadline. Owner decides when",
       "test": "Owner approves; tests cover the expiry rule; npm test and app build pass",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "Dec 12 (SGT): owner approved 11 Dec; built as item 48 (see its note and docs/TON_DOMAINS.md)."
     },
     {
       "id": 35,
@@ -346,7 +347,8 @@
       "id": 48,
       "task": ".ton domains (TON DNS), build (owner chose 11 Dec 2026 after a 6-AI spar, all agreed; this is the build for item 34). Official collection EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz only (no owner, no royalty). Expiry = last renewal + 1 year, read on-chain: show the expiry date on the item, in Sell and before paying; refuse listing, offers and private deals when fewer than 60 days remain (or would remain at the trade deadline); re-check expiry right before the buyer pays. Domain name shown as name.ton with its own icon and a Domains filter. Add the collection to the app allowlist and chat-server COLLECTIONS. No smart contract change. If the chain data does not answer something (e.g. what happens to the editor on transfer), stop and say so",
       "test": "New tests in tests/ cover: expiry read from chain data, 60-day refusal at listing and at pay time, a domain from a fake collection is refused, name shown as name.ton; npm test passes; app build passes",
-      "done": false
+      "done": true,
+      "note": "Dec 12 (SGT): app/src/tonDomains.ts (TON_DNS, 366-day renewal, domainTradeCheck: refuse if in auction, unreadable, or under 60 days left counted from the deal deadline). verifyItem runs it for TON DNS items and the Buy/Pay buttons re-check right before the wallet opens. Market 'Domains' filter, renewal row on the item page, Sell shows the renewal date and blocks a domain in auction. Names from content.domain or get_domain. Chat server: KIND.domain, names via get_domain, alerts choice '.ton domains', COLLECTIONS + TON DNS (~4.8 KB). Found on chain (docs/TON_DOMAINS.md): every transfer renews a domain and get_editor = owner, so the editor follows automatically and no top-up is needed; the 60-day rule therefore matters at pay time (stale listings), and at listing only an auction blocks. npm test 255/255; app build and mainnet build pass; chat-server dry run passes."
     },
     {
       "id": 49,

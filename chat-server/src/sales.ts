@@ -16,7 +16,7 @@ import { Sale } from '../../build/Marketplace/Marketplace_Sale';
 import { Offer } from '../../build/Marketplace/Marketplace_Offer';
 import { Deal } from '../../build/Marketplace/Marketplace_Deal';
 import { ChainUnavailable, DEAL_CODE_HASH, SALE_CODE_HASH } from './chain';
-import { KIND_WORD, gram, kindOf, telemintLabel } from './items';
+import { KIND_WORD, gram, itemLabel, kindOf } from './items';
 import type { RunDeps } from './listings';
 import { countTrade } from './stats';
 
@@ -167,8 +167,8 @@ export async function soldItem(d: RunDeps, nft: Address, collection: Address): P
     if (!info || !info.collection || !info.collection.equals(collection)) return null;
     const confirmed = await d.reads!.nftAddressByIndex(collection, info.index);
     if (!confirmed || !confirmed.equals(nft)) return null;
-    const token = d.reads!.tokenName ? await d.reads!.tokenName(nft) : null;
-    return { label: token ? telemintLabel(token) : null, kind: kindOf(collection) };
+    const kind = kindOf(collection);
+    return { label: await itemLabel(d.reads!, nft, kind), kind };
 }
 
 // ---------- the recap message ----------

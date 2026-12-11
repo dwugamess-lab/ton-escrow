@@ -241,6 +241,11 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
             if (!r) return null;
             try { return r.stack.readString(); } catch { return null; }
         },
+        async domainName(nft) {
+            const r = await run(nft, 'get_domain');
+            if (!r) return null;
+            try { return r.stack.readCell().beginParse().loadStringTail(); } catch { return null; }
+        },
         async publicKey(wallet) {
             const r = await run(wallet, 'get_public_key');
             if (!r) return null;

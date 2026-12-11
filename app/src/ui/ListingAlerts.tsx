@@ -2,12 +2,12 @@
 // how often, which kinds and an optional max price. Off by default. The messages come from the bot in
 // the person's own chat with it; the chat server does the checks (chat-server/src/listings.ts).
 import { useEffect, useState } from 'react';
-import { BOT_USERNAME, HAS_GIFTS } from '../config';
+import { BOT_USERNAME, HAS_DOMAINS, HAS_GIFTS } from '../config';
 import { ALERT_EVERY, AlertKind, ChatError, ListingAlerts, chatErrorText, cleanMaxPrice, everyText } from '../chatCore';
 import { chatApi, chatConfigured } from './Chat';
 import { haptic, inTelegram } from '../tg';
 
-const KIND_TEXT: Record<AlertKind, string> = { username: 'Usernames', number: 'Numbers', gift: 'Gifts' };
+const KIND_TEXT: Record<AlertKind, string> = { username: 'Usernames', number: 'Numbers', gift: 'Gifts', domain: '.ton domains' };
 const tgApp = () => (window as any).Telegram?.WebApp;
 
 /** Asks Telegram to let the bot message this person (Mini App "allow messages"). Resolves true when
@@ -73,7 +73,7 @@ export function AlertsButton() {
 }
 
 function AlertsSheet({ initial, onClose, onSaved }: { initial: ListingAlerts; onClose: () => void; onSaved: (s: ListingAlerts) => void }) {
-    const kindsOffered: AlertKind[] = HAS_GIFTS ? ['username', 'number', 'gift'] : ['username', 'number'];
+    const kindsOffered: AlertKind[] = [...(['username', 'number'] as AlertKind[]), ...(HAS_GIFTS ? ['gift' as AlertKind] : []), ...(HAS_DOMAINS ? ['domain' as AlertKind] : [])];
     const [on, setOn] = useState(initial.on ?? false);
     const [every, setEvery] = useState<number>(initial.on ? initial.every : 24);
     const [kinds, setKinds] = useState<AlertKind[]>((initial.kinds ?? kindsOffered).filter((k) => kindsOffered.includes(k)));
