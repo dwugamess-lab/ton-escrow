@@ -224,7 +224,8 @@
       "id": 31,
       "task": "Telegram gifts, first batch: add about 20 gift collections to the vetted list (app KNOWN_COLLECTIONS mainnet, chat-server COLLECTIONS), picked by Getgems 30-day volume with a floor under the 500 GRAM cap. Each address must be checked on-chain and the evidence written in docs/GIFT_COLLECTIONS.md: deployed by Telegram's gift deployer EQAVgTYjmtsV3VnfkMZB-e_TEs_rhmTyGPTD5fzp2V5sBwm6 (first transaction), item code hash in the known set, no royalty_params, no get_editor. Never accept a collection by code hash or name alone",
       "test": "Every address in the list has its check recorded; a script or test re-checks the list format; npm test passes; app build passes",
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): 20 gift collections (Getgems 30-day volume ranks 4-26, floor under 500 GRAM; skipped Plush Pepes, Resistance Dogs, Heart Lockets for the cap) in app/src/giftCollections.ts and chat-server COLLECTIONS. All 20 checked on toncenter: first transaction from the gift deployer, no owner, no royalty_params, 2 sample items each with Fragment gift metadata, no get_editor and one of the 2 known library item codes (DeepSeek's extra checks: no owner, code fixed by library hash). Evidence table in docs/GIFT_COLLECTIONS.md. tests/GiftCollections.spec.ts (4 tests) checks addresses, no overlap with usernames/numbers, app = chat server, every address documented. npm test 214/214; mainnet build passes and contains the list."
     },
     {
       "id": 32,
