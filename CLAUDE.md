@@ -35,6 +35,11 @@ When a task needs one of these, stop and tell the owner the exact command to run
    Never guess addresses, amounts, fees or contract behaviour.
 6. **Broad, then narrow.** For design choices, list all reasonable options first, then compare the best 3.
 
+7. **Security log.** Every PR that improves security also adds a dated, plain-English entry (Singapore date,
+   newest first) to "Security updates" in `docs/SECURITY_REVIEW.md` and to the "Security updates" list in
+   `site/index.html` (and the app's "Beta and safety" sheet when it applies). Facts only: never "audited" or
+   "fully secure" unless true, and no details of a weakness until it is fixed.
+
 ## Handing steps to the owner
 The owner does not code. When a step needs the owner (merge, deploy, secrets, wallets, settings):
 - Do not give written instructions only. Open the actual web page in the owner's browser, highlight the
