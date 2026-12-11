@@ -12,7 +12,7 @@ export type LockedPhase =
     | { phase: 'off' }
     | { phase: 'loading' }
     | { phase: 'unsupported'; text: string }
-    | { phase: 'setup'; busy?: boolean; error?: string }
+    | { phase: 'setup'; busy?: boolean; error?: string; restored?: number }
     | { phase: 'restorable'; error?: string }
     | { phase: 'wiped'; error?: string }
     | { phase: 'pending'; readyAt: number }
@@ -130,6 +130,21 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         setState({ phase: 'setup' });
     }, []);
 
+    /** Lost every device? Open the optional backup with its code first (item 65), then the wallet approves. */
+    const restoreWithCode = useCallback(async (code: string) => {
+        if (!chat?.me) return;
+        setState({ phase: 'setup', busy: true });
+        try {
+            const c = await import('../e2ee/client');
+            const r = await c.loadThisDevice(true);
+            if (r.state !== 'ready') { await start(false); return; }
+            const n = await c.loadBackupWithCode(r.device, code);
+            setState({ phase: 'setup', restored: n });
+        } catch (e) {
+            setState({ phase: 'setup', error: e instanceof Error ? e.message : chatErrorText(e) });
+        }
+    }, [chat?.me, start]);
+
     /** "Approve from my other device": this device asks to join and shows a 6-digit code. */
     const join = useCallback(async () => {
         if (!chat?.me) return;
@@ -245,7 +260,22 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     }, []);
 
     const reload = useCallback(() => start(false).catch((e) => setState({ phase: 'stopped', text: stopText(e) })), [start]);
-    return { state, active, send, show, reportItems, setup, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, reload, device: () => dev.current, me: chat?.me ?? '' };
+    return { state, active, send, show, reportItems, setup, restoreWithCode, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, reload, device: () => dev.current, me: chat?.me ?? '' };
+}
+
+/** "Lost your phone? I have a backup code" (item 65): a small form on the setup card. */
+function RestoreCode({ busy, onRestore }: { busy: boolean; onRestore: (code: string) => void }) {
+    const [open, setOpen] = useState(false);
+    const [code, setCode] = useState('');
+    if (!open) return <div className="muted2">Lost all your devices and saved a backup code? <button className="link" disabled={busy} onClick={() => setOpen(true)}>Use backup code</button></div>;
+    return (
+        <form className="restorecode" onSubmit={(e) => { e.preventDefault(); if (code.trim()) onRestore(code); }}>
+            <label className="lbl" htmlFor="bcode">Backup code (starts with TS-)</label>
+            <input id="bcode" autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="TS-XXXX-XXXX-XXXX-XXXX-XXXX" value={code} onChange={(e) => setCode(e.target.value)} />
+            <div className="muted2">Never type your wallet's recovery words here. Twinseal will never ask for them.</div>
+            <div className="row left"><button className="btn" type="submit" disabled={busy || !code.trim()}>{busy ? 'Opening (a few seconds)…' : 'Open backup'}</button><button className="ghost" type="button" onClick={() => setOpen(false)}>Cancel</button></div>
+        </form>
+    );
 }
 
 function stopText(e: unknown): string {
@@ -281,6 +311,9 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
                     <div>Your messages get locked on this device so only you and {other} can read them, not Twinseal. Your wallet approves this device once (no transaction, no cost).</div>
                     <div><button className="btn" disabled={s.busy} onClick={v.setup}>{s.busy ? 'Waiting…' : 'Turn on locked chat'}</button></div>
                     <div className="muted2">Already use locked chat on another phone or computer? <button className="link" disabled={s.busy} onClick={v.join}>Approve from my other device</button> (no wallet needed, ready at once).</div>
+                    {s.restored
+                        ? <div className="okc">Backup opened: {s.restored} chat {s.restored === 1 ? 'key' : 'keys'} ready. Now tap "Turn on locked chat" so your wallet approves this device; older messages open after that.</div>
+                        : <RestoreCode busy={!!s.busy} onRestore={v.restoreWithCode} />}
                     {s.error && <div className="warnc">{s.error}</div>}
                 </div>
             )}

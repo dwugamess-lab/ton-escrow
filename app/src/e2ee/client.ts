@@ -3,6 +3,7 @@
 
 import { CHAIN_ID, E2EE_REVOKE, E2EE_ROOT, NETWORK } from '../config';
 import { rootChecker } from './rootcheck';
+import { BackupKey, backupParams, deriveBackupKey, makeCode, newSalt, openBackup, sealBackup } from './backup';
 import { REVOKE_GRAM, revokePayloadBoc } from './revoke';
 import type { ChatClient } from '../chatCore';
 import { e2eeReady, fromB64, newAccountKey, toB64, utf8 } from './core';
@@ -127,9 +128,13 @@ export async function newAccountGeneration(api: ChatClient, me: string, device: 
     const now = Math.floor(Date.now() / 1000);
     const seals = activeDevices(state, now).map((d) => ({ device: d.card.signPk, box: b64url(s.crypto_box_seal(acc.sk, fromB64(d.card.boxPk))) }));
     const older = await accountKeysFor(entries, device);
+    // Keys brought back from a backup code on this new device (item 65) go along too.
+    const restored: BackupKey[] = JSON.parse((await vaultStore(device).get('restoreKeys')) || '[]');
     const gens = entries.map((se) => JSON.parse(se.entry)).filter((e) => e.type === 'account').map((e) => e.account.gen as number);
     const pkToGen = new Map(entries.map((se) => JSON.parse(se.entry)).filter((e) => e.type === 'account').map((e) => [e.account.pk as string, e.account.gen as number]));
     let hist = older.map((k, i) => ({ gen: pkToGen.get(b64url(k.pk)) ?? (gens.length - i), pk: b64url(k.pk), sk: b64url(k.sk) }));
+    for (const r of restored) if (!hist.some((h) => h.pk === r.pk)) hist.push(r);
+    hist.sort((a, b) => b.gen - a.gen);
     let history: string | undefined;
     while (hist.length) {
         history = b64url(s.crypto_box_seal(utf8(JSON.stringify(hist)), acc.pk));
@@ -144,6 +149,78 @@ export async function newAccountGeneration(api: ChatClient, me: string, device: 
     const sig = await device.signer.signRaw(entrySigMessage(entry));
     await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
     s.memzero(acc.sk);
+    if (restored.length) await vaultStore(device).set('restoreKeys', '[]');
+    await refreshBackup(api, me, device).catch(() => null); // keep the backup (if on) up to date
+}
+
+// ---------- optional backup code (item 65) ----------
+
+const BACKUP_KEY = `e2ee_backup_${NETWORK}`;
+type Cloud = { get(k: string): Promise<string | null>; set(k: string, v: string): Promise<void>; remove(k: string): Promise<void> };
+/** Telegram CloudStorage (kept by Telegram for this bot and this Telegram account), or null outside Telegram. */
+export function cloudStore(): Cloud | null {
+    const cs = tg()?.CloudStorage;
+    if (!cs || (tg()?.isVersionAtLeast && !tg().isVersionAtLeast('6.9'))) return null;
+    const p = <T,>(f: (cb: (err: unknown, v: T) => void) => void) => new Promise<T>((res, rej) => f((err, v) => (err ? rej(new Error(String(err))) : res(v))));
+    return {
+        get: (k) => p<string>((cb) => cs.getItem(k, cb)).then((v) => v || null),
+        set: (k, v) => p<boolean>((cb) => cs.setItem(k, v, cb)).then(() => undefined),
+        remove: (k) => p<boolean>((cb) => cs.removeItem(k, cb)).then(() => undefined),
+    };
+}
+
+/** Every account key this device holds, with its generation number (newest first). */
+async function keysWithGen(api: ChatClient, me: string, device: DeviceHandle): Promise<BackupKey[]> {
+    const { entries } = await myCheckedLog(api, me, device);
+    const pkToGen = new Map(entries.map((se) => JSON.parse(se.entry)).filter((e) => e.type === 'account').map((e) => [e.account.pk as string, e.account.gen as number]));
+    return (await accountKeysFor(entries, device)).map((k) => ({ gen: pkToGen.get(b64url(k.pk)) ?? 0, pk: b64url(k.pk), sk: b64url(k.sk) })).filter((k) => k.gen > 0);
+}
+
+export async function backupIsOn(device: DeviceHandle): Promise<boolean> {
+    return !!(await vaultStore(device).get('backup'));
+}
+
+/** Turn the backup on: returns the code, to show ONCE. */
+export async function turnOnBackup(api: ChatClient, me: string, device: DeviceHandle): Promise<{ code: string; kept: number }> {
+    const cloud = cloudStore();
+    if (!cloud) throw new Error('Backup codes need the Telegram app (Telegram keeps the locked backup).');
+    const code = await makeCode();
+    const salt = await newSalt();
+    const lockKey = await deriveBackupKey(code, salt);
+    const { blob, kept } = await sealBackup(lockKey, salt, await keysWithGen(api, me, device));
+    await cloud.set(BACKUP_KEY, blob);
+    // The lock key (not the code) stays on this device, encrypted, so weekly new keys can be added.
+    await vaultStore(device).set('backup', JSON.stringify({ key: toB64(lockKey), salt: toB64(salt) }));
+    return { code, kept };
+}
+
+/** Re-lock the backup with the newest keys (after a key change), without asking for the code. */
+export async function refreshBackup(api: ChatClient, me: string, device: DeviceHandle): Promise<void> {
+    const raw = await vaultStore(device).get('backup');
+    const cloud = cloudStore();
+    if (!raw || !cloud) return;
+    const { key, salt } = JSON.parse(raw);
+    await cloud.set(BACKUP_KEY, (await sealBackup(fromB64(key), fromB64(salt), await keysWithGen(api, me, device))).blob);
+}
+
+export async function turnOffBackup(device: DeviceHandle): Promise<void> {
+    await cloudStore()?.remove(BACKUP_KEY);
+    await vaultStore(device).set('backup', '');
+}
+
+/**
+ * On a new device: open the backup with the typed code and keep the keys (encrypted on this device)
+ * until this device is in the key log; its first new account key then carries them (older messages).
+ */
+export async function loadBackupWithCode(device: DeviceHandle, code: string): Promise<number> {
+    const cloud = cloudStore();
+    const blob = cloud ? await cloud.get(BACKUP_KEY) : null;
+    if (!blob) throw new Error('No backup was found for this Telegram account.');
+    backupParams(blob);
+    const keys = await openBackup(code, blob);
+    if (!keys.length) throw new Error('The backup has no keys in it.');
+    await vaultStore(device).set('restoreKeys', JSON.stringify(keys));
+    return keys.length;
 }
 
 export const ROTATE_SECONDS = 7 * 86400;
