@@ -250,6 +250,27 @@ export class LockedChat {
         return out;
     }
 
+    /**
+     * For a scam report (item 63): open these rows again and return what the reporter will show
+     * Twinseal: the text, plus the sender's own signature over it. No side effects on this session.
+     * Rows this device can't open are left out (the report then covers only the newest rows it can).
+     */
+    async reveal(rows: ServerLockedRow[]): Promise<{ seq: number; text: string; kind: number; innerSig: string }[]> {
+        await e2eeReady();
+        const out: { seq: number; text: string; kind: number; innerSig: string }[] = [];
+        for (const row of rows) {
+            try {
+                const bytes = fromB64(row.envelope);
+                const p = parseEnvelope(bytes);
+                const acc = this.o.accountKeys.find((k) => p.seals.some((s) => b64url(s.accountPk) === b64url(k.pk)));
+                if (!acc) continue;
+                const o = openMessage(bytes, acc, { network: this.o.net, chatId: this.o.chatId, wallets: [this.o.me, this.o.peer] });
+                out.push({ seq: row.seq, text: o.text, kind: o.kind, innerSig: b64url(o.innerSig) });
+            } catch { /* not readable here */ }
+        }
+        return out;
+    }
+
     /** A signed read receipt: "this device has seen these newest messages". */
     async makeAck(): Promise<{ ack: string; sig: string }> {
         const ack = canonical({ v: 1, chat: this.o.chatId, wallet: this.o.me, device: b64url(this.o.device.signer.signPk), seen: [...this.heads].slice(-8), time: this.now() });

@@ -15,7 +15,7 @@ import {
     MAX_ENTRIES,
 } from '../../app/src/e2ee/keylog';
 import { TonProof, checkTonProofShape, rawAddress, verifyTonProof, hex } from './lib';
-import { ackSignedBytes, outerSignedBytes, parseEnvelope } from '../../app/src/e2ee/envelope';
+import { ackSignedBytes, innerSignedBytes, outerSignedBytes, parseEnvelope, KIND_TEXT } from '../../app/src/e2ee/envelope';
 import { b64url, canonical } from '../../app/src/e2ee/keylog';
 import type { ChainReads } from './chain';
 import { leafKey, leafValue, makeProof, mapRoot } from '../../app/src/e2ee/keyroot';
@@ -392,4 +392,74 @@ export async function checkAck(env: KeysEnv, a: { ack: unknown; sig: unknown; ch
     try { ok = await C.ed25519Verify(fromB64url(a.sig), ackSignedBytes(a.ack), fromB64url(o.device)); } catch { ok = false; }
     if (!ok) throw fail('Read receipt signature is wrong');
     return { device: o.device as string };
+}
+
+// ---------- verifiable scam reports (item 63) ----------
+
+export const REPORT_MAX_MESSAGES = 200;
+export const REPORT_MAX_CHARS = 400_000;
+
+export type ReportRow = { seq: number; from_wallet: string; ciphertext: string; created_at: number };
+export type ReportItem = { seq: number; text: string; kind: number; innerSig: string };
+export type CheckedReportItem = { seq: number; from: string; device: string; counter: number; at: number; text: string };
+
+/**
+ * Check what a reporter shows Twinseal from a locked chat. For every message in the range:
+ *  - it is the stored locked message with that number in THIS chat (the header comes from what the
+ *    server stored, never from the reporter),
+ *  - the text matches the sender device's own signature inside the message,
+ *  - that device was active in the sender's key log when the message arrived.
+ * And the range is closed: every locked message between the first and the last is included.
+ * This proves who wrote the shown messages, not that nothing else was said elsewhere.
+ * `rows` = every locked row of the chat with seq in [min, max], from the database.
+ */
+export async function checkLockedReport(env: KeysEnv, a: { chatId: string; items: unknown; rows: ReportRow[] }): Promise<{ items: CheckedReportItem[]; counterGaps: number }> {
+    const fail = (m: string) => Object.assign(new Error(m), { status: 400, code: 'report-bad' });
+    if (!Array.isArray(a.items) || a.items.length < 1 || a.items.length > REPORT_MAX_MESSAGES) throw fail(`A report holds 1 to ${REPORT_MAX_MESSAGES} messages`);
+    let chars = 0;
+    const items: ReportItem[] = a.items.map((x: any) => {
+        if (!x || !Number.isSafeInteger(x.seq) || typeof x.text !== 'string' || x.kind !== KIND_TEXT || typeof x.innerSig !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(x.innerSig)) throw fail('Bad report');
+        chars += x.text.length;
+        return { seq: x.seq, text: x.text, kind: x.kind, innerSig: x.innerSig };
+    });
+    if (chars > REPORT_MAX_CHARS) throw fail('Report is too long. Report fewer messages.');
+    items.sort((x, y) => x.seq - y.seq);
+    for (let i = 1; i < items.length; i++) if (items[i].seq === items[i - 1].seq) throw fail('Bad report');
+    const lo = items[0].seq, hi = items[items.length - 1].seq;
+    const rows = a.rows.filter((r) => r.seq >= lo && r.seq <= hi).sort((x, y) => x.seq - y.seq);
+    if (rows.length !== items.length || rows.some((r, i) => r.seq !== items[i].seq)) {
+        throw fail('The report leaves out locked messages in the middle. Report a whole stretch of the chat.');
+    }
+    const logs = new Map<string, { entries: StoredEntry[] }>();
+    const out: CheckedReportItem[] = [];
+    const lastCounter = new Map<string, number>();
+    const states = new Map<string, LogState>();
+    let counterGaps = 0;
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i], it = items[i];
+        let p;
+        try { p = parseEnvelope(fromB64url(row.ciphertext)); } catch { throw fail(`Message ${row.seq} is damaged`); }
+        const h = p.header;
+        if (h.chatId !== a.chatId || h.network !== net(env) || h.from !== row.from_wallet) throw fail(`Message ${row.seq} does not belong here`);
+        let ok = false;
+        try { ok = await C.ed25519Verify(fromB64url(it.innerSig), innerSignedBytes(p.headerBytes, it.kind, it.text), h.senderDevice); } catch { ok = false; }
+        if (!ok) throw fail(`Message ${row.seq}: the text does not match what the sender signed`);
+        // the device must have been active in the sender's key log at the time the message arrived
+        if (!logs.has(row.from_wallet)) {
+            const { rows: lr } = await loadLog(env, row.from_wallet);
+            logs.set(row.from_wallet, { entries: lr.map((r) => ({ entry: r.entry, auth: JSON.parse(r.auth), at: r.at, hash: r.hash })) });
+        }
+        const upTo = logs.get(row.from_wallet)!.entries.filter((e) => e.at <= row.created_at);
+        const memoKey = `${row.from_wallet}:${upTo.length}`;
+        if (!states.has(memoKey)) states.set(memoKey, await replayLog(net(env), row.from_wallet, upTo, C, trustStored));
+        const state = states.get(memoKey)!;
+        const device = b64url(h.senderDevice);
+        const d = state.devices.get(device);
+        if (!d || d.removed || d.expires <= row.created_at) throw fail(`Message ${row.seq} came from a device that was not active then`);
+        const prev = lastCounter.get(device);
+        if (prev !== undefined && h.counter !== prev + 1) counterGaps++;
+        lastCounter.set(device, h.counter);
+        out.push({ seq: row.seq, from: row.from_wallet, device, counter: h.counter, at: row.created_at, text: it.text });
+    }
+    return { items: out, counterGaps };
 }

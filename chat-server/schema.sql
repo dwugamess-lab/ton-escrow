@@ -292,3 +292,12 @@ CREATE TABLE IF NOT EXISTS key_roots (
   count  INTEGER NOT NULL,
   map    TEXT NOT NULL
 );
+
+-- Item 63: what a reporter showed from a LOCKED chat, after every message was checked against its
+-- sender's own signature (JSON). Deleted with its report (at most REPORT_HOLD_DAYS).
+CREATE TABLE IF NOT EXISTS report_messages (
+  report_id  TEXT PRIMARY KEY,
+  chat_id    TEXT NOT NULL,
+  data       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);

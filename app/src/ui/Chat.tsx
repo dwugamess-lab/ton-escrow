@@ -500,10 +500,17 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
             setNote(what === 'block' ? 'Blocked. They can no longer write to you.' : 'Unblocked.');
         } catch (e) { setNote(chatErrorText(e)); }
     };
+    const [showMsgs, setShowMsgs] = useState(false);
     const report = async () => {
         if (!id) return;
-        try { await chatApi().report(id, reason.trim()); setReporting(false); setReason(''); setNote('Thanks. We received your report. If they asked you to pay or sign outside the app, block them.'); }
-        catch (e) { setNote(chatErrorText(e)); }
+        try {
+            // Locked chat (item 63): only if the reporter agreed, the newest messages go along with
+            // their senders' signatures, so Twinseal can check who wrote them. Nothing else can read them.
+            const items = locked.active && showMsgs && chat ? await locked.reportItems(chat.messages) : undefined;
+            await chatApi().report(id, reason.trim(), items && items.length ? items : undefined);
+            setReporting(false); setReason(''); setShowMsgs(false);
+            setNote('Thanks. We received your report. If they asked you to pay or sign outside the app, block them.');
+        } catch (e) { setNote(chatErrorText(e)); }
     };
     const copyLink = () => { if (id && BOT_USERNAME) navigator.clipboard?.writeText(chatLink(BOT_USERNAME, id)).then(() => setNote('Chat link copied. Only you and the other person can open it.')).catch(() => {}); setMenu(false); };
 
@@ -693,6 +700,12 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                         <div className="small muted2">Tell us what happened, for example "asked me to pay outside the app". Reporting does not block them; use Block for that.</div>
                         <label className="sr" htmlFor="reason">What happened</label>
                         <textarea id="reason" className="chatin" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+                        {locked.active && (
+                            <label className="checkrow small">
+                                <input type="checkbox" checked={showMsgs} onChange={(e) => setShowMsgs(e.target.checked)} />
+                                <span><b>Show Twinseal the messages of this chat.</b> This chat is locked, so we can't read it unless you share it. Your phone sends the newest messages (up to 200) with each writer's signature, so we can check who really wrote them. This will be shown to Twinseal.</span>
+                            </label>
+                        )}
                         <div className="row"><button className="ghost" onClick={() => setReporting(false)}>Cancel</button><button className="btn" onClick={report}>Send report</button></div>
                     </div>
                 </div>

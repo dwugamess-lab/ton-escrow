@@ -322,3 +322,7 @@ header { justify-content: space-between; margin-bottom: 8px; }
 .devmain { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .devrow .ghost { flex: none; width: auto; min-width: 0; padding: 8px 14px; margin: 0; }
 .devmain b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Report: share locked messages (item 63) */
+.checkrow { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; line-height: 1.4; }
+.checkrow input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }

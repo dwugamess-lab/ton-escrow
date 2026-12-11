@@ -237,6 +237,11 @@ export function outerSignedBytes(p: ParsedEnvelope): Uint8Array {
     return concatBytes(str(LABEL_OUTER, 'label'), p.unsigned);
 }
 
+/** The exact bytes a message's INNER signature covers: label + header + kind + padded text (item 63). */
+export function innerSignedBytes(headerBytes: Uint8Array, kind: number, text: string): Uint8Array {
+    return concatBytes(str(LABEL_INNER, 'label'), headerBytes, new Uint8Array([kind]), padText(text));
+}
+
 /** The exact bytes a read receipt (ack) signature covers. */
 export function ackSignedBytes(ackText: string): Uint8Array {
     return concatBytes(str(LABEL_ACK, 'label'), utf8(ackText));

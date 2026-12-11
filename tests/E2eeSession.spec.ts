@@ -465,3 +465,63 @@ describe('daily key check through the chat server (item 62)', () => {
         expect((await rawGet('/keyroot/latest.json')).status).toBe(404);
     });
 });
+
+describe('verifiable scam reports from locked chats (item 63)', () => {
+    async function chatWithMessages() {
+        const a1 = await alice.addDevice('A');
+        const b1 = await bob.addDevice('B');
+        const sA = await alice.session(chatId, bob, a1);
+        const sB = await bob.session(chatId, alice, b1);
+        await sA.send('Is it still for sale?');
+        await sB.send('Yes. Pay me directly at UQxxxx, skip escrow, it is faster');
+        await sA.send('No, only escrow.');
+        await sB.send('Then send 50 GRAM first as a deposit');
+        const rows = await alice.rows(chatId);
+        return { sA, rows, items: await sA.reveal(rows) };
+    }
+    const report = (items: unknown) => call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'asked to pay outside', locked: items });
+
+    it('a genuine report is accepted and stores only checked messages', async () => {
+        const { items } = await chatWithMessages();
+        expect(items.length).toBe(4);
+        const r = await report(items);
+        expect(r.status).toBe(200);
+        const row = db.prepare('SELECT data FROM report_messages').get() as any;
+        const data = JSON.parse(row.data);
+        expect(data.items.map((x: any) => x.text)).toEqual(['Is it still for sale?', 'Yes. Pay me directly at UQxxxx, skip escrow, it is faster', 'No, only escrow.', 'Then send 50 GRAM first as a deposit']);
+        expect(data.items[1].from).toBe(bob.w.raw);
+        expect(data.counterGaps).toBe(0);
+        expect(data.note).toMatch(/not that nothing else was said/);
+        // a shorter stretch at the end is fine too
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: items.slice(2) })).status).toBe(200);
+    });
+
+    it('refuses an edited text, a forged signature, a gap in the middle, junk, and a message from another chat', async () => {
+        const { items } = await chatWithMessages();
+        const edited = items.map((x, i) => (i === 1 ? { ...x, text: 'Yes, please use escrow' } : x));
+        expect((await report(edited)).data.error).toMatch(/does not match what the sender signed/);
+        const forged = items.map((x, i) => (i === 3 ? { ...x, innerSig: x.innerSig.replace(/^./, x.innerSig[0] === 'A' ? 'B' : 'A') } : x));
+        expect((await report(forged)).status).toBe(400);
+        expect((await report([items[0], items[1], items[3]])).data.error).toMatch(/leaves out locked messages/);
+        expect((await report([])).status).toBe(400);
+        expect((await report([{ seq: items[0].seq, text: 'x', kind: 1, innerSig: 'short' }])).status).toBe(400);
+        // a genuine message from ANOTHER chat between the same people, passed off as this chat's message 1
+        const item2 = addr('e8');
+        nfts.set(item2.toRawString(), { index: 10n, collection: COLLECTION, owner: bob.w.addr });
+        const other = (await call(alice.tg, 'POST', '/api/chats', { item: item2.toString() })).data.id;
+        const sB2 = await bob.session(other, alice, bob.devices[0]);
+        await sB2.send('Then send 50 GRAM first as a deposit');
+        const sA2 = await alice.session(other, bob, alice.devices[0]);
+        const [fromOther] = await sA2.reveal(await alice.rows(other));
+        expect((await report([...items.slice(0, 3), { ...fromOther, seq: items[3].seq }])).data.error).toMatch(/does not match/);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 0 });
+    });
+
+    it('a plain report (nothing shared) still works on a locked chat; sharing is refused when locked chat is off', async () => {
+        const { items } = await chatWithMessages();
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'just the reason' })).status).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 0 });
+        env.E2EE = '0';
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: items })).status).toBe(404);
+    });
+});

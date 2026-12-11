@@ -223,8 +223,29 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
 
     // Locked chat is used for sending when this device is ready (and always once the chat is locked).
     const active = state.phase === 'ready';
+    /**
+     * For a report (item 63): the newest locked messages of this chat (up to 200) with their senders'
+     * signatures, as one unbroken stretch (stops at the first one this device can't open).
+     */
+    const reportItems = useCallback(async (messages: ChatMessage[]) => {
+        const s = session.current;
+        if (!s) return [];
+        const rows = messages.filter((m) => m.locked && m.envelope).slice(-200);
+        const got = await s.reveal(rows.map((m) => ({ id: m.id, seq: m.seq, mine: m.mine, envelope: m.envelope!, at: m.at })));
+        const bySeq = new Map(got.map((g) => [g.seq, g]));
+        const out: typeof got = [];
+        let chars = 0;
+        for (let i = rows.length - 1; i >= 0; i--) {
+            const g = bySeq.get(rows[i].seq);
+            if (!g || chars + g.text.length > 350_000) break;
+            chars += g.text.length;
+            out.unshift(g);
+        }
+        return out;
+    }, []);
+
     const reload = useCallback(() => start(false).catch((e) => setState({ phase: 'stopped', text: stopText(e) })), [start]);
-    return { state, active, send, show, setup, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, reload, device: () => dev.current, me: chat?.me ?? '' };
+    return { state, active, send, show, reportItems, setup, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, reload, device: () => dev.current, me: chat?.me ?? '' };
 }
 
 function stopText(e: unknown): string {

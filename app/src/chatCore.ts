@@ -149,7 +149,8 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         send: (id: string, text: string) => call<{ id: string; seq: number; at: number; hasLink: boolean; hasAddress?: boolean }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { text }),
         block: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/block`, {}),
         unblock: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/unblock`, {}),
-        report: (id: string, reason: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/report`, { reason }),
+        report: (id: string, reason: string, locked?: { seq: number; text: string; kind: number; innerSig: string }[]) =>
+            call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/report`, locked ? { reason, locked } : { reason }),
         listingAlerts: () => call<ListingAlerts>('GET', '/api/listing-alerts'),
         setListingAlerts: (b: { on: false } | { on: true; every: number; kinds: AlertKind[]; maxPrice: string | null }) =>
             call<ListingAlerts>('POST', '/api/listing-alerts', b),

@@ -15,7 +15,7 @@ import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
 import { visitsDaily, visitsNow, ownerId } from './visits';
-import { keyRoutes, checkLockedSend, checkAck, e2eeOn, makeDailyRoot, rootFile } from './keys';
+import { keyRoutes, checkLockedSend, checkAck, checkLockedReport, e2eeOn, makeDailyRoot, rootFile, REPORT_MAX_MESSAGES } from './keys';
 
 export interface D1Stmt {
     bind(...args: unknown[]): D1Stmt;
@@ -82,6 +82,7 @@ export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Prom
     // A report holds its chat at most REPORT_HOLD_DAYS (default 180), so reporting can't keep a chat forever
     // (security review, 11 Dec 2026). The owner handles a report sooner by deleting its row in the D1 console.
     await env.DB.prepare('DELETE FROM reports WHERE created_at < ?').bind(t - num(env.REPORT_HOLD_DAYS, 180) * DAY).run();
+    await env.DB.prepare('DELETE FROM report_messages WHERE created_at < ? OR report_id NOT IN (SELECT id FROM reports)').bind(t - num(env.REPORT_HOLD_DAYS, 180) * DAY).run();
     const old = `SELECT id FROM chats WHERE last_at < ?1 AND id NOT IN (SELECT chat_id FROM reports)`;
     const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${old})`).bind(cutoff).first<{ n: number }>();
     const gone = `SELECT tg_id FROM users WHERE (wallet IS NULL AND created_at < ?1)
@@ -131,6 +132,7 @@ const VERIFY_PAGE = 500;   // messages checked per history-check request
 const FREE_DECRYPTS = 2;    // a load that decrypts more than this counts in full against LIMITS.decrypt (the usual refresh: 0 to 2)
 const PROOF_TTL = 900;
 const MAX_BODY = 16_000;
+const MAX_REPORT_BODY = 520_000; // a locked-chat report carries up to 200 messages (item 63)
 // Small fixed limits for actions that only write a row (they could otherwise burn the free plan's daily writes).
 const LIMITS = {
     payload: { n: 10, per: PROOF_TTL },  // wallet sign-in codes per Telegram account per 15 minutes
@@ -200,11 +202,11 @@ const json = (env: Env, req: Request, data: unknown, status = 200) =>
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...cors(env, req) },
     });
 
-async function body(req: Request): Promise<any> {
+async function body(req: Request, max = MAX_BODY): Promise<any> {
     // Refuse big bodies before reading them, when the size is announced.
-    if (Number(req.headers.get('Content-Length') || 0) > MAX_BODY) throw new HttpError(413, 'Request is too large');
+    if (Number(req.headers.get('Content-Length') || 0) > max) throw new HttpError(413, 'Request is too large');
     const text = await req.text();
-    if (text.length > MAX_BODY) throw new HttpError(413, 'Request is too large');
+    if (text.length > max) throw new HttpError(413, 'Request is too large');
     try { return JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'Bad request'); }
 }
 
@@ -1071,18 +1073,38 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 env.DB.prepare('DELETE FROM tg_blocks WHERE blocker = ?1 AND (wallet = ?2 OR blocked_tg IN (SELECT tg_id FROM users WHERE wallet = ?2))').bind(w, o),
             ]);
         } else if (act === 'report') {
-            const { reason } = await body(req);
+            const { reason, locked } = await body(req, MAX_REPORT_BODY);
             const t = now();
+            // Locked chat (item 63): the reporter shows the messages themselves; each one is checked
+            // against its sender's own signature before anything is stored. No master key exists.
+            let lockedData: string | null = null;
+            if (locked !== undefined) {
+                if (!e2eeOn(env)) throw new HttpError(404, 'Not found');
+                const seqs = Array.isArray(locked) ? locked.map((x: any) => x?.seq).filter((x: unknown) => Number.isSafeInteger(x)) as number[] : [];
+                if (!seqs.length || seqs.length > REPORT_MAX_MESSAGES) throw new HttpError(400, `A report holds 1 to ${REPORT_MAX_MESSAGES} messages`);
+                const { results } = await env.DB.prepare(`SELECT seq, from_wallet, ciphertext, created_at FROM messages WHERE chat_id = ? AND iv = 'e2ee' AND seq BETWEEN ? AND ? ORDER BY seq`)
+                    .bind(id, Math.min(...seqs), Math.max(...seqs)).all();
+                try {
+                    const checked = await checkLockedReport(env, { chatId: id, items: locked, rows: results as any[] });
+                    lockedData = JSON.stringify({ v: 1, ...checked, note: 'Each message was checked against its sender\'s signature. This proves who wrote them, not that nothing else was said.' });
+                } catch (e: any) {
+                    throw new HttpError(e?.status ?? 400, e?.message ?? 'Bad report', e?.code);
+                }
+            }
             const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > ?').bind(w, t - DAY).first<{ n: number }>();
             if ((recent?.n ?? 0) >= 20) throw new HttpError(429, 'Too many reports today');
             // One report per chat per person per day is enough; a repeat is accepted but not stored again.
+            const reportId = newId();
             const r = await env.DB.prepare(
                 `INSERT INTO reports (id, chat_id, reporter, reason, created_at) SELECT ?1, ?2, ?3, ?4, ?5
                  WHERE NOT EXISTS (SELECT 1 FROM reports WHERE chat_id = ?2 AND reporter = ?3 AND created_at > ?5 - ${DAY})`,
-            ).bind(newId(), id, w, cleanText(String(reason ?? '')).slice(0, 500), t).run();
+            ).bind(reportId, id, w, cleanText(String(reason ?? '')).slice(0, 500), t).run();
+            if (r.meta.changes && lockedData) {
+                await env.DB.prepare('INSERT INTO report_messages (report_id, chat_id, data, created_at) VALUES (?, ?, ?, ?)').bind(reportId, id, lockedData, t).run();
+            }
             const owner = String(env.REPORTS_TO || '').trim();
             if (r.meta.changes && /^\d+$/.test(owner) && env.BOT_TOKEN) {
-                later(ctx, botSay(env, Number(owner), `A Twinseal deal chat was reported (chat ${id}). Read the report in the Cloudflare D1 console (table reports). The chat is kept until the report row is deleted.`));
+                later(ctx, botSay(env, Number(owner), `A Twinseal deal chat was reported (chat ${id}). Read the report in the Cloudflare D1 console (table reports${lockedData ? '; the signed messages are in table report_messages' : ''}). The chat is kept until the report row is deleted.`));
             }
         }
         return { ok: true };
