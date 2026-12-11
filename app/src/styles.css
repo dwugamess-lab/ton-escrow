@@ -291,7 +291,10 @@ header { justify-content: space-between; margin-bottom: 8px; }
 .row > .row { min-width: 0; flex: 1 1 auto; justify-content: flex-start; }
 .row > .row ~ b, .row > .row ~ .pill { flex: none; margin-left: auto; }
 .trade > .row:first-child { flex-wrap: wrap; row-gap: 4px; }
-/* Market: a long name gets the full width and the price moves to its own line on the right. */
-.lcard.long { flex-wrap: wrap; row-gap: 2px; }
-.lcard.long > .grow { flex-basis: calc(100% - 76px); }
-.lcard.long > b { flex-basis: 100%; text-align: right; }
+/* Market: the card sizes itself by the name alone (the line under it doesn't count); when the name and
+   price don't fit side by side, the price moves to its own line on the right. */
+.lcard { flex-wrap: wrap; row-gap: 2px; }
+.lcard > .grow { flex: 1 1 auto; max-width: calc(100% - 52px); } .lcard > .pic + .grow { max-width: calc(100% - 76px); }
+.lcard > .grow > .lname { display: block; }
+.lcard > b { flex: none; margin-left: auto; }
+.lsub { display: block; contain: inline-size; }
