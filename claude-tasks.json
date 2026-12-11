@@ -262,6 +262,20 @@
       "test": "App build passes; the note shows in Sell step 1 (when gifts are enabled) and under the Gifts filter",
       "done": true,
       "note": "Dec 11 (SGT): GiftWalletNote in app/src/ui/common.tsx, used in Sell step 1 (HAS_GIFTS) and Market (Gifts chip). tsc and mainnet build pass; npm test 216/216 (no logic change)."
+    },
+    {
+      "id": 37,
+      "task": "Telegram gifts, batch 2 (owner approved 11 Dec 2026): add the next gift collections by Getgems 30-day volume with a floor under 500 GRAM, with the same 6 on-chain checks as item 31. A collection that fails any check, or has a new item code, is held back and reported, not added",
+      "test": "Every new address has its check recorded in docs/GIFT_COLLECTIONS.md; tests/GiftCollections.spec.ts passes; npm test passes; app build passes",
+      "done": true,
+      "note": "Dec 11 (SGT): 36 collections added (Getgems ranks 27-66), all with known v1/v2 item code, no owner, no royalty, no editor, first transaction from the gift deployer. Held back: Mirage Lamps (its first transaction was a plain transfer from another wallet before Telegram deployed it). Skipped: Intelligence Cups (floor 1.2K), NOT Wise: Items (not a gift). App list and chat-server COLLECTIONS updated (56 gift collections now). npm test passes; mainnet build passes."
+    },
+    {
+      "id": 38,
+      "task": "Bigger gift pictures (owner feedback 11 Dec 2026: the picture was only letter-tile size). Item page shows the picture large (about 240px, at most 70% of the screen width); confirm and Sell screens 96px; lists (Market, My trades, Record, Chat, picker) 52-64px. Usernames and numbers keep their letter tile",
+      "test": "App build passes; tsc passes",
+      "done": true,
+      "note": "Dec 11 (SGT): Monogram takes picSize (used only when a gift picture is shown); .mono.pic.hero caps the large picture at 70vw. tsc and mainnet build pass."
     }
   ]
 }
