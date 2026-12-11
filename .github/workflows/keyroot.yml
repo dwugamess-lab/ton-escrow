@@ -1,0 +1,51 @@
+name: Daily key check (post the locked-chat key root on TON)
+
+# Item 62. The chat server makes one key root a day (03:17 UTC). This job rebuilds that root from the
+# public map file, and only if it matches, posts it on TON from the dedicated publisher wallet (a
+# comment to itself: network fee only, about 0.003-0.01 GRAM a day). Apps read the root straight from
+# the blockchain. It does nothing until the owner adds the secret KEYROOT_MNEMONIC_MAINNET (a NEW
+# wallet used only for this, holding a few GRAM) and locked chat is switched on.
+on:
+  schedule:
+    - cron: '41 4 * * *'
+    - cron: '41 16 * * *'   # second try: GitHub sometimes runs scheduled jobs late or skips them
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keyroot
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check setup
+        id: check
+        env:
+          HAS_KEY: ${{ secrets.KEYROOT_MNEMONIC_MAINNET != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "Publisher wallet not set up yet (secret KEYROOT_MNEMONIC_MAINNET). Skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.check.outputs.ready == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.check.outputs.ready == 'true'
+        run: npm ci
+      - name: Post today's key root
+        if: steps.check.outputs.ready == 'true'
+        env:
+          NETWORK: mainnet
+          KEYROOT_MNEMONIC: ${{ secrets.KEYROOT_MNEMONIC_MAINNET }}
+          TONCENTER_KEY: ${{ secrets.TONCENTER_KEY_MAINNET }}
+        run: npx tsx scripts/publishKeyRoot.ts

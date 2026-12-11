@@ -33,6 +33,9 @@ CHAT_PAUSED = "0"
 # New chats only start from a genuine open Twinseal listing (like the app's "Message seller" button).
 # "1" would let anyone message the owner of ANY Telegram username or number who uses chat.
 CHAT_ANY_ITEM = "0"
+# Locked (end-to-end encrypted) chat, items 56-67: stays "0" until the owner's real-phone test passes (item 66).
+# Switching it on is a reviewed change to this file, never a dashboard edit.
+E2EE = "0"
 MAX_NEW_CHATS_PER_DAY = "20"
 MAX_MESSAGES_PER_MINUTE = "15"
 MAX_MESSAGES_PER_DAY = "500"

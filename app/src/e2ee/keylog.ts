@@ -1,0 +1,418 @@
+// End-to-end encrypted deal chat: the key log (item 58, design part 3).
+//
+// Shared by the app and the chat server, so both apply exactly the same rules. It uses no crypto
+// library: the caller passes SHA-256 and Ed25519 verify (WebCrypto on the server and in the app).
+//
+// Each wallet has one key log: a straight chain of entries. Every entry names its sequence number and
+// the hash of the entry before it, so nothing can be inserted, removed or reordered unnoticed, and the
+// server refuses two different entries with the same number (a fork).
+//
+// Entry types:
+//   add      a device joins (its public keys). Signed by an active device of the same wallet, or by
+//            the wallet itself (TON Connect ton_proof whose payload = one-time nonce + this entry's
+//            hash). The very first entry must be a wallet-signed add.
+//   renew    a device's certificate gets a new end time (at most 7 days ahead).
+//   remove   a device is taken out (item 61 adds the on-chain removal on top).
+//   account  a new account key generation: its public key + its secret key sealed to every active
+//            device (so all of the person's devices can read their chats).
+//
+// Entries are canonical JSON (sorted keys, no spaces), so the same entry always hashes the same.
+
+export type Net = 'mainnet' | 'testnet';
+export type DeviceKind = 'phone' | 'desktop';
+
+export type DeviceCard = { signPk: string; boxPk: string; kind: DeviceKind; name: string };
+/**
+ * history (optional): the older account key generations (gen, pk, sk), sealed (crypto_box_seal) to THIS
+ * generation's public key, so a device that joins later can still read older messages (item 61).
+ */
+export type AccountGen = { gen: number; pk: string; seals: { device: string; box: string }[]; history?: string };
+
+export type KeyEntry = {
+    v: 1;
+    net: Net;
+    wallet: string;     // raw address "0:<64 hex>"
+    seq: number;        // 1, 2, 3, ...
+    prev: string;       // hash of entry seq-1 (64 hex), or 64 zeros for seq 1
+    type: 'add' | 'renew' | 'remove' | 'account';
+    time: number;       // writer's clock, seconds (shown only; judging uses server / chain time)
+    device?: DeviceCard; // add
+    target?: string;    // renew, remove: the device's signPk
+    expires?: number;   // add, renew: certificate end, seconds
+    account?: AccountGen; // account
+};
+
+export type TonProofLike = {
+    timestamp: number;
+    domain: { lengthBytes: number; value: string };
+    payload: string;
+    signature: string;
+};
+
+export type KeyAuth =
+    | { by: 'device'; device: string; sig: string }
+    /** stateInit (base64 BOC) from TON Connect, when the wallet gave it: lets other apps find the wallet key offline. */
+    | { by: 'wallet'; proof: TonProofLike; stateInit?: string };
+
+export type CryptoFns = {
+    sha256(b: Uint8Array): Promise<Uint8Array>;
+    ed25519Verify(sig: Uint8Array, msg: Uint8Array, pk: Uint8Array): Promise<boolean>;
+};
+
+export const GENESIS = '0'.repeat(64);
+export const CERT_DAYS = 7;
+export const CERT_SECONDS = CERT_DAYS * 86400;
+export const WALLET_ADD_WAIT = 24 * 3600;
+export const MAX_DEVICES = 8;
+export const MAX_ENTRIES = 1000;
+export const MAX_ENTRY_CHARS = 9000;
+export const MAX_HISTORY_CHARS = 5000; // about 50 older generations (one a week: about a year)
+export const LABEL_ENTRY = 'twinseal-keylog/v1/entry';
+export const LABEL_CANCEL = 'twinseal-keylog/v1/cancel';
+
+export class KeyLogError extends Error {}
+const bad = (m: string) => new KeyLogError(m);
+
+// ---------- encoding ----------
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+export function b64url(b: Uint8Array): string {
+    let out = '';
+    let i = 0;
+    for (; i + 2 < b.length; i += 3) {
+        const n = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2];
+        out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63] + B64[n & 63];
+    }
+    if (i < b.length) {
+        const n = (b[i] << 16) | ((b[i + 1] ?? 0) << 8);
+        out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
+        if (i + 1 < b.length) out += B64[(n >> 6) & 63];
+    }
+    return out;
+}
+
+export function fromB64url(s: string): Uint8Array {
+    if (typeof s !== 'string' || !/^[A-Za-z0-9_-]*$/.test(s) || s.length % 4 === 1) throw bad('bad base64');
+    const out: number[] = [];
+    let bits = 0;
+    let val = 0;
+    for (const ch of s) {
+        val = (val << 6) | B64.indexOf(ch);
+        bits += 6;
+        if (bits >= 8) { bits -= 8; out.push((val >> bits) & 0xff); }
+    }
+    const r = new Uint8Array(out);
+    if (b64url(r) !== s) throw bad('bad base64'); // only one spelling per value
+    return r;
+}
+
+export function toHex(b: Uint8Array): string {
+    return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+const enc = new TextEncoder();
+
+/** Canonical JSON: sorted keys, no spaces, only plain values. */
+export function canonical(v: unknown): string {
+    if (v === null || typeof v === 'boolean') return JSON.stringify(v);
+    if (typeof v === 'number') {
+        if (!Number.isSafeInteger(v)) throw bad('numbers must be whole');
+        return String(v);
+    }
+    if (typeof v === 'string') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
+    if (typeof v === 'object') {
+        const o = v as Record<string, unknown>;
+        return '{' + Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + canonical(o[k])).join(',') + '}';
+    }
+    throw bad('bad value');
+}
+
+function labelled(label: string, msg: Uint8Array): Uint8Array {
+    const l = enc.encode(label);
+    const out = new Uint8Array(2 + l.length + msg.length);
+    out[0] = (l.length >> 8) & 0xff;
+    out[1] = l.length & 0xff;
+    out.set(l, 2);
+    out.set(msg, 2 + l.length);
+    return out;
+}
+
+/** What a device signs to approve an entry (same labelled format as core.signLabelled). */
+export function entrySigMessage(entryText: string): Uint8Array {
+    return labelled(LABEL_ENTRY, enc.encode(entryText));
+}
+
+export function cancelSigMessage(pendingHash: string): Uint8Array {
+    return labelled(LABEL_CANCEL, enc.encode(pendingHash));
+}
+
+export async function entryHash(entryText: string, c: CryptoFns): Promise<string> {
+    return toHex(await c.sha256(enc.encode(entryText)));
+}
+
+/** TON Connect payload for a wallet-signed entry: 32-hex one-time nonce + 64-hex entry hash. */
+export function walletPayload(nonce: string, hash: string): string {
+    if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(hash)) throw bad('bad payload parts');
+    return nonce + hash;
+}
+
+export function splitWalletPayload(payload: string): { nonce: string; hash: string } {
+    if (typeof payload !== 'string' || !/^[0-9a-f]{96}$/.test(payload)) throw bad('bad wallet payload');
+    return { nonce: payload.slice(0, 32), hash: payload.slice(32) };
+}
+
+// ---------- strict parsing ----------
+
+const KEY32 = (s: unknown) => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s);
+const RAW_ADDR = /^-?[0-9]+:[0-9a-f]{64}$/;
+
+function onlyKeys(o: Record<string, unknown>, allowed: string[], what: string) {
+    for (const k of Object.keys(o)) if (!allowed.includes(k)) throw bad(`unexpected field in ${what}`);
+}
+
+export function parseEntry(text: string): KeyEntry {
+    if (typeof text !== 'string' || text.length === 0 || text.length > MAX_ENTRY_CHARS) throw bad('bad entry size');
+    let o: any;
+    try { o = JSON.parse(text); } catch { throw bad('entry is not JSON'); }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw bad('bad entry');
+    if (canonical(o) !== text) throw bad('entry is not canonical');
+    if (o.v !== 1) throw bad('unknown entry version');
+    if (o.net !== 'mainnet' && o.net !== 'testnet') throw bad('bad network');
+    if (typeof o.wallet !== 'string' || !RAW_ADDR.test(o.wallet)) throw bad('bad wallet');
+    if (!Number.isSafeInteger(o.seq) || o.seq < 1 || o.seq > MAX_ENTRIES) throw bad('bad sequence');
+    if (typeof o.prev !== 'string' || !/^[0-9a-f]{64}$/.test(o.prev)) throw bad('bad previous hash');
+    if (!Number.isSafeInteger(o.time) || o.time < 1_600_000_000 || o.time > 4_000_000_000) throw bad('bad time');
+    const base = ['v', 'net', 'wallet', 'seq', 'prev', 'type', 'time'];
+    switch (o.type) {
+        case 'add': {
+            onlyKeys(o, [...base, 'device', 'expires'], 'add');
+            const d = o.device;
+            if (!d || typeof d !== 'object') throw bad('bad device');
+            onlyKeys(d, ['signPk', 'boxPk', 'kind', 'name'], 'device');
+            if (!KEY32(d.signPk) || !KEY32(d.boxPk)) throw bad('bad device keys');
+            if (d.kind !== 'phone' && d.kind !== 'desktop') throw bad('bad device kind');
+            if (typeof d.name !== 'string' || d.name.length < 1 || d.name.length > 40 || /[\u0000-\u001f\u007f]/.test(d.name)) throw bad('bad device name');
+            if (!Number.isSafeInteger(o.expires)) throw bad('bad expiry');
+            break;
+        }
+        case 'renew':
+            onlyKeys(o, [...base, 'target', 'expires'], 'renew');
+            if (!KEY32(o.target)) throw bad('bad target');
+            if (!Number.isSafeInteger(o.expires)) throw bad('bad expiry');
+            break;
+        case 'remove':
+            onlyKeys(o, [...base, 'target'], 'remove');
+            if (!KEY32(o.target)) throw bad('bad target');
+            break;
+        case 'account': {
+            onlyKeys(o, [...base, 'account'], 'account');
+            const a = o.account;
+            if (!a || typeof a !== 'object') throw bad('bad account key');
+            onlyKeys(a, ['gen', 'pk', 'seals', 'history'], 'account');
+            if (a.history !== undefined && (typeof a.history !== 'string' || a.history.length > MAX_HISTORY_CHARS || !/^[A-Za-z0-9_-]+$/.test(a.history))) throw bad('bad key history');
+            if (!Number.isSafeInteger(a.gen) || a.gen < 1) throw bad('bad generation');
+            if (!KEY32(a.pk)) throw bad('bad account key');
+            if (!Array.isArray(a.seals) || a.seals.length < 1 || a.seals.length > MAX_DEVICES) throw bad('bad seals');
+            for (const s of a.seals) {
+                if (!s || typeof s !== 'object') throw bad('bad seal');
+                onlyKeys(s, ['device', 'box'], 'seal');
+                if (!KEY32(s.device) || typeof s.box !== 'string' || !/^[A-Za-z0-9_-]{107}$/.test(s.box)) throw bad('bad seal');
+            }
+            break;
+        }
+        default:
+            throw bad('unknown entry type');
+    }
+    return o as KeyEntry;
+}
+
+export function parseAuth(a: unknown): KeyAuth {
+    if (!a || typeof a !== 'object') throw bad('missing approval');
+    const o = a as any;
+    if (o.by === 'device') {
+        onlyKeys(o, ['by', 'device', 'sig'], 'approval');
+        if (!KEY32(o.device) || typeof o.sig !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(o.sig)) throw bad('bad device approval');
+        return o;
+    }
+    if (o.by === 'wallet') {
+        onlyKeys(o, ['by', 'proof', 'stateInit'], 'approval');
+        if (o.stateInit !== undefined && (typeof o.stateInit !== 'string' || o.stateInit.length > 4000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(o.stateInit))) throw bad('bad wallet approval');
+        const p = o.proof;
+        if (!p || typeof p !== 'object' || typeof p.payload !== 'string' || typeof p.signature !== 'string'
+            || !p.domain || typeof p.domain.value !== 'string' || !Number.isSafeInteger(p.timestamp)) throw bad('bad wallet approval');
+        splitWalletPayload(p.payload);
+        const proof = { timestamp: p.timestamp, domain: { lengthBytes: Number(p.domain.lengthBytes) || 0, value: p.domain.value }, payload: p.payload, signature: p.signature };
+        return o.stateInit ? { by: 'wallet', proof, stateInit: o.stateInit } : { by: 'wallet', proof };
+    }
+    throw bad('bad approval');
+}
+
+// ---------- state ----------
+
+export type DeviceState = { card: DeviceCard; addedSeq: number; addedAt: number; expires: number; removed: boolean; byWallet: boolean };
+
+export type LogState = {
+    net: Net;
+    wallet: string;
+    seq: number;
+    head: string;
+    devices: Map<string, DeviceState>;
+    /** sealedTo: devices that can open this account key. stale: one of them was removed since (item 61):
+     *  nobody should seal new messages to it until a new account key is made. */
+    account: { gen: number; pk: string; seq: number; sealedTo?: string[]; stale?: boolean } | null;
+};
+
+export function emptyState(net: Net, wallet: string): LogState {
+    return { net, wallet, seq: 0, head: GENESIS, devices: new Map(), account: null };
+}
+
+export function activeDevices(s: LogState, at: number): DeviceState[] {
+    return [...s.devices.values()].filter((d) => !d.removed && d.expires > at);
+}
+
+function cloneState(s: LogState): LogState {
+    return { ...s, devices: new Map([...s.devices].map(([k, v]) => [k, { ...v, card: { ...v.card } }])), account: s.account ? { ...s.account, sealedTo: s.account.sealedTo ? [...s.account.sealedTo] : undefined } : null };
+}
+
+export type Approval =
+    | { by: 'device'; device: string; sig: string }
+    /** The wallet's ton_proof was checked by the caller (domain, time, nonce, chain key) and its payload hash equals this entry's hash. */
+    | { by: 'wallet'; verified: true };
+
+/**
+ * Apply one entry to the state, checking everything except the wallet signature itself (the caller
+ * checks that with the wallet's key from the blockchain and passes { by: 'wallet', verified: true }).
+ * `at` = the time this entry is judged at (server receive time, or on-chain time for peers).
+ * Returns the new state; never changes the old one.
+ */
+/**
+ * revoked: device key → time (seconds) it was removed ON-CHAIN by a transaction from the wallet
+ * (item 61). On-chain removal beats the log: the device can't approve anything after that time, and
+ * nothing can renew or re-add it.
+ */
+export async function applyEntry(state: LogState, entryText: string, approval: Approval, at: number, c: CryptoFns,
+    revoked?: Map<string, number>): Promise<{ state: LogState; entry: KeyEntry; hash: string }> {
+    const e = parseEntry(entryText);
+    if (e.net !== state.net) throw bad('wrong network');
+    if (e.wallet !== state.wallet) throw bad('wrong wallet');
+    if (e.seq !== state.seq + 1) throw bad(e.seq <= state.seq ? 'this step was already taken (fork refused)' : 'a step is missing');
+    if (e.prev !== state.head) throw bad('wrong previous hash');
+    const hash = await entryHash(entryText, c);
+    const s = cloneState(state);
+    const active = activeDevices(state, at);
+
+    if (e.seq === 1 && !(e.type === 'add' && approval.by === 'wallet')) throw bad('the first step must be a wallet-approved device');
+
+    // Who approved it?
+    let byDevice: string | null = null;
+    if (approval.by === 'device') {
+        const signer = state.devices.get(approval.device);
+        if (!signer || signer.removed || signer.expires <= at) throw bad('approving device is not active');
+        const rv = revoked?.get(approval.device);
+        if (rv !== undefined && rv <= at) throw bad('approving device was removed on the blockchain');
+        let ok = false;
+        try { ok = await c.ed25519Verify(fromB64url(approval.sig), entrySigMessage(entryText), fromB64url(approval.device)); } catch { ok = false; }
+        if (!ok) throw bad('device signature is wrong');
+        byDevice = approval.device;
+    } else if (approval.by !== 'wallet' || approval.verified !== true) {
+        throw bad('missing approval');
+    }
+
+    switch (e.type) {
+        case 'add': {
+            const d = e.device!;
+            if (state.devices.has(d.signPk)) throw bad('this device key was used before');
+            if (revoked?.has(d.signPk) && revoked.get(d.signPk)! <= at) throw bad('this device key was removed on the blockchain');
+            if (active.length >= MAX_DEVICES) throw bad('too many devices');
+            if (e.expires! <= at || e.expires! > at + CERT_SECONDS + 300) throw bad('bad certificate end');
+            s.devices.set(d.signPk, { card: d, addedSeq: e.seq, addedAt: at, expires: e.expires!, removed: false, byWallet: approval.by === 'wallet' });
+            break;
+        }
+        case 'renew': {
+            const t = s.devices.get(e.target!);
+            if (!t || t.removed) throw bad('device is not in this log');
+            if (t.expires <= at && approval.by !== 'wallet') throw bad('an expired device needs the wallet to come back');
+            if (revoked?.has(e.target!) && revoked.get(e.target!)! <= at) throw bad('this device was removed on the blockchain');
+            if (e.expires! <= t.expires || e.expires! > at + CERT_SECONDS + 300) throw bad('bad certificate end');
+            t.expires = e.expires!;
+            break;
+        }
+        case 'remove': {
+            const t = s.devices.get(e.target!);
+            if (!t || t.removed) throw bad('device is not in this log');
+            t.removed = true;
+            if (s.account?.sealedTo?.includes(e.target!)) s.account.stale = true;
+            break;
+        }
+        case 'account': {
+            if (!byDevice) throw bad('a new account key must come from one of your devices');
+            const a = e.account!;
+            if (a.gen !== (state.account?.gen ?? 0) + 1) throw bad('wrong account key generation');
+            const want = new Set(activeDevices(s, at).filter((d) => !(revoked?.has(d.card.signPk) && revoked.get(d.card.signPk)! <= at)).map((d) => d.card.signPk));
+            const got = new Set(a.seals.map((x) => x.device));
+            if (got.size !== a.seals.length || want.size !== got.size || [...want].some((k) => !got.has(k))) {
+                throw bad('the account key must be sealed to every active device, and only to them');
+            }
+            s.account = { gen: a.gen, pk: a.pk, seq: e.seq, sealedTo: a.seals.map((x) => x.device), stale: false };
+            break;
+        }
+    }
+    s.seq = e.seq;
+    s.head = hash;
+    return { state: s, entry: e, hash };
+}
+
+export type StoredEntry = { entry: string; auth: KeyAuth; at: number; hash: string };
+
+/**
+ * Replay a whole log. `walletOk(entry, hash)` must say whether a wallet approval is valid (the server
+ * trusts what it checked when the entry arrived; peers check the proofs themselves, item 59).
+ */
+export async function replayLog(net: Net, wallet: string, entries: StoredEntry[], c: CryptoFns,
+    walletOk: (e: StoredEntry) => Promise<boolean>, revoked?: Map<string, number>): Promise<LogState> {
+    let s = emptyState(net, wallet);
+    for (const se of entries) {
+        let approval: Approval;
+        if (se.auth.by === 'device') approval = se.auth;
+        else {
+            if (!(await walletOk(se))) throw bad(`wallet approval of step ${s.seq + 1} is not valid`);
+            approval = { by: 'wallet', verified: true };
+        }
+        const r = await applyEntry(s, se.entry, approval, se.at, c, revoked);
+        if (r.hash !== se.hash) throw bad(`step ${r.entry.seq} hash does not match`);
+        s = r.state;
+    }
+    // Removed on-chain = removed, whatever the log says.
+    if (revoked) for (const k of revoked.keys()) {
+        const d = s.devices.get(k);
+        if (d) d.removed = true;
+        if (s.account?.sealedTo?.includes(k)) s.account.stale = true;
+    }
+    return s;
+}
+
+/** The 6-digit code both screens show when a new device asks to join: same keys, same code. */
+export async function pairCode(card: { signPk: string; boxPk: string }, c: CryptoFns = webCryptoFns()): Promise<string> {
+    const h = await c.sha256(new TextEncoder().encode(`twinseal-pair/v1|${card.signPk}|${card.boxPk}`));
+    const n = ((h[0] << 24) >>> 0) + (h[1] << 16) + (h[2] << 8) + h[3];
+    return String(n % 1_000_000).padStart(6, '0');
+}
+
+/** WebCrypto versions of the two functions (browsers, Cloudflare Workers, Node 20+). */
+export function webCryptoFns(subtle: SubtleCrypto = globalThis.crypto.subtle): CryptoFns {
+    const ab = (u: Uint8Array) => u.slice().buffer as ArrayBuffer;
+    return {
+        sha256: async (b) => new Uint8Array(await subtle.digest('SHA-256', ab(b))),
+        ed25519Verify: async (sig, msg, pk) => {
+            if (sig.length !== 64 || pk.length !== 32) return false;
+            try {
+                const key = await subtle.importKey('raw', ab(pk), { name: 'Ed25519' }, false, ['verify']);
+                return await subtle.verify({ name: 'Ed25519' }, key, ab(sig), ab(msg));
+            } catch {
+                return false;
+            }
+        },
+    };
+}

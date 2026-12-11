@@ -1,0 +1,175 @@
+// Locked chat: the Devices sheet (item 61). Lists this person's devices, approves a new device with a
+// 6-digit code (instant, no wallet), stops a device that was approved with the wallet only and is still
+// waiting its 24 hours, and removes a device with a small transaction from the person's own wallet.
+import { useCallback, useEffect, useState } from 'react';
+import { ChatClient, chatErrorText } from '../chatCore';
+import type { LockedView } from './Locked';
+import type { DeviceRow, JoinRow } from '../e2ee/client';
+import { BACKUP_WARNING } from '../e2ee/texts';
+
+export type Overview = { devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash: string; name: string; readyAt: number } | null; canRemove: boolean };
+export type Backup = { on: boolean | null; available?: boolean; code?: string };
+export type Confirm = { kind: 'approve'; join: JoinRow } | { kind: 'remove'; device: DeviceRow } | null;
+
+const day = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const kindWord = (k: 'phone' | 'desktop') => (k === 'desktop' ? 'Computer' : 'Phone');
+
+export function DevicesSheet({ v, api, sendTx, onClose }: {
+    v: LockedView; api: () => ChatClient; onClose: () => void;
+    /** Asks TON Connect to send one small transaction from the person's own wallet. */
+    sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>;
+}) {
+    const [o, setO] = useState<Overview | null>(null);
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [confirm, setConfirm] = useState<Confirm>(null);
+    const [hidden, setHidden] = useState<Set<string>>(new Set());
+    const [backup, setBackup] = useState<Backup>({ on: null });
+
+    const load = useCallback(async () => {
+        const device = v.device();
+        if (!device || !v.me) return;
+        const c = await import('../e2ee/client');
+        setO(await c.devicesOverview(api(), v.me, device));
+        const on = await c.backupIsOn(device);
+        setBackup((b) => ({ ...b, on, available: !!c.cloudStore() }));
+    }, [v.me]);
+
+    useEffect(() => {
+        load().catch((e) => setError(chatErrorText(e)));
+        const t = setInterval(() => { load().catch(() => { /* keep the last list */ }); }, 8000);
+        return () => clearInterval(t);
+    }, [load]);
+
+    const run = async (f: () => Promise<void>, ok?: () => void) => {
+        setBusy(true); setError('');
+        try { await f(); ok?.(); setConfirm(null); await load(); v.reload(); } catch (e) {
+            setError(e instanceof Error && /closed|reject|cancel/i.test(e.message) ? 'The wallet did not send anything. Nothing changed.' : chatErrorText(e));
+        } finally { setBusy(false); }
+    };
+
+    const approve = (j: JoinRow) => run(async () => {
+        const c = await import('../e2ee/client');
+        await c.approveJoin(api(), v.me, v.device()!, j.card);
+    });
+    const remove = (d: DeviceRow) => run(async () => {
+        const c = await import('../e2ee/client');
+        await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx);
+    });
+    const stopWaiting = (hash: string) => run(async () => {
+        const c = await import('../e2ee/client');
+        await c.stopWaitingDevice(api(), v.device()!, hash);
+    });
+
+    const backupOn = () => run(async () => {
+        const c = await import('../e2ee/client');
+        const r = await c.turnOnBackup(api(), v.me, v.device()!);
+        setBackup({ on: true, available: true, code: r.code });
+    });
+    const backupOff = () => run(async () => {
+        const c = await import('../e2ee/client');
+        await c.turnOffBackup(v.device()!);
+        setBackup({ on: false, available: true });
+    });
+    return <DevicesView o={o} error={error} busy={busy} confirm={confirm} setConfirm={setConfirm} hidden={hidden}
+        onDecline={(k) => setHidden((h) => new Set(h).add(k))} onApprove={approve} onRemove={remove} onStop={stopWaiting} onClose={onClose}
+        backup={backup} onBackupOn={backupOn} onBackupOff={backupOff} onCodeSaved={() => setBackup((b) => ({ ...b, code: undefined }))} />;
+}
+
+/** The sheet itself, without loading (also used by the screenshot check). */
+export function DevicesView({ o, error, busy, confirm, setConfirm, hidden, onDecline, onApprove, onRemove, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved }: {
+    o: Overview | null; error: string; busy: boolean; confirm: Confirm; setConfirm: (c: Confirm) => void; hidden: Set<string>;
+    onDecline: (signPk: string) => void; onApprove: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onStop: (hash: string) => void; onClose: () => void;
+    backup: Backup; onBackupOn: () => void; onBackupOff: () => void; onCodeSaved: () => void;
+}) {
+    if (backup.code) {
+        return (
+            <div className="modal" role="dialog" aria-modal="true" aria-label="Your backup code">
+                <div className="sheet">
+                    <div className="grab" />
+                    <h2 className="h2">Your backup code</h2>
+                    <div className="backupcode" aria-label={'Backup code ' + backup.code.split('').join(' ')}>{backup.code}</div>
+                    <div className="lockcard warncard small" role="note"><b>{BACKUP_WARNING}</b></div>
+                    <div className="small">Write it down on paper and keep it safe. It is shown only now. With it, your wallet and a new device, you can read older locked messages if you lose all your devices. Anyone who has it AND your Telegram account AND your wallet could do the same.</div>
+                    <div className="row"><button className="btn" onClick={onCodeSaved}>I wrote it down</button></div>
+                </div>
+            </div>
+        );
+    }
+    const joins = (o?.joins ?? []).filter((j) => !hidden.has(j.card.signPk));
+    const now = Date.now() / 1000;
+    return (
+        <div className="modal" role="dialog" aria-modal="true" aria-label="Devices" onClick={onClose}>
+            <div className="sheet" onClick={(e) => e.stopPropagation()}>
+                <div className="grab" />
+                <h2 className="h2">Devices</h2>
+                <div className="small muted2">These devices can read your locked chats. Other people see when this list changes.</div>
+                {!o && !error && <div className="small muted">Loading…</div>}
+
+                {!confirm && <>
+                {o?.waiting && (
+                    <div className="lockcard warncard small" role="alert">
+                        <b>"{o.waiting.name}" was approved with your wallet only.</b>
+                        <div>{o.waiting.readyAt > now ? `It can join in about ${Math.max(1, Math.ceil((o.waiting.readyAt - now) / 3600))} hours.` : 'It can join now.'} If this wasn't you, stop it.</div>
+                        <div><button className="btn" disabled={busy} onClick={() => onStop(o.waiting!.hash)}>Stop it</button></div>
+                    </div>
+                )}
+
+                {joins.map((j) => (
+                    <div key={j.card.signPk} className="lockcard small">
+                        <b>{kindWord(j.card.kind)} "{j.card.name}" wants to join</b>
+                        <div>Code <span className="paircode inline">{j.code.slice(0, 3)} {j.code.slice(3)}</span></div>
+                        <div className="row left"><button className="btn" disabled={busy} onClick={() => setConfirm({ kind: 'approve', join: j })}>Approve</button>
+                            <button className="ghost" disabled={busy} onClick={() => onDecline(j.card.signPk)}>Decline</button></div>
+                    </div>
+                ))}
+
+                {o && (
+                    <ul className="devlist">
+                        {o.devices.map((d) => (
+                            <li key={d.signPk} className="devrow">
+                                <div className="devmain">
+                                    <b className="ellipsis">{d.name}</b>
+                                    <span className="small muted">{kindWord(d.kind)} · added {day(d.addedAt)}{d.thisDevice ? ' · this device' : ''}</span>
+                                </div>
+                                {!d.thisDevice && o.canRemove && <button className="ghost small" disabled={busy} onClick={() => setConfirm({ kind: 'remove', device: d })}>Remove</button>}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {o && !o.canRemove && o.devices.length > 1 && <div className="small muted2">Removing devices isn't switched on yet.</div>}
+                {o && backup.on !== null && backup.available && (
+                    <div className="lockcard small">
+                        <b>Backup code {backup.on ? 'is on' : '(optional, off)'}</b>
+                        <div>{backup.on
+                            ? 'Telegram keeps a locked copy of your chat keys. Only your backup code opens it.'
+                            : 'If you lose ALL your devices, a backup code lets a new one read older locked messages. Without it, older messages stay unreadable (new ones still work).'}</div>
+                        <div>{backup.on
+                            ? <button className="ghost" disabled={busy} onClick={onBackupOff}>Turn off and delete the backup</button>
+                            : <button className="ghost" disabled={busy} onClick={onBackupOn}>{busy ? 'Making it (a few seconds)…' : 'Make a backup code'}</button>}</div>
+                    </div>
+                )}
+
+                </>}
+                {confirm?.kind === 'approve' && (
+                    <div className="lockcard small" role="alertdialog" aria-label="Check the code">
+                        <b>Does the new device show {confirm.join.code.slice(0, 3)} {confirm.join.code.slice(3)}?</b>
+                        <div>Only approve a device you are holding right now. It will be able to read your locked chats.</div>
+                        <div className="row left"><button className="btn" disabled={busy} onClick={() => onApprove(confirm.join)}>{busy ? 'Approving…' : 'Yes, same code'}</button>
+                            <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>No</button></div>
+                    </div>
+                )}
+                {confirm?.kind === 'remove' && (
+                    <div className="lockcard small" role="alertdialog" aria-label="Remove device">
+                        <b>Remove "{confirm.device.name}"?</b>
+                        <div>Your wallet sends 0.01 GRAM plus a small network fee to Twinseal's removal address. That record on the blockchain is what makes the removal stick, even if our server were hacked. It's public, like every transaction. The removed device can't read new locked messages.</div>
+                        <div className="row left"><button className="btn" disabled={busy} onClick={() => onRemove(confirm.device)}>{busy ? 'Waiting for your wallet…' : 'Remove'}</button>
+                            <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button></div>
+                    </div>
+                )}
+                {error && <div className="warnc small" role="alert">{error}</div>}
+                <div className="row"><button className="ghost" onClick={onClose}>Close</button></div>
+            </div>
+        </div>
+    );
+}

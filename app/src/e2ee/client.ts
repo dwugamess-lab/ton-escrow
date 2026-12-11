@@ -1,0 +1,400 @@
+// Locked chat glue for the app (item 60): builds the real device storage, the chat-server transport,
+// and the steps that put this device into the person's key log. Only loaded when VITE_E2EE is "1".
+
+import { CHAIN_ID, E2EE_REVOKE, E2EE_ROOT, NETWORK } from '../config';
+import { rootChecker } from './rootcheck';
+import { LegacyItem, openLegacy } from './legacy';
+import { BackupKey, backupParams, deriveBackupKey, makeCode, newSalt, openBackup, sealBackup } from './backup';
+import { REVOKE_GRAM, revokePayloadBoc } from './revoke';
+import type { ChatClient } from '../chatCore';
+import { e2eeReady, fromB64, newAccountKey, toB64, utf8 } from './core';
+import {
+    DeviceHandle, KeystoreEnv, LoadResult, idbKeyDb, loadDevice, localMarkerStore, restorePhoneKey, startNewDevice, tgMarkerStore,
+} from './keystore';
+import {
+    CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, b64url, canonical, entryHash, entrySigMessage, pairCode, walletPayload, webCryptoFns,
+} from './keylog';
+import { MAINNET_PROVIDERS, PeerEnv, Pin, TESTNET_PROVIDERS, checkPeerLog } from './peer';
+import { DeviceStore, LockedChat, Transport, accountKeysFor } from './session';
+import { Address } from '@ton/core';
+
+export const C = webCryptoFns();
+/** Where device-removal transactions go (owner sets VITE_E2EE_REVOKE; empty = removal off). */
+export const REVOKE_ADDRESS = E2EE_REVOKE;
+const tg = () => (window as any).Telegram?.WebApp;
+
+export function keystoreEnv(): KeystoreEnv {
+    const t = tg();
+    const ds = t?.DeviceStorage && (!t.isVersionAtLeast || t.isVersionAtLeast('9.0')) ? t.DeviceStorage : null;
+    return {
+        ctx: { network: NETWORK, origin: window.location.origin },
+        tg: t ?? null,
+        subtle: globalThis.crypto?.subtle ?? null,
+        db: typeof indexedDB === 'undefined' ? null : idbKeyDb(),
+        marker: ds ? tgMarkerStore(ds) : localMarkerStore(window.localStorage),
+    };
+}
+
+export const loadThisDevice = (create: boolean): Promise<LoadResult> => loadDevice(keystoreEnv(), { create });
+export const restoreThisDevice = () => restorePhoneKey(keystoreEnv());
+export const replaceThisDevice = () => startNewDevice(keystoreEnv());
+
+/** Small store on this device whose values are encrypted with the device's vault key. */
+export function vaultStore(device: DeviceHandle): DeviceStore {
+    const env = keystoreEnv();
+    const prefix = `e2ee_v_${NETWORK}_`;
+    return {
+        get: async (k) => {
+            const raw = await env.marker.get(prefix + k);
+            if (!raw) return null;
+            try { return new TextDecoder().decode(await device.vault.open(fromB64(raw))); } catch { return null; }
+        },
+        set: async (k, v) => { await env.marker.set(prefix + k, toB64(await device.vault.seal(utf8(v)))); },
+    };
+}
+
+export function peerEnv(): PeerEnv {
+    return {
+        crypto: C, domain: window.location.hostname, fetch: (u, i) => fetch(u, i),
+        providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS, keyCache: new Map(),
+        revokeAddress: REVOKE_ADDRESS || undefined,
+    };
+}
+
+export const rawOf = (a: string) => Address.parse(a).toRawString();
+
+export function transport(api: ChatClient): Transport {
+    return {
+        keyLog: async (wallet) => { const r = await api.keyLog(wallet); return { entries: r.entries as StoredEntry[], head: r.head, seq: r.seq }; },
+        send: async (chatId, envelope) => api.sendLocked(chatId, envelope),
+        ack: async (chatId, ack, sig) => { await api.ack(chatId, ack, sig); },
+        wait: async (chatId) => { await api.wait(chatId); },
+    };
+}
+
+/** My own key log, checked on this device exactly like someone else's (pinned too). */
+export async function myCheckedLog(api: ChatClient, me: string, device: DeviceHandle): Promise<{ state: LogState; entries: StoredEntry[] }> {
+    const r = await api.keyLog(me);
+    const store = vaultStore(device);
+    const pinRaw = await store.get(`mypin:${me}`);
+    const pin: Pin | null = pinRaw ? JSON.parse(pinRaw) : null;
+    const res = await checkPeerLog(peerEnv(), NETWORK, me, r.entries as StoredEntry[], pin, Math.floor(Date.now() / 1000));
+    await store.set(`mypin:${me}`, JSON.stringify(res.pin));
+    return { state: res.state, entries: r.entries as StoredEntry[] };
+}
+
+export type WalletProof = { proof: { timestamp: number; domain: { lengthBytes: number; value: string }; payload: string; signature: string }; stateInit?: string };
+
+/**
+ * Put this device into the key log.
+ *  - First device of this wallet: approved by the wallet (walletProof asks TON Connect for a ton_proof
+ *    with the given payload), then this device makes the first account key.
+ *  - Otherwise: the wallet approves, and the server makes it wait 24 h (item 61 adds "approve from
+ *    your other device", which is instant).
+ */
+export async function addThisDevice(api: ChatClient, me: string, device: DeviceHandle, name: string,
+    walletProof: (payload: string) => Promise<WalletProof>): Promise<{ pending: boolean; readyAt?: number }> {
+    await e2eeReady();
+    const r = await api.keyLog(me);
+    const now = Math.floor(Date.now() / 1000);
+    const myPk = b64url(device.signer.signPk);
+    // Already in the log but its 7-day certificate ran out: the wallet renews it (item 61).
+    const known = r.entries.length ? (await myCheckedLog(api, me, device)).state.devices.get(myPk) : undefined;
+    if (known?.removed) throw new Error('This device was removed. Set it up as a new device.');
+    const entry = known
+        ? canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'renew', time: now, target: myPk, expires: now + CERT_SECONDS })
+        : canonical({
+            v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'add', time: now,
+            device: { signPk: myPk, boxPk: b64url(device.boxPk), kind: device.kind, name: name.slice(0, 40) },
+            expires: now + CERT_SECONDS,
+        });
+    const { nonce } = await api.keyNonce();
+    const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
+    const res = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    if (res.pending) return { pending: true, readyAt: res.readyAt };
+    if (!known) await newAccountGeneration(api, me, device);
+    else await maintain(api, me, device); // a new account key if the device set changed meanwhile
+    return { pending: false };
+}
+
+/**
+ * A new account key, sealed to every active device, signed by this device. Older generations this
+ * device can open go along, sealed to the new key, so devices added later can read older messages.
+ * Used after a device is added or removed and every 7 days (item 61).
+ */
+export async function newAccountGeneration(api: ChatClient, me: string, device: DeviceHandle): Promise<void> {
+    const s = await e2eeReady();
+    const { state, entries } = await myCheckedLog(api, me, device);
+    const acc = newAccountKey();
+    const now = Math.floor(Date.now() / 1000);
+    const seals = activeDevices(state, now).map((d) => ({ device: d.card.signPk, box: b64url(s.crypto_box_seal(acc.sk, fromB64(d.card.boxPk))) }));
+    const older = await accountKeysFor(entries, device);
+    // Keys brought back from a backup code on this new device (item 65) go along too.
+    const restored: BackupKey[] = JSON.parse((await vaultStore(device).get('restoreKeys')) || '[]');
+    const gens = entries.map((se) => JSON.parse(se.entry)).filter((e) => e.type === 'account').map((e) => e.account.gen as number);
+    const pkToGen = new Map(entries.map((se) => JSON.parse(se.entry)).filter((e) => e.type === 'account').map((e) => [e.account.pk as string, e.account.gen as number]));
+    let hist = older.map((k, i) => ({ gen: pkToGen.get(b64url(k.pk)) ?? (gens.length - i), pk: b64url(k.pk), sk: b64url(k.sk) }));
+    for (const r of restored) if (!hist.some((h) => h.pk === r.pk)) hist.push(r);
+    hist.sort((a, b) => b.gen - a.gen);
+    let history: string | undefined;
+    while (hist.length) {
+        history = b64url(s.crypto_box_seal(utf8(JSON.stringify(hist)), acc.pk));
+        if (history.length <= MAX_HISTORY_CHARS) break;
+        hist = hist.slice(0, -1); // drop the oldest until it fits (about a year of weekly keys)
+        history = undefined;
+    }
+    const entry = canonical({
+        v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'account', time: now,
+        account: { gen: (state.account?.gen ?? 0) + 1, pk: b64url(acc.pk), seals, ...(history ? { history } : {}) },
+    });
+    const sig = await device.signer.signRaw(entrySigMessage(entry));
+    await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
+    s.memzero(acc.sk);
+    if (restored.length) await vaultStore(device).set('restoreKeys', '[]');
+    await refreshBackup(api, me, device).catch(() => null); // keep the backup (if on) up to date
+}
+
+// ---------- old messages (item 64) ----------
+
+/** Open my locked copy of this chat's old messages (sealed to one of my account keys). */
+export async function openOlderMessages(api: ChatClient, chatId: string, me: string, device: DeviceHandle): Promise<{ label: string; items: LegacyItem[] } | null> {
+    const s = await e2eeReady();
+    const r = await api.legacy(chatId);
+    if (!r.section) return null;
+    const { entries } = await myCheckedLog(api, me, device);
+    const acc = (await accountKeysFor(entries, device)).find((k) => b64url(k.pk) === r.section!.accountPk);
+    if (!acc) throw new Error("This device doesn't have the key for the older messages. Open them on the device you used when they were moved, or restore with your backup code.");
+    const items = await openLegacy(crypto.subtle, (sk, pk) => s.crypto_scalarmult(sk, pk), acc, fromB64(r.section.blob), chatId);
+    return { label: r.label, items };
+}
+
+// ---------- optional backup code (item 65) ----------
+
+const BACKUP_KEY = `e2ee_backup_${NETWORK}`;
+type Cloud = { get(k: string): Promise<string | null>; set(k: string, v: string): Promise<void>; remove(k: string): Promise<void> };
+/** Telegram CloudStorage (kept by Telegram for this bot and this Telegram account), or null outside Telegram. */
+export function cloudStore(): Cloud | null {
+    const cs = tg()?.CloudStorage;
+    if (!cs || (tg()?.isVersionAtLeast && !tg().isVersionAtLeast('6.9'))) return null;
+    const p = <T,>(f: (cb: (err: unknown, v: T) => void) => void) => new Promise<T>((res, rej) => f((err, v) => (err ? rej(new Error(String(err))) : res(v))));
+    return {
+        get: (k) => p<string>((cb) => cs.getItem(k, cb)).then((v) => v || null),
+        set: (k, v) => p<boolean>((cb) => cs.setItem(k, v, cb)).then(() => undefined),
+        remove: (k) => p<boolean>((cb) => cs.removeItem(k, cb)).then(() => undefined),
+    };
+}
+
+/** Every account key this device holds, with its generation number (newest first). */
+async function keysWithGen(api: ChatClient, me: string, device: DeviceHandle): Promise<BackupKey[]> {
+    const { entries } = await myCheckedLog(api, me, device);
+    const pkToGen = new Map(entries.map((se) => JSON.parse(se.entry)).filter((e) => e.type === 'account').map((e) => [e.account.pk as string, e.account.gen as number]));
+    return (await accountKeysFor(entries, device)).map((k) => ({ gen: pkToGen.get(b64url(k.pk)) ?? 0, pk: b64url(k.pk), sk: b64url(k.sk) })).filter((k) => k.gen > 0);
+}
+
+export async function backupIsOn(device: DeviceHandle): Promise<boolean> {
+    return !!(await vaultStore(device).get('backup'));
+}
+
+/** Turn the backup on: returns the code, to show ONCE. */
+export async function turnOnBackup(api: ChatClient, me: string, device: DeviceHandle): Promise<{ code: string; kept: number }> {
+    const cloud = cloudStore();
+    if (!cloud) throw new Error('Backup codes need the Telegram app (Telegram keeps the locked backup).');
+    const code = await makeCode();
+    const salt = await newSalt();
+    const lockKey = await deriveBackupKey(code, salt);
+    const { blob, kept } = await sealBackup(lockKey, salt, await keysWithGen(api, me, device));
+    await cloud.set(BACKUP_KEY, blob);
+    // The lock key (not the code) stays on this device, encrypted, so weekly new keys can be added.
+    await vaultStore(device).set('backup', JSON.stringify({ key: toB64(lockKey), salt: toB64(salt) }));
+    return { code, kept };
+}
+
+/** Re-lock the backup with the newest keys (after a key change), without asking for the code. */
+export async function refreshBackup(api: ChatClient, me: string, device: DeviceHandle): Promise<void> {
+    const raw = await vaultStore(device).get('backup');
+    const cloud = cloudStore();
+    if (!raw || !cloud) return;
+    const { key, salt } = JSON.parse(raw);
+    await cloud.set(BACKUP_KEY, (await sealBackup(fromB64(key), fromB64(salt), await keysWithGen(api, me, device))).blob);
+}
+
+export async function turnOffBackup(device: DeviceHandle): Promise<void> {
+    await cloudStore()?.remove(BACKUP_KEY);
+    await vaultStore(device).set('backup', '');
+}
+
+/**
+ * On a new device: open the backup with the typed code and keep the keys (encrypted on this device)
+ * until this device is in the key log; its first new account key then carries them (older messages).
+ */
+export async function loadBackupWithCode(device: DeviceHandle, code: string): Promise<number> {
+    const cloud = cloudStore();
+    const blob = cloud ? await cloud.get(BACKUP_KEY) : null;
+    if (!blob) throw new Error('No backup was found for this Telegram account.');
+    backupParams(blob);
+    const keys = await openBackup(code, blob);
+    if (!keys.length) throw new Error('The backup has no keys in it.');
+    await vaultStore(device).set('restoreKeys', JSON.stringify(keys));
+    return keys.length;
+}
+
+export const ROTATE_SECONDS = 7 * 86400;
+export const RENEW_BEFORE = 3 * 86400;
+
+/**
+ * Housekeeping when locked chat opens: renew this device's 7-day certificate when it ends within 3
+ * days (building on the newest head), and make a new account key when the current one is 7 days old
+ * or the set of devices changed since it was made.
+ */
+export async function maintain(api: ChatClient, me: string, device: DeviceHandle): Promise<{ renewed: boolean; rotated: boolean }> {
+    await e2eeReady();
+    let { state, entries } = await myCheckedLog(api, me, device);
+    const now = Math.floor(Date.now() / 1000);
+    const mine = state.devices.get(b64url(device.signer.signPk));
+    let renewed = false;
+    if (mine && !mine.removed && mine.expires > now && mine.expires - now < RENEW_BEFORE) {
+        const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'renew', time: now, target: b64url(device.signer.signPk), expires: now + CERT_SECONDS });
+        const sig = await device.signer.signRaw(entrySigMessage(entry));
+        await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
+        renewed = true;
+        ({ state, entries } = await myCheckedLog(api, me, device));
+    }
+    const accEntry = [...entries].reverse().find((se) => JSON.parse(se.entry).type === 'account');
+    const active = new Set(activeDevices(state, now).map((d) => d.card.signPk));
+    const sealed = new Set<string>(accEntry ? JSON.parse(accEntry.entry).account.seals.map((x: any) => x.device) : []);
+    const changed = active.size !== sealed.size || [...active].some((k) => !sealed.has(k));
+    const old = !accEntry || now - accEntry.at >= ROTATE_SECONDS;
+    let rotated = false;
+    if (mine && !mine.removed && (changed || old)) { await newAccountGeneration(api, me, device); rotated = true; }
+    return { renewed, rotated };
+}
+
+/** This (new) device asks to join; an existing device approves it after comparing the code. */
+export async function askToJoin(api: ChatClient, device: DeviceHandle, name: string): Promise<string> {
+    const card = { signPk: b64url(device.signer.signPk), boxPk: b64url(device.boxPk), kind: device.kind, name: name.slice(0, 40) };
+    await api.keyRequest(card);
+    return pairCode(card);
+}
+
+/** An existing device approves a join request (instant: no 24 h wait, it's signed by a device). */
+export async function approveJoin(api: ChatClient, me: string, device: DeviceHandle, card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }): Promise<void> {
+    const { state } = await myCheckedLog(api, me, device);
+    const now = Math.floor(Date.now() / 1000);
+    const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'add', time: now, device: card, expires: now + CERT_SECONDS });
+    const sig = await device.signer.signRaw(entrySigMessage(entry));
+    await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
+    await newAccountGeneration(api, me, device);
+}
+
+/** Stop a device that was approved with the wallet only and is still waiting its 24 hours. */
+export async function stopWaitingDevice(api: ChatClient, device: DeviceHandle, pendingHash: string): Promise<void> {
+    const { cancelSigMessage } = await import('./keylog');
+    const sig = await device.signer.signRaw(cancelSigMessage(pendingHash));
+    await api.keyCancel(b64url(device.signer.signPk), b64url(sig));
+}
+
+/**
+ * Remove a device: first the on-chain transaction from the person's own wallet (sendTx asks TON
+ * Connect; the person pays about 0.01 GRAM plus network fee), then the log step, then a new account key
+ * so the removed device can't read anything new.
+ */
+export async function removeDevice(api: ChatClient, me: string, device: DeviceHandle, target: string,
+    sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
+    if (!REVOKE_ADDRESS) throw new Error('Removing devices is not switched on yet.');
+    await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
+    const { state } = await myCheckedLog(api, me, device);
+    if (target !== b64url(device.signer.signPk)) {
+        const now = Math.floor(Date.now() / 1000);
+        const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'remove', time: now, target });
+        const sig = await device.signer.signRaw(entrySigMessage(entry));
+        await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
+        await newAccountGeneration(api, me, device);
+    }
+}
+
+/**
+ * Lost every trusted device and a lost or stolen one is still in the log (it could keep stopping new
+ * devices)? The WALLET removes it: the on-chain transaction (when removal is switched on), then a
+ * wallet-approved remove step. Instant; a new account key follows as soon as one of your devices is active.
+ */
+export async function removeWithWallet(api: ChatClient, me: string, target: string,
+    walletProof: (payload: string) => Promise<WalletProof>, sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
+    if (REVOKE_ADDRESS) await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
+    const r = await api.keyLog(me);
+    const now = Math.floor(Date.now() / 1000);
+    const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'remove', time: now, target });
+    const { nonce } = await api.keyNonce();
+    const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
+    await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+}
+
+/** The devices in my log right now (for the "remove with wallet" list on the waiting card). */
+export async function activeDeviceList(api: ChatClient, me: string): Promise<{ signPk: string; name: string; kind: 'phone' | 'desktop'; addedAt: number }[]> {
+    const r = await api.keyLog(me);
+    if (!r.entries.length) return [];
+    const res = await checkPeerLog(peerEnv(), NETWORK, me, r.entries as StoredEntry[], null, Math.floor(Date.now() / 1000));
+    return activeDevices(res.state, Math.floor(Date.now() / 1000)).map((d) => ({ signPk: d.card.signPk, name: d.card.name, kind: d.card.kind, addedAt: d.addedAt }));
+}
+
+/** A ready locked-chat session for one chat on this device. */
+export async function openSession(api: ChatClient, chatId: string, me: string, peer: string, device: DeviceHandle): Promise<LockedChat> {
+    const mine = await myCheckedLog(api, me, device);
+    return new LockedChat({
+        net: NETWORK, chatId, me, peer, device,
+        myLog: async () => (await myCheckedLog(api, me, device)).state,
+        accountKeys: await accountKeysFor(mine.entries, device),
+        transport: transport(api), peerEnv: peerEnv(), store: vaultStore(device),
+        root: E2EE_ROOT ? rootChecker({
+            c: C, net: NETWORK, fetch: (u, i) => fetch(u, i), providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS,
+            publisher: E2EE_ROOT, store: vaultStore(device), proof: async (w, n) => (await api.keyProof(w, n)).proof,
+        }) : undefined,
+    });
+}
+
+/** Is this device an active member of my key log with an account key it can open? */
+export function deviceStatus(state: LogState, device: DeviceHandle): 'active' | 'expired' | 'removed' | 'absent' | 'no-account' {
+    const d = state.devices.get(b64url(device.signer.signPk));
+    if (!d) return 'absent';
+    if (d.removed) return 'removed';
+    if (d.expires <= Math.floor(Date.now() / 1000)) return 'expired';
+    if (!state.account) return 'no-account';
+    return 'active';
+}
+
+export type DeviceRow = { signPk: string; name: string; kind: 'phone' | 'desktop'; addedAt: number; expires: number; thisDevice: boolean; byWallet: boolean };
+export type JoinRow = { card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }; at: number; code: string };
+
+/** Everything the Devices sheet shows: active devices, join requests (with codes), a waiting wallet-only device. */
+export async function devicesOverview(api: ChatClient, me: string, device: DeviceHandle): Promise<{
+    devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash: string; name: string; readyAt: number } | null; canRemove: boolean;
+}> {
+    const { state } = await myCheckedLog(api, me, device);
+    const now = Math.floor(Date.now() / 1000);
+    const mine = b64url(device.signer.signPk);
+    const devices = activeDevices(state, now).map((d) => ({
+        signPk: d.card.signPk, name: d.card.name, kind: d.card.kind, addedAt: d.addedAt, expires: d.expires, thisDevice: d.card.signPk === mine, byWallet: d.byWallet,
+    })).sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || a.addedAt - b.addedAt);
+    const known = new Set(state.devices.keys());
+    const reqs = (await api.keyRequests()).requests.filter((r) => !known.has(r.card.signPk));
+    const joins = await Promise.all(reqs.map(async (r) => ({ ...r, code: await pairCode(r.card) })));
+    const log = await api.keyLog(me);
+    let waiting: { hash: string; name: string; readyAt: number } | null = null;
+    if (log.pending && typeof log.pending.entry === 'string') {
+        try {
+            const e = JSON.parse(log.pending.entry);
+            waiting = { hash: String(log.pending.hash), name: String(e.device?.name ?? state.devices.get(e.target)?.card.name ?? 'Device'), readyAt: Number(log.pending.readyAt) };
+        } catch { waiting = null; }
+    }
+    return { devices, joins, waiting, canRemove: !!REVOKE_ADDRESS };
+}
+
+/** Has this device been approved into the log yet? (polled while it waits for the other device) */
+export async function isApproved(api: ChatClient, me: string, device: DeviceHandle): Promise<boolean> {
+    const r = await api.keyLog(me);
+    const pkStr = b64url(device.signer.signPk);
+    if (!r.entries.some((se: StoredEntry) => se.entry.includes(pkStr))) return false;
+    const { state } = await myCheckedLog(api, me, device);
+    return deviceStatus(state, device) === 'active';
+}
+
+export { CHAIN_ID, pairCode };

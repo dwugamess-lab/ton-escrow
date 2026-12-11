@@ -1,0 +1,646 @@
+// Item 60 (12 Dec 2026): locked messages end to end. Two people, two devices each, talking through the
+// REAL chat server code (in-memory SQLite), with the other side's keys checked by the app itself.
+// Fake keys and tokens only.
+import { readFileSync } from 'node:fs';
+import { createHmac, createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { Address } from '@ton/core';
+import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
+import { createServer, Env, D1, D1Stmt } from '../chat-server/src/server';
+import { makeDailyRoot } from '../chat-server/src/keys';
+import { convertLegacy } from '../chat-server/src/server';
+import { LEGACY_LABEL, openLegacy } from '../app/src/e2ee/legacy';
+import { leafKey, mapRoot, verifyProof, checkLogAgainstRoot } from '../app/src/e2ee/keyroot';
+import { ChainReads, NftInfo } from '../chat-server/src/chain';
+import {
+    AccountKey, DeviceKeys, deriveDeviceKeys, e2eeReady, fromB64, newAccountKey, newDeviceSeed, parseEnvelope, softSigner, toB64,
+} from '../app/src/e2ee/core';
+import { CERT_SECONDS, GENESIS, b64url, canonical, cancelSigMessage, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
+import { MAINNET_PROVIDERS, PeerEnv, noticeText } from '../app/src/e2ee/peer';
+import { DeviceStore, LockedChat, ServerLockedRow, Transport, accountKeysFor } from '../app/src/e2ee/session';
+import type { DeviceHandle } from '../app/src/e2ee/keystore';
+
+function d1(db: DatabaseSync): D1 {
+    const stmt = (sql: string, args: any[] = []): D1Stmt => ({
+        bind: (...a: unknown[]) => stmt(sql, a as any[]),
+        first: async () => (db.prepare(sql).get(...args) as any) ?? null,
+        all: async () => ({ results: db.prepare(sql).all(...args) as any[] }),
+        run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+    });
+    return {
+        prepare: (sql) => stmt(sql),
+        batch: async (stmts) => { db.exec('BEGIN'); try { for (const s of stmts) await s.run(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } },
+    };
+}
+
+const BOT = '123456:FAKE-BOT-TOKEN-FOR-TESTS';
+const DOMAIN = 'twinseal.pages.dev';
+const ORIGIN = 'https://' + DOMAIN;
+const CTX = { network: 'mainnet' as const, origin: ORIGIN };
+const C = webCryptoFns();
+const addr = (b: string) => Address.parseRaw('0:' + b.repeat(32));
+const COLLECTION = addr('22');
+
+function initData(userId: number): string {
+    const f: Record<string, string> = { auth_date: String(Math.floor(Date.now() / 1000)), query_id: 'q' + userId, user: JSON.stringify({ id: userId, first_name: 'U' }) };
+    const check = Object.keys(f).sort().map((k) => `${k}=${f[k]}`).join('\n');
+    const secret = createHmac('sha256', 'WebAppData').update(BOT).digest();
+    return new URLSearchParams({ ...f, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString();
+}
+type W = { addr: Address; raw: string; kp: KeyPair };
+const wallet = (b: string): W => { const kp = keyPairFromSeed(createHash('sha256').update('seed' + b).digest()); const a = addr(b); return { addr: a, raw: a.toRawString(), kp }; };
+function tonProof(w: W, payload: string) {
+    const ts = Math.floor(Date.now() / 1000);
+    const wc = Buffer.alloc(4); wc.writeInt32BE(0);
+    const dl = Buffer.alloc(4); dl.writeUInt32LE(Buffer.byteLength(DOMAIN));
+    const tsb = Buffer.alloc(8); tsb.writeBigUInt64LE(BigInt(ts));
+    const msg = Buffer.concat([Buffer.from('ton-proof-item-v2/'), wc, w.addr.hash, dl, Buffer.from(DOMAIN), tsb, Buffer.from(payload)]);
+    const full = Buffer.concat([Buffer.from([0xff, 0xff]), Buffer.from('ton-connect'), createHash('sha256').update(msg).digest()]);
+    return { timestamp: ts, domain: { lengthBytes: Buffer.byteLength(DOMAIN), value: DOMAIN }, payload, signature: sign(createHash('sha256').update(full).digest(), w.kp.secretKey).toString('base64') };
+}
+
+const pubkeys = new Map<string, string>();
+const nfts = new Map<string, NftInfo>();
+const reads = {
+    nftData: async (a: Address) => nfts.get(a.toRawString()) ?? null,
+    nftAddressByIndex: async (_c: Address, i: bigint) => { for (const [raw, info] of nfts) if (info.index === i) return Address.parseRaw(raw); return null; },
+    codeHash: async () => null, saleState: async () => null, dealState: async () => null,
+    publicKey: async (a: Address) => pubkeys.get(a.toRawString()) ?? null,
+} as unknown as ChainReads;
+const botSent: any[] = [];
+const server = createServer(() => reads, { fetch: async (_u, init) => { botSent.push(JSON.parse(String(init.body))); return new Response('{"ok":true}'); } });
+
+let db: DatabaseSync;
+let env: Env;
+async function call(user: number, method: string, path: string, body?: unknown) {
+    const res = await server.fetch(new Request('https://chat.example' + path, {
+        method, headers: { 'Content-Type': 'application/json', Origin: ORIGIN, 'X-Init-Data': initData(user) }, body: body === undefined ? undefined : JSON.stringify(body),
+    }), env);
+    const data: any = await res.json().catch(() => null);
+    return { status: res.status, data };
+}
+
+/** Public RPC, as the app reads it for wallet keys (toncenter + tonapi agree). */
+const rpcFetch = async (url: string, init?: RequestInit) => {
+    if (url.startsWith(MAINNET_PROVIDERS.toncenter)) {
+        const k = pubkeys.get(JSON.parse(String(init!.body)).address);
+        return Response.json({ ok: true, result: { exit_code: 0, stack: [['num', '0x' + k]] } });
+    }
+    const a = decodeURIComponent(url.split('/accounts/')[1].split('/')[0]);
+    const k = pubkeys.get(a)!;
+    return Response.json({ success: true, exit_code: 0, stack: [{ type: 'num', num: '0x' + k }], decoded: { public_key: k } });
+};
+
+function softDevice(k: DeviceKeys, sodium: any): DeviceHandle {
+    return {
+        kind: 'phone', signer: softSigner(k), boxPk: k.boxPk, createdAt: 0,
+        openSeal: async (s) => sodium.crypto_box_seal_open(s, k.boxPk, k.boxSk),
+        vault: { seal: async (x) => x, open: async (x) => x },
+    };
+}
+function memStore(): DeviceStore & { m: Map<string, string> } {
+    const m = new Map<string, string>();
+    return { m, get: async (k) => m.get(k) ?? null, set: async (k, v) => { m.set(k, v); } };
+}
+
+let sodium: any;
+const pk = (k: Uint8Array) => b64url(k);
+const now = () => Math.floor(Date.now() / 1000);
+
+/** One person: Telegram account + wallet + devices + key log helpers. */
+class Person {
+    devices: DeviceKeys[] = [];
+    account: AccountKey | null = null;
+    gen = 0;
+    constructor(public tg: number, public w: W) {}
+    async log() { return (await call(this.tg, 'GET', '/api/keys/' + this.w.raw)).data; }
+    async state() { const l = await this.log(); return replayLog('mainnet', this.w.raw, l.entries, C, async () => true); }
+    private async step(obj: object, by: DeviceKeys | 'wallet') {
+        const l = await this.log();
+        const text = canonical({ v: 1, net: 'mainnet', wallet: this.w.raw, seq: l.seq + 1, prev: l.head ?? GENESIS, time: now(), ...obj });
+        let auth: any;
+        if (by === 'wallet') {
+            const { data } = await call(this.tg, 'GET', '/api/keys/nonce');
+            auth = { by: 'wallet', proof: tonProof(this.w, walletPayload(data.nonce, await entryHash(text, C))) };
+        } else auth = { by: 'device', device: pk(by.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(text), by.signSk)) };
+        const r = await call(this.tg, 'POST', '/api/keys', { entry: text, auth });
+        expect(r.status).toBe(200);
+        return r.data;
+    }
+    async addDevice(name: string, opts: { history?: boolean; tamper?: boolean; keys?: DeviceKeys } = {}) {
+        const d = opts.keys ?? deriveDeviceKeys(newDeviceSeed(), CTX);
+        const by = this.devices.length ? this.devices[0] : 'wallet';
+        await this.step({ type: 'add', device: { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone', name }, expires: now() + CERT_SECONDS }, by);
+        this.devices.push(d);
+        await this.rotate(opts);
+        return d;
+    }
+    /** history: older account keys go along, sealed to the new key (like client.newAccountGeneration). */
+    async rotate(opts: { history?: boolean; tamper?: boolean } = {}) {
+        const older = opts.history ? await accountKeysFor((await this.log()).entries, softDevice(this.devices[0], sodium)) : [];
+        this.account = newAccountKey();
+        this.gen++;
+        const seals = this.devices.map((d) => ({ device: pk(d.signPk), box: pk(sodium.crypto_box_seal(this.account!.sk, d.boxPk)) }));
+        let hist = older.map((k, i) => ({ gen: this.gen - 1 - i, pk: pk(k.pk), sk: pk(k.sk) }));
+        if (opts.tamper) hist = hist.map((h) => ({ ...h, sk: pk(newAccountKey().sk) }));
+        const history = hist.length ? pk(sodium.crypto_box_seal(new TextEncoder().encode(JSON.stringify(hist)), this.account.pk)) : undefined;
+        await this.step({ type: 'account', account: { gen: this.gen, pk: pk(this.account.pk), seals, ...(history ? { history } : {}) } }, this.devices[0]);
+    }
+    transport(): Transport {
+        return {
+            keyLog: async (wallet) => (await call(this.tg, 'GET', '/api/keys/' + wallet)).data,
+            send: async (chatId, envelope) => {
+                const r = await call(this.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope });
+                if (r.status !== 200) throw new Error(r.data.error);
+                return r.data;
+            },
+            ack: async (chatId, ack, sig) => { const r = await call(this.tg, 'POST', `/api/chats/${chatId}/ack`, { ack, sig }); if (r.status !== 200) throw new Error(r.data.error); },
+            wait: async (chatId) => { await call(this.tg, 'POST', `/api/chats/${chatId}/wait`, {}); },
+        };
+    }
+    async session(chatId: string, peer: Person, dev: DeviceKeys, store = memStore()) {
+        const log = await this.log();
+        const handle = softDevice(dev, sodium);
+        const peerEnv: PeerEnv = { crypto: C, domain: DOMAIN, fetch: rpcFetch as any, providers: MAINNET_PROVIDERS, keyCache: new Map() };
+        return new LockedChat({
+            net: 'mainnet', chatId, me: this.w.raw, peer: peer.w.raw, device: handle,
+            myLog: () => this.state(), accountKeys: await accountKeysFor(log.entries, handle),
+            transport: this.transport(), peerEnv, store,
+        });
+    }
+    async rows(chatId: string): Promise<ServerLockedRow[]> {
+        const r = await call(this.tg, 'GET', `/api/chats/${chatId}`);
+        return r.data.messages.filter((m: any) => m.locked);
+    }
+}
+
+let alice: Person, bob: Person, chatId: string;
+
+beforeAll(async () => {
+    sodium = await e2eeReady();
+});
+
+beforeEach(async () => {
+    db = new DatabaseSync(':memory:');
+    db.exec(readFileSync(__dirname + '/../chat-server/schema.sql', 'utf8'));
+    env = {
+        DB: d1(db), BOT_TOKEN: BOT, MSG_KEY: Buffer.alloc(32, 7).toString('base64'), TON_NETWORK: 'mainnet', FRONTEND_DOMAIN: DOMAIN,
+        FRONTEND_ORIGINS: ORIGIN, REGISTRY: addr('11').toString(), COLLECTIONS: COLLECTION.toString(), CHAT_ANY_ITEM: '1', E2EE: '1',
+        BOT_USERNAME: 'TwinsealBot',
+    };
+    botSent.length = 0;
+    alice = new Person(3001, wallet('a7'));   // buyer
+    bob = new Person(3002, wallet('b7'));     // seller
+    for (const p of [alice, bob]) {
+        pubkeys.set(p.w.raw, p.w.kp.publicKey.toString('hex'));
+        const { data } = await call(p.tg, 'GET', '/api/proof/payload');
+        expect((await call(p.tg, 'POST', '/api/wallet/link', { address: p.w.addr.toString(), proof: tonProof(p.w, data.payload), network: '-239' })).status).toBe(200);
+    }
+    const item = addr('d7');
+    nfts.set(item.toRawString(), { index: 9n, collection: COLLECTION, owner: bob.w.addr });
+    const r = await call(alice.tg, 'POST', '/api/chats', { item: item.toString() });
+    expect(r.status).toBe(200);
+    chatId = r.data.id;
+});
+
+describe('locked messages: first contact (item 60)', () => {
+    it('waits on the sender\'s phone until the seller\'s first device appears, then arrives unchanged', async () => {
+        const a1 = await alice.addDevice('Alice phone');
+        const sa = await alice.session(chatId, bob, a1);
+        const text = 'Hi! Would you take 480 GRAM? 🙂';
+        expect(await sa.send(text)).toEqual({ state: 'waiting' });
+        expect(await sa.waiting()).toEqual([text]);
+        // the server never saw the text; it only told Bob someone is waiting
+        expect(JSON.stringify(db.prepare('SELECT * FROM messages').all())).not.toContain('480');
+        expect(botSent.length).toBe(1);
+        expect((await call(bob.tg, 'GET', `/api/chats/${chatId}`)).data.theyWaitForMe).toBe(true);
+        // Bob sets up locked chat
+        const b1 = await bob.addDevice('Bob phone');
+        expect(await sa.flushWaiting()).toBe(1);
+        expect(await sa.waiting()).toEqual([]);
+        const sb = await bob.session(chatId, alice, b1);
+        const got = await sb.receive(await bob.rows(chatId));
+        expect(got.problems).toEqual([]);
+        expect(got.messages.map((m) => m.text)).toEqual([text]);
+        expect((await call(bob.tg, 'GET', `/api/chats/${chatId}`)).data.theyWaitForMe).toBe(false);
+    });
+});
+
+describe('locked messages: two people, two devices each (item 60)', () => {
+    it('everyone reads everything; the server stores only envelopes', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const a2 = await alice.addDevice('A laptop');
+        const b1 = await bob.addDevice('B phone');
+        const b2 = await bob.addDevice('B tablet');
+        const sA1 = await alice.session(chatId, bob, a1);
+        const sA2 = await alice.session(chatId, bob, a2);
+        const sB1 = await bob.session(chatId, alice, b1);
+        const sB2 = await bob.session(chatId, alice, b2);
+        await sA1.send('Is it still for sale?');
+        await sA2.send('Proposal: 450 GRAM, valid 24h'); // second device, same moment
+        await sB1.send('Yes. Send it via escrow: https://t.me/TwinsealBot');
+        for (const [s, p] of [[sA1, alice], [sA2, alice], [sB1, bob], [sB2, bob]] as const) {
+            const r = await s.receive(await p.rows(chatId));
+            expect(r.problems).toEqual([]);
+            expect(r.missing).toEqual([]);
+            expect(r.messages.map((m) => m.text)).toEqual(['Is it still for sale?', 'Proposal: 450 GRAM, valid 24h', 'Yes. Send it via escrow: https://t.me/TwinsealBot']);
+            expect(r.messages[2].hasLink).toBe(true); // warnings computed on the phone
+        }
+        const stored = JSON.stringify(db.prepare('SELECT ciphertext, iv FROM messages').all());
+        expect(stored).not.toMatch(/sale|Proposal|escrow/);
+        expect((db.prepare('SELECT DISTINCT iv FROM messages').all() as any[]).map((x) => x.iv)).toEqual(['e2ee']);
+        // chat list shows a neutral preview
+        const list = await call(bob.tg, 'GET', '/api/chats');
+        expect(list.data.chats[0].preview).toBe('You: Locked message'); // Bob wrote last
+        expect((await call(alice.tg, 'GET', '/api/chats')).data.chats[0].preview).toBe('Locked message');
+        // the server's tamper check still works on locked rows
+        expect((await call(bob.tg, 'GET', `/api/chats/${chatId}/verify`)).data.ok).toBe(true);
+    });
+
+    it('a new device on the other side shows a "security key changed" notice before the next send', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const sA = await alice.session(chatId, bob, a1);
+        await sA.send('one');
+        await bob.addDevice('B new laptop');
+        await sA.send('two');
+        expect(sA.notices.map((n) => noticeText(n, 'The seller'))).toContain('The seller added a new phone ("B new laptop"). Their security key changed.');
+        expect(sA.notices.some((n) => n.kind === 'account-key-changed')).toBe(true);
+        void b1;
+    });
+});
+
+describe('locked messages: what the server cannot get away with (item 60)', () => {
+    async function ready() {
+        const a1 = await alice.addDevice('A');
+        const b1 = await bob.addDevice('B');
+        return { a1, b1, sA: await alice.session(chatId, bob, a1), sB: await bob.session(chatId, alice, b1) };
+    }
+
+    it('a dropped newest message is detected through the other side\'s signed read receipt', async () => {
+        const { sA, sB } = await ready();
+        await sB.send('first');
+        await sB.send('the one the server hides');
+        await sB.receive(await bob.rows(chatId)); // Bob's device knows both
+        await sB.sendAck();
+        const rows = await alice.rows(chatId);
+        const r = await sA.receive(rows.slice(0, 1)); // server holds back the newest
+        expect(r.messages.map((m) => m.text)).toEqual(['first']);
+        const acks = (await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data.acks;
+        const check = await sA.checkAcks(acks, C);
+        expect(check.bad).toBe(0);
+        expect(check.missing.length).toBe(1);
+        // a forged receipt is not believed
+        const forged = acks.map((a: any) => ({ ...a, sig: a.sig.replace(/^./, a.sig[0] === 'A' ? 'B' : 'A') }));
+        expect((await sA.checkAcks(forged, C)).bad).toBe(1);
+    });
+
+    it('a hidden message also shows as missing when a later message refers to it', async () => {
+        const { sA, sB } = await ready();
+        await sB.send('m1');
+        await sB.send('m2 (hidden)');
+        await sB.receive(await bob.rows(chatId));
+        await sB.send('m3 refers to m2');
+        const rows = await alice.rows(chatId);
+        const r = await sA.receive([rows[0], rows[2]]);
+        expect(r.missing.length).toBe(1);
+    });
+
+    it('a replayed or reordered message is flagged', async () => {
+        const { sA, sB } = await ready();
+        await sB.send('x1');
+        await sB.send('x2');
+        const rows = await alice.rows(chatId);
+        const r1 = await sA.receive([rows[1], rows[0]]);
+        expect(r1.messages[1].flags).toContain('out-of-order');
+        const r2 = await sA.receive([rows[0]]);
+        expect(r2.problems[0].reason).toMatch(/replayed/);
+    });
+
+    it('server refuses: the same envelope twice, plain text in a locked chat, wrong chat, stale keys, junk', async () => {
+        const { a1, sA, sB } = await ready();
+        await sA.send('hello');
+        const env1 = (await bob.rows(chatId))[0].envelope;
+        const again = await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope: env1 });
+        expect(again.status).toBe(400);
+        expect(again.data.code).toBe('locked-replay');
+        const plain = await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { text: 'plain' });
+        expect(plain.data.code).toBe('locked-only');
+        // Bob can't post Alice's envelope as his own
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope: env1 })).data.error).toMatch(/wrong people/);
+        // Bob rotates his account key: an envelope sealed to the old one is refused
+        const stale = await alice.session(chatId, bob, a1);
+        await stale.checkPeer();
+        await bob.rotate();
+        const p = parseEnvelope(fromB64(env1));
+        expect(p.seals.length).toBe(2);
+        await expect((stale as any).sealAndSend('old keys', (stale as any).peerState)).rejects.toThrow(/Security keys changed/);
+        // junk
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope: 'A'.repeat(200) })).status).toBe(400);
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope: toB64(new Uint8Array(9500)) })).status).toBe(400);
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope: toB64(new Uint8Array(20000)) })).status).toBe(413);
+        void sB;
+    });
+
+    it('everything locked is off (404 / refused) when the switch is off', async () => {
+        await ready();
+        env.E2EE = '0';
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope: 'A'.repeat(200) })).data.error).toMatch(/not switched on/);
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/ack`, {})).status).toBe(404);
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/wait`, {})).status).toBe(404);
+        expect((await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data.acks).toBeUndefined();
+        // and normal chat still works exactly as before
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { text: 'plain works' })).status).toBe(200);
+    });
+});
+
+describe('more devices: join requests and older messages (item 61)', () => {
+    it('a new device asks to join, the other device sees it with the same 6-digit code and approves it', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const a2 = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const card = { signPk: pk(a2.signPk), boxPk: pk(a2.boxPk), kind: 'desktop', name: 'A laptop' };
+        const r = await call(alice.tg, 'POST', '/api/keys/request', { card });
+        expect(r.status).toBe(200);
+        const seen = (await call(alice.tg, 'GET', '/api/keys/requests')).data.requests;
+        expect(seen.map((x: any) => x.card)).toEqual([card]);
+        expect(await pairCode(seen[0].card, C)).toBe(await pairCode(card, C));
+        // someone else never sees it
+        expect((await call(bob.tg, 'GET', '/api/keys/requests')).data.requests).toEqual([]);
+        // approved by the phone (device-signed: no 24 h wait), then the request is gone
+        await alice.addDevice('A laptop', { keys: a2 });
+        expect((await call(alice.tg, 'GET', '/api/keys/requests')).data.requests).toEqual([]);
+        const st = await alice.state();
+        expect(st.devices.get(pk(a2.signPk))!.byWallet).toBe(false);
+        void a1;
+    });
+
+    it('join requests: junk is refused and at most 3 wait at once', async () => {
+        const bad = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: 'x', boxPk: 'y', kind: 'phone', name: 'n' } });
+        expect(bad.status).toBe(400);
+        const ctl = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: pk(deriveDeviceKeys(newDeviceSeed(), CTX).signPk), boxPk: pk(deriveDeviceKeys(newDeviceSeed(), CTX).boxPk), kind: 'phone', name: 'bad\u0007name' } });
+        expect(ctl.status).toBe(400);
+        for (let i = 0; i < 5; i++) {
+            const d = deriveDeviceKeys(newDeviceSeed(), CTX);
+            expect((await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone', name: 'P' + i } })).status).toBe(200);
+        }
+        expect((await call(alice.tg, 'GET', '/api/keys/requests')).data.requests.length).toBe(3);
+    });
+
+    it('a device added later can read older messages through the key history', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const sB = await bob.session(chatId, alice, b1);
+        await sB.send('sent before the laptop existed');
+        const a2 = await alice.addDevice('A laptop', { history: true });
+        const sA2 = await alice.session(chatId, bob, a2);
+        const r = await sA2.receive(await alice.rows(chatId));
+        expect(r.problems).toEqual([]);
+        expect(r.messages.map((m) => m.text)).toEqual(['sent before the laptop existed']);
+        void a1;
+    });
+
+    it('a history with key pairs that do not match is ignored (older messages stay unreadable, nothing wrong is shown)', async () => {
+        await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const sB = await bob.session(chatId, alice, b1);
+        await sB.send('old one');
+        const a2 = await alice.addDevice('A laptop', { history: true, tamper: true });
+        const keys = await accountKeysFor((await alice.log()).entries, softDevice(a2, sodium));
+        expect(keys.length).toBe(1); // only the new key, the bad pairs were dropped
+        const sA2 = await alice.session(chatId, bob, a2);
+        const r = await sA2.receive(await alice.rows(chatId));
+        expect(r.messages).toEqual([]);
+        expect(r.problems.length).toBe(1);
+    });
+});
+
+describe('daily key check through the chat server (item 62)', () => {
+    async function rawGet(path: string) {
+        const res = await server.fetch(new Request('https://chat.example' + path), env);
+        return { status: res.status, data: await res.json().catch(() => null), cors: res.headers.get('Access-Control-Allow-Origin') };
+    }
+
+    it('makes one root a day from the newest step of every log, publishes the map, and proves each wallet', async () => {
+        await alice.addDevice('A phone');
+        await bob.addDevice('B phone');
+        const t = now();
+        const r1 = await makeDailyRoot(env, t);
+        expect(r1).toMatchObject({ n: 1, count: 2 });
+        expect(await makeDailyRoot(env, t + 3600)).toBeNull(); // not again within 20 hours
+        const file = await rawGet('/keyroot/latest.json');
+        expect(file.status).toBe(200);
+        expect(file.cors).toBe('*');
+        expect(file.data).toMatchObject({ v: 1, net: 'mainnet', n: 1, count: 2, root: r1!.root });
+        expect(await mapRoot(C, file.data.map)).toBe(r1!.root);  // anyone can rebuild it
+        expect(JSON.stringify(file.data.map)).not.toContain(alice.w.raw); // only hashed wallet positions
+        const root = { net: 'mainnet' as const, n: 1, time: file.data.time, root: r1!.root, count: 2 };
+        for (const p of [alice, bob]) {
+            const pr = await call(alice.tg, 'GET', `/api/keys/proof/${encodeURIComponent(p.w.raw)}?n=1`);
+            expect(pr.status).toBe(200);
+            const log = await p.log();
+            expect(await verifyProof(C, r1!.root, await leafKey(C, 'mainnet', p.w.raw), pr.data.proof)).toBe(`${log.seq}:${log.head}`);
+            await expect(checkLogAgainstRoot(C, 'mainnet', p.w.raw, log.entries, root, pr.data.proof, 'theirs')).resolves.toBeUndefined();
+        }
+        // a day later Alice adds a device: the next root has her new head
+        await alice.addDevice('A laptop');
+        const r2 = await makeDailyRoot(env, t + 21 * 3600);
+        expect(r2!.n).toBe(2);
+        expect(r2!.root).not.toBe(r1!.root);
+        expect((await rawGet('/keyroot/1.json')).data.root).toBe(r1!.root);
+        expect((await call(alice.tg, 'GET', `/api/keys/proof/${encodeURIComponent(alice.w.raw)}?n=99`)).status).toBe(404);
+    });
+
+    it('a stale daily check stops sending; a warning lets it through', async () => {
+        const a1 = await alice.addDevice('A');
+        await bob.addDevice('B');
+        const sA = await alice.session(chatId, bob, a1);
+        (sA as any).o.root = { check: async () => ({ level: 'block', root: null, text: 'The daily security check on the blockchain is more than 3 days old. Sending is paused for safety until it is fresh again.' }) };
+        await expect(sA.send('hello')).rejects.toThrow(/more than 3 days old/);
+        (sA as any).o.root = { check: async () => ({ level: 'warn', root: null, text: 'old' }) };
+        expect((await sA.send('hello')).state).toBe('sent');
+        expect(sA.rootState.level).toBe('warn');
+    });
+
+    it('everything about the daily check is off when the switch is off', async () => {
+        env.E2EE = '0';
+        expect(await makeDailyRoot(env, now())).toBeNull();
+        expect((await rawGet('/keyroot/latest.json')).status).toBe(404);
+    });
+});
+
+describe('verifiable scam reports from locked chats (item 63)', () => {
+    async function chatWithMessages() {
+        const a1 = await alice.addDevice('A');
+        const b1 = await bob.addDevice('B');
+        const sA = await alice.session(chatId, bob, a1);
+        const sB = await bob.session(chatId, alice, b1);
+        await sA.send('Is it still for sale?');
+        await sB.send('Yes. Pay me directly at UQxxxx, skip escrow, it is faster');
+        await sA.send('No, only escrow.');
+        await sB.send('Then send 50 GRAM first as a deposit');
+        const rows = await alice.rows(chatId);
+        return { sA, rows, items: await sA.reveal(rows) };
+    }
+    const report = (items: unknown) => call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'asked to pay outside', locked: items });
+
+    it('a genuine report is accepted and stores only checked messages', async () => {
+        const { items } = await chatWithMessages();
+        expect(items.length).toBe(4);
+        const r = await report(items);
+        expect(r.status).toBe(200);
+        const row = db.prepare('SELECT data FROM report_messages').get() as any;
+        const data = JSON.parse(row.data);
+        expect(data.items.map((x: any) => x.text)).toEqual(['Is it still for sale?', 'Yes. Pay me directly at UQxxxx, skip escrow, it is faster', 'No, only escrow.', 'Then send 50 GRAM first as a deposit']);
+        expect(data.items[1].from).toBe(bob.w.raw);
+        expect(data.counterGaps).toBe(0);
+        expect(data.note).toMatch(/not that nothing else was said/);
+        // a shorter stretch at the end is fine too
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: items.slice(2) })).status).toBe(200);
+    });
+
+    it('refuses an edited text, a forged signature, a gap in the middle, junk, and a message from another chat', async () => {
+        const { items } = await chatWithMessages();
+        const edited = items.map((x, i) => (i === 1 ? { ...x, text: 'Yes, please use escrow' } : x));
+        expect((await report(edited)).data.error).toMatch(/does not match what the sender signed/);
+        const forged = items.map((x, i) => (i === 3 ? { ...x, innerSig: x.innerSig.replace(/^./, x.innerSig[0] === 'A' ? 'B' : 'A') } : x));
+        expect((await report(forged)).status).toBe(400);
+        expect((await report([items[0], items[1], items[3]])).data.error).toMatch(/leaves out locked messages/);
+        expect((await report([])).status).toBe(400);
+        expect((await report([{ seq: items[0].seq, text: 'x', kind: 1, innerSig: 'short' }])).status).toBe(400);
+        // a genuine message from ANOTHER chat between the same people, passed off as this chat's message 1
+        const item2 = addr('e8');
+        nfts.set(item2.toRawString(), { index: 10n, collection: COLLECTION, owner: bob.w.addr });
+        const other = (await call(alice.tg, 'POST', '/api/chats', { item: item2.toString() })).data.id;
+        const sB2 = await bob.session(other, alice, bob.devices[0]);
+        await sB2.send('Then send 50 GRAM first as a deposit');
+        const sA2 = await alice.session(other, bob, alice.devices[0]);
+        const [fromOther] = await sA2.reveal(await alice.rows(other));
+        expect((await report([...items.slice(0, 3), { ...fromOther, seq: items[3].seq }])).data.error).toMatch(/does not match/);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 0 });
+    });
+
+    it('a plain report (nothing shared) still works on a locked chat; sharing is refused when locked chat is off', async () => {
+        const { items } = await chatWithMessages();
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'just the reason' })).status).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 0 });
+        env.E2EE = '0';
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: items })).status).toBe(404);
+    });
+});
+
+describe('old messages from before end-to-end encryption (item 64)', () => {
+    async function plainChat() {
+        for (const [p, t] of [[alice, 'hi, is it for sale?'], [bob, 'yes, 480 GRAM'], [alice, 'deal, see you in escrow']] as const) {
+            expect((await call(p.tg, 'POST', `/api/chats/${chatId}/messages`, { text: t })).status).toBe(200);
+        }
+    }
+
+    it('before the date: a notice with the date, plain chat still works', async () => {
+        const after = now() + 7 * 86400;
+        env.LEGACY_CONVERT_AFTER = String(after);
+        await plainChat();
+        const c = (await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data;
+        expect(c.legacyNotice).toBe(after);
+        expect(c.legacySection).toBe(false);
+        expect(c.messages.map((m: any) => m.text)).toEqual(['hi, is it for sale?', 'yes, 480 GRAM', 'deal, see you in escrow']);
+        expect(await convertLegacy(env, now())).toBe(0); // not before the date
+        const health = await (await server.fetch(new Request('https://chat.example/health'), env)).json() as any;
+        expect(health.legacyChatsLeft).toBe(1);
+    });
+
+    it('after the date: plain sending is refused (410) and old messages move into a labelled section only the person can open', async () => {
+        await plainChat();
+        const a1 = await alice.addDevice('A phone'); // Alice set up locked chat; Bob did not
+        env.LEGACY_CONVERT_AFTER = String(now() - 1);
+        const refused = await call(bob.tg, 'POST', `/api/chats/${chatId}/messages`, { text: 'still there?' });
+        expect(refused.status).toBe(410);
+        expect(refused.data.code).toBe('plain-off');
+        expect(await convertLegacy(env, now())).toBe(1);
+        expect(await convertLegacy(env, now())).toBe(0); // nothing left
+        // the server's readable copy is gone
+        const rows = db.prepare('SELECT iv, ciphertext FROM messages').all() as any[];
+        expect(rows.every((r) => r.iv === 'moved' && r.ciphertext === '')).toBe(true);
+        const c = (await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data;
+        expect(c.messages).toEqual([]);           // never mixed in with the chat
+        expect(c.legacySection).toBe(true);
+        expect(c.legacyNotice).toBeUndefined();
+        expect((await call(bob.tg, 'GET', `/api/chats/${chatId}`)).data.legacySection).toBe(false); // Bob had no keys
+        const r = (await call(alice.tg, 'GET', `/api/chats/${chatId}/legacy`)).data;
+        expect(r.label).toBe(LEGACY_LABEL);
+        expect(r.label).toMatch(/before end-to-end encryption.*server could read these/);
+        const acc = (await accountKeysFor((await alice.log()).entries, softDevice(a1, sodium)))[0];
+        const items = await openLegacy(globalThis.crypto.subtle, (sk, pk) => sodium.crypto_scalarmult(sk, pk), acc, fromB64(r.section.blob), chatId);
+        expect(items.map((x) => x.text)).toEqual(['hi, is it for sale?', 'yes, 480 GRAM', 'deal, see you in escrow']);
+        expect(items[1].from).toBe(bob.w.raw);
+        // someone else's key can't open it, and it is tied to this chat
+        await expect(openLegacy(globalThis.crypto.subtle, (sk, pk) => sodium.crypto_scalarmult(sk, pk), newAccountKey(), fromB64(r.section.blob), chatId)).rejects.toThrow();
+        await expect(openLegacy(globalThis.crypto.subtle, (sk, pk) => sodium.crypto_scalarmult(sk, pk), acc, fromB64(r.section.blob), 'f'.repeat(24))).rejects.toThrow();
+        // the chain check still links through the moved messages; the list shows a neutral preview
+        expect((await call(alice.tg, 'GET', `/api/chats/${chatId}/verify`)).data.ok).toBe(true);
+        expect((await call(alice.tg, 'GET', '/api/chats')).data.chats[0].preview).toBe('Older message');
+    });
+
+    it('once MSG_KEY is gone (LEGACY_DONE), the server never decrypts anything', async () => {
+        await plainChat();
+        env.LEGACY_DONE = '1';
+        env.MSG_KEY = 'not-a-key';
+        const spy = jest.spyOn(globalThis.crypto.subtle, 'decrypt');
+        try {
+            const c = (await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data;
+            expect(c.messages).toEqual([]);
+            expect((await call(alice.tg, 'GET', '/api/chats')).data.chats[0].preview).toBe('Older message');
+            expect((await call(alice.tg, 'GET', `/api/chats/${chatId}/verify`)).data.ok).toBe(true);
+            expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { text: 'plain' })).status).toBe(410);
+            expect(await convertLegacy(env, now())).toBe(0);
+            expect(spy).not.toHaveBeenCalled();
+        } finally { spy.mockRestore(); }
+    });
+});
+
+describe('lost all devices and a thief keeps one (item 61 follow-up)', () => {
+    it('the wallet removes the stolen device at once; nobody seals to a key it can still open; the new device takes over', async () => {
+        const stolen = await alice.addDevice('A old phone');
+        const b1 = await bob.addDevice('B phone');
+        const sB = await bob.session(chatId, alice, b1);
+        expect((await sB.send('hello')).state).toBe('sent');
+        // Alice gets a new phone; the wallet adds it, but it must wait 24 h because the stolen phone is active
+        const fresh = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const l = await alice.log();
+        const add = canonical({ v: 1, net: 'mainnet', wallet: alice.w.raw, seq: l.seq + 1, prev: l.head, type: 'add', time: now(),
+            device: { signPk: pk(fresh.signPk), boxPk: pk(fresh.boxPk), kind: 'phone', name: 'A new phone' }, expires: now() + CERT_SECONDS });
+        const nonce = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        const w1 = await call(alice.tg, 'POST', '/api/keys', { entry: add, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(nonce, await entryHash(add, C))) } });
+        expect(w1.data.pending).toBe(true);
+        // the thief stops it...
+        const cancel = (dev: DeviceKeys, hash: string) => call(alice.tg, 'POST', '/api/keys/pending/cancel', { device: pk(dev.signPk), sig: pk(sodium.crypto_sign_detached(cancelSigMessage(hash), dev.signSk)) });
+        expect((await cancel(stolen, w1.data.hash)).status).toBe(200);
+        // ...so Alice removes the stolen phone with her wallet: instant
+        const l2 = await alice.log();
+        const rm = canonical({ v: 1, net: 'mainnet', wallet: alice.w.raw, seq: l2.seq + 1, prev: l2.head, type: 'remove', time: now(), target: pk(stolen.signPk) });
+        const n2 = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        const r = await call(alice.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(n2, await entryHash(rm, C))) } });
+        expect(r.status).toBe(200);
+        expect(r.data.pending).toBe(false);
+        // Alice's current chat key could still be opened by the stolen phone: it is marked stale
+        expect((await alice.state()).account!.stale).toBe(true);
+        // Bob's next message waits on his phone instead of going to that key; the server also refuses it
+        expect((await sB.send('are you there?')).state).toBe('waiting');
+        // the stolen phone can't stop anything any more
+        const add2 = canonical({ v: 1, net: 'mainnet', wallet: alice.w.raw, seq: l2.seq + 2, prev: (await alice.log()).head, type: 'add', time: now(),
+            device: { signPk: pk(fresh.signPk), boxPk: pk(fresh.boxPk), kind: 'phone', name: 'A new phone' }, expires: now() + CERT_SECONDS });
+        const n3 = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        const w2 = await call(alice.tg, 'POST', '/api/keys', { entry: add2, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(n3, await entryHash(add2, C))) } });
+        expect(w2.data.pending).toBe(false); // no active device left: no wait
+        alice.devices = [fresh];
+        await alice.rotate();
+        expect((await alice.state()).account!.stale).toBe(false);
+        expect(await sB.flushWaiting()).toBe(1);
+        // the new phone reads it; the stolen one can't open the new key
+        const sA = await alice.session(chatId, bob, fresh);
+        const got = await sA.receive(await alice.rows(chatId));
+        expect(got.messages.map((m) => m.text)).toContain('are you there?');
+        const thief = await accountKeysFor((await alice.log()).entries, softDevice(stolen, sodium));
+        const current = (await alice.state()).account!.pk;
+        expect(thief.some((k) => b64url(k.pk) === current)).toBe(false);
+    });
+});

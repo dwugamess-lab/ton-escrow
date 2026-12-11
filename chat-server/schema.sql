@@ -216,3 +216,99 @@ CREATE TABLE IF NOT EXISTS visit_seen (
   h   TEXT NOT NULL,
   PRIMARY KEY (day, h)
 ) WITHOUT ROWID;
+
+-- Locked (end-to-end encrypted) chat, item 58: each wallet's key log, a straight chain of device-key
+-- steps (docs/E2EE_CHAT_DESIGN.md part 3). Only PUBLIC keys and signatures are stored here; no secret
+-- key ever reaches the server. Used only when the server variable E2EE is "1". Owner step before
+-- switching on: move these two tables to their own D1 database bound as KEYS_DB (D1 Free = 500 MB each).
+CREATE TABLE IF NOT EXISTS key_log (
+  wallet TEXT NOT NULL,     -- raw address
+  seq    INTEGER NOT NULL,  -- 1, 2, 3, ...: (wallet, seq) is unique, so the log can't fork
+  hash   TEXT NOT NULL,     -- SHA-256 of entry
+  entry  TEXT NOT NULL,     -- canonical JSON, see app/src/e2ee/keylog.ts
+  auth   TEXT NOT NULL,     -- who approved it: a device signature or the wallet's ton_proof
+  at     INTEGER NOT NULL,  -- server time it arrived
+  PRIMARY KEY (wallet, seq)
+) WITHOUT ROWID;
+-- A new device approved by the wallet alone waits 24 hours here, so the person's other devices can stop it.
+CREATE TABLE IF NOT EXISTS key_pending (
+  wallet   TEXT PRIMARY KEY,
+  seq      INTEGER NOT NULL,
+  hash     TEXT NOT NULL,
+  entry    TEXT NOT NULL,
+  auth     TEXT NOT NULL,
+  at       INTEGER NOT NULL,
+  tg_id    INTEGER NOT NULL,
+  ready_at INTEGER NOT NULL
+);
+-- Locked chat (item 60). A locked message is stored in messages with iv = 'e2ee' and the whole signed
+-- envelope (base64url) in ciphertext: the server can't read it. A chat with one locked message takes
+-- only locked messages from then on.
+CREATE TABLE IF NOT EXISTS locked_chats (
+  chat_id TEXT PRIMARY KEY,
+  since   INTEGER NOT NULL
+);
+-- Highest counter seen per sending device in a chat, so a message can't be sent twice.
+CREATE TABLE IF NOT EXISTS locked_counters (
+  chat_id TEXT NOT NULL,
+  device  TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, device)
+) WITHOUT ROWID;
+-- Newest signed read receipt per device (the other side checks the signature itself).
+CREATE TABLE IF NOT EXISTS locked_acks (
+  chat_id TEXT NOT NULL,
+  device  TEXT NOT NULL,
+  wallet  TEXT NOT NULL,
+  ack     TEXT NOT NULL,
+  sig     TEXT NOT NULL,
+  at      INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, device)
+) WITHOUT ROWID;
+-- Someone wants to send a locked message but the other person has no locked-chat keys yet.
+CREATE TABLE IF NOT EXISTS locked_waiting (
+  chat_id TEXT NOT NULL,
+  wallet  TEXT NOT NULL,   -- who is waiting
+  at      INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, wallet)
+) WITHOUT ROWID;
+-- Item 61: a new device asks to join (public keys only); one of the person's existing devices approves
+-- it after both screens show the same 6-digit code. Kept 15 minutes.
+CREATE TABLE IF NOT EXISTS key_requests (
+  wallet TEXT NOT NULL,
+  device TEXT NOT NULL,   -- the new device's signing public key
+  card   TEXT NOT NULL,   -- JSON: signPk, boxPk, kind, name
+  at     INTEGER NOT NULL,
+  PRIMARY KEY (wallet, device)
+) WITHOUT ROWID;
+
+-- Item 62: the daily key check. Once a day the newest step of every key log goes into a sparse Merkle
+-- tree; its root is posted on TON by a separate publisher wallet. The map (sha256 of wallet -> seq:head)
+-- is public at /keyroot/latest.json so anyone can rebuild the root. Last 30 days kept.
+CREATE TABLE IF NOT EXISTS key_roots (
+  n      INTEGER PRIMARY KEY,
+  time   INTEGER NOT NULL,
+  root   TEXT NOT NULL,
+  count  INTEGER NOT NULL,
+  map    TEXT NOT NULL
+);
+
+-- Item 63: what a reporter showed from a LOCKED chat, after every message was checked against its
+-- sender's own signature (JSON). Deleted with its report (at most REPORT_HOLD_DAYS).
+CREATE TABLE IF NOT EXISTS report_messages (
+  report_id  TEXT PRIMARY KEY,
+  chat_id    TEXT NOT NULL,
+  data       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+-- Item 64: each person's locked copy of a chat's OLD (server-readable) messages, sealed to their own
+-- account key when the old messages were moved. Twinseal can't open it. Deleted with the chat.
+CREATE TABLE IF NOT EXISTS legacy_sections (
+  chat_id    TEXT NOT NULL,
+  wallet     TEXT NOT NULL,
+  account_pk TEXT NOT NULL,
+  blob       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, wallet)
+);

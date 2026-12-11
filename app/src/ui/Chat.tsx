@@ -2,9 +2,13 @@
 // Chat is only words. It can never move GRAM or items: only the user's wallet can, after
 // they check and sign in the app's normal screens.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Address } from '@ton/core';
+import { Address, toNano } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
 import { BOT_USERNAME, CHAT_API, CHAIN_ID, EXPLORER } from '../config';
+import { LockedPanel, useLocked } from './Locked';
+import { DevicesSheet } from './Devices';
+import { LegacyNotice, OlderMessages } from './Older';
+import type { WalletProof } from '../e2ee/client';
 import {
     ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText, signInErrorText, retryUnreachable, whenVisible,
     chatLink, clock, mergeMessages, shortAddr,
@@ -368,6 +372,40 @@ function niceGram(nano: bigint): string {
     return gramText(((nano + step / 2n) / step) * step);
 }
 
+/**
+ * Locked chat (item 60): the wallet approves this device for the key log. Like the chat sign-in, TON
+ * Connect only gives a ton_proof on a fresh connection, so the wallet reconnects once.
+ */
+async function walletApproval(tc: ReturnType<typeof useTonConnectUI>[0], payload: string, me: string): Promise<WalletProof> {
+    let unsub: (() => void) | null = null;
+    try {
+        tc.setConnectRequestParameters({ state: 'ready', value: { tonProof: payload } });
+        if (tc.connected) await tc.disconnect();
+        const wallet = await new Promise<any>((resolve, reject) => {
+            unsub = tc.onStatusChange((w) => { if (w) resolve(w); }, (err) => reject(err));
+            tc.openModal().catch(reject);
+            const stop = tc.onModalStateChange((st) => {
+                if (st.status === 'closed' && st.closeReason !== 'wallet-selected' && !tc.connected) { stop(); reject(new Error('closed')); }
+            });
+        });
+        const tp = wallet?.connectItems?.tonProof;
+        if (!tp || !('proof' in tp)) throw new Error('noproof');
+        if (!me || !Address.parse(wallet.account.address).equals(Address.parse(me))) throw new Error('Approve with the same wallet you trade with');
+        await whenVisible(typeof document === 'undefined' ? undefined : document);
+        return { proof: tp.proof, stateInit: wallet.account.walletStateInit || undefined };
+    } finally {
+        if (unsub) (unsub as () => void)();
+        tc.setConnectRequestParameters(null);
+    }
+}
+
+/** Locked chat (item 61): one small transaction from the person's own wallet (removing a device). */
+async function walletSend(tc: ReturnType<typeof useTonConnectUI>[0], me: string, to: string, gram: string, payload: string): Promise<void> {
+    const w = tc.wallet;
+    if (!w || !me || !Address.parse(w.account.address).equals(Address.parse(me))) throw new Error('Connect the same wallet you trade with first');
+    await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: to, amount: toNano(gram).toString(), payload }] });
+}
+
 export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, onStale }: {
     me: string; target: Target; onBack: () => void; onTerms: () => void;
     items?: ChainItemLike[]; onStartEscrow?: (s: StartEscrow) => void;
@@ -393,6 +431,12 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const lastSeq = useRef(0);
     const feed = useRef<HTMLDivElement>(null);
     const id = chat?.id ?? (target.kind === 'id' ? target.id : null);
+    const [tc] = useTonConnectUI();
+    const approve = useCallback((payload: string) => walletApproval(tc, payload, me), [tc, me]);
+    const sendTx = useCallback((to: string, gram: string, payload: string) => walletSend(tc, me, to, gram, payload), [tc, me]);
+    const locked = useLocked(chatApi, chat, approve, sendTx);
+    const [devicesOpen, setDevicesOpen] = useState(false);
+    const shown = useMemo(() => (chat ? locked.show(chat.messages) : []), [chat?.messages, locked.show]);
 
     // Open: by chat id (from the list or a link), or by item ("Message seller").
     const open = useCallback(async () => {
@@ -430,6 +474,16 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         if (!t || !id || sending) return false;
         setSending(true); setNote('');
         try {
+            if (locked.active) {
+                // Locked (item 60): sealed on this phone; the server only stores the envelope.
+                const m = await locked.send(t);
+                if (!proposal) setText('');
+                if (!m) { setNote(`Your message waits on this phone until the ${role === 'buyer' ? 'seller' : 'buyer'} turns on locked chat. They were told.`); return true; }
+                setChat((c) => (c ? { ...c, messages: mergeMessages(c.messages, [m]) } : c));
+                lastSeq.current = Math.max(lastSeq.current, m.seq);
+                return true;
+            }
+            if (chat?.lockedChat) { setNote('This chat is locked. Turn on locked chat on this device to write.'); return false; }
             const r = await chatApi().send(id, t);
             if (!proposal) setText('');
             const mine: ChatMessage = { id: r.id, seq: r.seq, mine: true, text: t, at: r.at, hasLink: r.hasLink, hasAddress: r.hasAddress };
@@ -447,10 +501,17 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
             setNote(what === 'block' ? 'Blocked. They can no longer write to you.' : 'Unblocked.');
         } catch (e) { setNote(chatErrorText(e)); }
     };
+    const [showMsgs, setShowMsgs] = useState(false);
     const report = async () => {
         if (!id) return;
-        try { await chatApi().report(id, reason.trim()); setReporting(false); setReason(''); setNote('Thanks. We received your report. If they asked you to pay or sign outside the app, block them.'); }
-        catch (e) { setNote(chatErrorText(e)); }
+        try {
+            // Locked chat (item 63): only if the reporter agreed, the newest messages go along with
+            // their senders' signatures, so Twinseal can check who wrote them. Nothing else can read them.
+            const items = locked.active && showMsgs && chat ? await locked.reportItems(chat.messages) : undefined;
+            await chatApi().report(id, reason.trim(), items && items.length ? items : undefined);
+            setReporting(false); setReason(''); setShowMsgs(false);
+            setNote('Thanks. We received your report. If they asked you to pay or sign outside the app, block them.');
+        } catch (e) { setNote(chatErrorText(e)); }
     };
     const copyLink = () => { if (id && BOT_USERNAME) navigator.clipboard?.writeText(chatLink(BOT_USERNAME, id)).then(() => setNote('Chat link copied. Only you and the other person can open it.')).catch(() => {}); setMenu(false); };
 
@@ -494,7 +555,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         if (hold.state === 'stopped' && owner?.raw && staleAsked.current !== owner.raw) { staleAsked.current = owner.raw; onStale?.(); }
     }, [hold.state, owner?.raw]);
     const listing = trades.find((t) => t.kind === 'listing' && t.open);
-    const offerNow = latestProposal(chat?.messages ?? []);
+    const offerNow = latestProposal(shown.filter((m) => !m.problem));
 
     const openPropose = () => {
         setPErr(''); setPHours(24);
@@ -525,7 +586,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 <button className="iconbtn" aria-label="Back" onClick={onBack}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
                 <Monogram name={itemName} size={38} picSize={44} nft={chat?.item ?? (target.kind === 'item' ? target.item : null)} />
                 <div className="grow">
-                    <div className="row left nowrap"><b className="ellipsis">{itemName}</b>{role && <span className={'pill ' + (role === 'buyer' ? 'blue' : 'green')}>{role === 'buyer' ? 'Buying' : 'Selling'}</span>}</div>
+                    <div className="row left nowrap"><b className="ellipsis">{itemName}</b>{role && <span className={'pill ' + (role === 'buyer' ? 'blue' : 'green')}>{role === 'buyer' ? 'Buying' : 'Selling'}</span>}{locked.active && <span className="pill lockpill" title="Locked on your devices"><LockIcon />Locked</span>}</div>
                     {chat && <div className="small muted">{role === 'buyer' ? 'Seller' : 'Buyer'} {shortAddr(chat.other)}</div>}
                 </div>
                 <button className="iconbtn" aria-label="Chat safety and privacy" onClick={() => setShowIntro(true)}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></svg></button>
@@ -535,6 +596,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 <div className="chatmenu" role="menu">
                     <button role="menuitem" onClick={() => act(chat.blockedByMe ? 'unblock' : 'block')}>{chat.blockedByMe ? 'Unblock' : 'Block'} {role === 'buyer' ? 'seller' : 'buyer'}</button>
                     <button role="menuitem" onClick={() => { setMenu(false); setReporting(true); }}>Report</button>
+                    {locked.active && <button role="menuitem" onClick={() => { setMenu(false); setDevicesOpen(true); }}>Devices</button>}
                     {BOT_USERNAME && <button role="menuitem" onClick={copyLink}>Copy chat link</button>}
                 </div>
             )}
@@ -569,8 +631,11 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 <div className="chatfeed" ref={feed} aria-live="polite">
                     <div className="sysline">Messages are just words. Only On-chain cards are real, and nothing moves until you sign in your wallet.</div>
                     {trades.map((t) => <ChainCard key={t.address} t={t} />)}
+                    <OlderMessages v={locked} chat={chat} otherName={role === 'buyer' ? 'Seller' : 'Buyer'} api={chatApi} />
+                    <LegacyNotice chat={chat} otherName={role === 'buyer' ? 'Seller' : 'Buyer'} />
                     {!chat.messages.length && <div className="sysline">{role === 'buyer' ? 'Say hello, ask a question, or suggest a price. The seller sees this chat once you write.' : 'No messages yet.'}</div>}
-                    {chat.messages.map((m) => {
+                    {shown.map((m) => {
+                        if (m.problem) return <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}><span className="btext small">{m.problem}</span><span className="btime">{m.at ? clock(m.at) : ''}</span></div>;
                         const p = parseProposal(m.text);
                         if (p) return <ProposalCard key={m.seq} m={m} role={role} gram={p.gram} hours={p.hours} />;
                         return (
@@ -579,9 +644,12 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                             <span className="btime">{clock(m.at)}{m.mine && chat.theyReadUpTo >= m.seq ? ' · read' : ''}</span>
                             {m.hasAddress && !m.mine && <span className="linkwarn">Never send GRAM straight to an address from chat. Only Start escrow protects your money.</span>}
                             {m.hasLink && !m.mine && <span className="linkwarn">Careful with links. Never connect your wallet or sign on another site.</span>}
+                            {m.lockedFlags?.includes('out-of-order') && <span className="linkwarn">This locked message arrived out of order.</span>}
+                            {m.lockedFlags?.includes('removed-device') && <span className="linkwarn">Sent from a device the sender has since removed.</span>}
                         </div>
                         );
                     })}
+                    <LockedPanel v={locked} role={role} />
                 </div>
                 {note && <div className="small chatnote" role="status">{note}</div>}
                 {chat.paused ? (
@@ -626,6 +694,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 </>)}
             </>)}
 
+            {devicesOpen && locked.active && <DevicesSheet v={locked} api={chatApi} sendTx={sendTx} onClose={() => setDevicesOpen(false)} />}
             {reporting && (
                 <div className="modal" role="dialog" aria-modal="true" aria-label="Report this chat" onClick={() => setReporting(false)}>
                     <div className="sheet" onClick={(e) => e.stopPropagation()}>
@@ -634,6 +703,12 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                         <div className="small muted2">Tell us what happened, for example "asked me to pay outside the app". Reporting does not block them; use Block for that.</div>
                         <label className="sr" htmlFor="reason">What happened</label>
                         <textarea id="reason" className="chatin" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+                        {locked.active && (
+                            <label className="checkrow small">
+                                <input type="checkbox" checked={showMsgs} onChange={(e) => setShowMsgs(e.target.checked)} />
+                                <span><b>Show Twinseal the messages of this chat.</b> This chat is locked, so we can't read it unless you share it. Your phone sends the newest messages (up to 200) with each writer's signature, so we can check who really wrote them. This will be shown to Twinseal.</span>
+                            </label>
+                        )}
                         <div className="row"><button className="ghost" onClick={() => setReporting(false)}>Cancel</button><button className="btn" onClick={report}>Send report</button></div>
                     </div>
                 </div>
