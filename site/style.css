@@ -176,11 +176,6 @@ details.scam summary{color:var(--amb)}
 /* Helpers (the security rule forbids inline style attributes) */
 .mt22{margin-top:22px}.fnote{margin-top:16px;max-width:30em}
 .skip{position:absolute;left:-9999px;z-index:50}.skip:focus{left:12px;top:12px;background:var(--mint);color:#02140E;padding:10px 14px;border-radius:10px}
-/* "Coming soon" note in the tour */
-.soon{max-width:640px;margin:56px auto 0;padding:20px 24px;border-radius:20px;border:1px dashed var(--hair2);background:rgba(14,22,34,.7);text-align:center}
-.soon-tag{display:inline-block;margin-bottom:10px;padding:5px 12px;border-radius:999px;background:rgba(243,185,78,.12);color:var(--amb);font:500 12px/1 "Geist Mono",monospace;letter-spacing:.1em;text-transform:uppercase}
-.soon.live .soon-tag{background:rgba(62,224,176,.12);color:var(--mint)}
-.soon p{color:var(--mut);font-size:16px}.soon b{color:var(--ink);font-weight:600}
 /* Security updates log (newest first) */
 .log{padding:clamp(140px,16vw,220px) 0 0}
 /* A scroll box about 20 lines tall (16px text, 1.6 line height); fades at the bottom to show there is more */
