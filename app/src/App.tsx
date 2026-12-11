@@ -281,6 +281,7 @@ function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => 
                 {CHAT_API && <div className="small muted2">Deal chat: a line-by-line review of the chat server, argued over by the same five AIs until all of them agreed (30 problems found and fixed, each with a test), then nine free security scanners, which found no new problems in the chat code. Chat can never move GRAM or items.</div>}
                 <div className="small muted2">These reduce risk, but they are not a professional audit. A professional audit is planned before the beta limits go up.</div>
                 <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md" target="_blank" rel="noreferrer">Read the security summary</a>
+                <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md#security-updates" target="_blank" rel="noreferrer">See what we improved, day by day</a>
                 <b>Twinseal-verified means</b>
                 <div className="small muted2">The item cannot be changed by its creator and comes from a known issuer (Telegram). We checked the collection. Others show as unverified.</div>
                 <div className="small muted2">Only use @{BOT_USERNAME || 'TwinsealBot'}. We never DM you first and never ask for your recovery words.</div>

@@ -304,6 +304,13 @@
       "test": "New tests in tests/ cover: a bought listing, an accepted offer and a paid private deal are counted; cancelled, refunded, fake and wrong-collection trades and trades that closed before the server saw them open are not; no message when nothing sold; no wallet addresses in the message; Stop button; runs stay within 45 outside requests. npm test passes; chat server dry-run build passes; app build passes",
       "done": true,
       "note": "Dec 11 (SGT): chat-server/src/sales.ts (+ items.ts shared with listing alerts): the 15-minute run notes every trade the registry deploys (plus a one-time look back of up to 60 days), re-reads open ones about hourly (8 a run) and counts a sale only after seeing it open, then closed with the item sent to the buyer, item allowed and confirmed. Tables trades and sales_recap; POST /api/sales-recap; 'Stop daily recap' button; /stop turns off all alerts. App: 'Daily sales recap' switch in the Alerts sheet; 'See the on-chain record' opens t.me/TwinsealBot?startapp=record. Terms updated. 5 new tests in tests/ListingAlerts.spec.ts; npm test 244/244; wrangler dry-run and mainnet app build pass; checked at 375x740 with a mocked server."
+    },
+    {
+      "id": 43,
+      "task": "Daily security updates log (owner request 11 Dec 2026): a dated 'Security updates' section, newest first, in docs/SECURITY_REVIEW.md covering every security improvement from the last summary update (6 Dec) to now, broken down by day (Singapore time), with a short readable version on the website (site/) and a link from the app's 'Beta and safety' sheet. Facts only, no 'audited' or 'fully secure', no details of unfixed weaknesses. Keep it updated with every security PR (rule added to CLAUDE.md)",
+      "test": "Every entry matches a merged PR (dates in SGT from the merge time); the website shows the list on a phone-sized window with no console errors and its link opens the full log; npm test passes; cd app && npm run build passes",
+      "done": true,
+      "note": "Dec 11 (SGT): 'Security updates' section at the top of docs/SECURITY_REVIEW.md (6, 8, 9, 10, 11 Dec plus a 3-5 Dec summary line; each entry names its PRs, dates from merge times in SGT); website section #updates (nav link Updates, footer link), checked at 390x844 and 1280x900 with no console errors; app Beta and safety sheet links to the log; rule 7 in CLAUDE.md. npm test 244/244; app build passes."
     }
   ]
 }

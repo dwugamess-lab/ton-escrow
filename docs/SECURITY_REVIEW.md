@@ -1,11 +1,92 @@
 # Internal security review (pre-audit)
 
-Date: 2026-12-03, last updated 2026-12-06 (mainnet status and smoke test) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
+Date: 2026-12-03, last updated 2026-12-11 (day-by-day security updates) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
 
 **This is an internal review by the developer, not an independent audit.** It combines free scanner
 results, a TON audit checklist pass, seven rounds of review (the last by five AI systems: Claude, ChatGPT,
 Gemini, Grok and DeepSeek) and a mainnet smoke test. It is meant to cut the cost and time of a professional
 audit, and to support a capped beta until one is done. A professional audit is planned before the beta limits go up.
+
+## Security updates
+
+Every change that makes Twinseal safer, by day, newest first. Dates are Singapore time (UTC+8), the day the
+change went live. Days with no security change are left out. Each entry is short; the full details are in the
+sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
+of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
+
+### 11 Dec 2026
+- **Deal chat server reviewed line by line.** Five AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek) argued
+  over the code for five rounds until all five agreed. 30 problems were found and fixed, each with its own test
+  (3 High, 15 Medium, 11 Low, 1 Info). Chat has no wallet and no keys, so none of them could move GRAM or items.
+  See "Deal chat server review" below. (PR #54)
+- **Free security scanners on every change.** Eight free scanners now check the chat server, the app, the keeper
+  bot, the admin scripts, the website, the libraries we use and every commit ever made (looking for leaked keys),
+  on every change and every Monday. Result: no new security problems. See "Free scanners on the chat server and
+  app" below. (PR #55, #56)
+- **Chat reads the blockchain more carefully.** A failed blockchain read is tried again, and is never treated as
+  "this item doesn't exist". (PR #51)
+- **Honest chat keeping time.** The "Before you chat" note now states the real rule: quiet chats are archived
+  after 30 days and deleted one year after the last message. (PR #52)
+- **Telegram gifts only after on-chain checks.** Each of the 56 gift collections was checked on the blockchain
+  against six rules: made by Telegram's gift deployer, no owner who could change it, no royalty, items that
+  nobody can edit, a known fixed item code, and Fragment's gift data. One collection was held back because it
+  broke a strict rule. See `docs/GIFT_COLLECTIONS.md`. (PR #62, #65)
+- **Gift pictures can't be swapped for something else.** A picture is shown only for vetted gift collections,
+  from a link the app builds itself on Fragment's site. A link written inside an item's own data is never
+  loaded. (PR #64)
+- **No wasted top-up on gifts.** The extra GRAM that Telegram usernames need for a deposit is no longer added
+  to gift deposits, so sellers don't lose up to about 1 GRAM. This was fixed before any gift could be listed.
+  (PR #61)
+- **New-listing alerts and daily sales recap built safety-first.** A listing is only announced after the
+  blockchain confirms it is a genuine Twinseal listing of a real item. Item names come from the item's own
+  on-chain name, never from text someone typed. Alerts are off until you turn them on, have a Stop button, and
+  never contain a wallet address or a person's name. Only Telegram can send commands to the bot's server. See
+  "New-listing alerts" below. (PR #66, #67, #68)
+- **Scam warnings on the website.** "Chat can't move money" and "Twinseal staff never appear in your deal chat".
+  (PR #57)
+
+### 10 Dec 2026
+- **Deal chat designed so it can't touch money.** The chat server has no wallet and no keys and never sends
+  anything to the blockchain. Signing in needs Telegram's signed login plus a signature from your wallet. Only the
+  buyer and the seller can open a chat, and who the seller is comes from the blockchain, not from what anyone
+  types. (PR #43)
+- **Chat safety stop.** If the seller no longer holds the item, the chat shows a red "Stopped" card and turns
+  "Start escrow" off. It never turns on without a successful blockchain check. (PR #47)
+- **No scam links in chat alerts.** Bot alerts about new messages never include the message text. Old chats are
+  cleaned up on a schedule. (PR #48)
+- **Chat opened to testers first.** Only two test accounts could use chat while the security review ran. It was
+  opened to everyone on 11 Dec, after the review. (PR #50)
+
+### 9 Dec 2026
+- **Terms & Privacy in the app.** Plain words on who holds what (never Twinseal), what the 2-of-3 owner can and
+  cannot do, the beta limits and risks, and that there is no professional audit yet. (PR #26)
+- **Bug bounty page.** How to report a security bug privately, what is in scope and the testing rules. Reward
+  amounts are not set yet. (PR #27, `docs/BUG_BOUNTY.md`)
+- **Helper bot (keeper) live on mainnet.** It closes expired offers and private deals, so deposits go back even
+  if nobody taps the refund button. It has its own separate wallet that can only pay gas: the contracts always
+  send refunds to the people who deposited, never to the bot. (PR #31, #32)
+
+### 8 Dec 2026
+- **Safety guard for the AI that helps build Twinseal.** It is blocked by a program, not just asked, from
+  deploying, running admin scripts, reading secrets or recovery words, changing the smart contracts or mainnet
+  settings, and pushing straight to the live code. Every change goes through a pull request that the owner
+  reviews and merges. (PR #21)
+
+### 6 Dec 2026
+- **Security summary brought up to date:** mainnet status, the 2-of-3 multisig owner and the mainnet smoke
+  test. This is the starting point of this log. (PR #17)
+- **Clearer screens before you sign.** The item comes first, every amount is itemised, every address is labelled
+  (Pay to, Goes to, You get, Buyer, Seller), and the button names the exact action. Lock and deposit screens show
+  the item's address and the listing's full address. (PR #16, #18)
+
+### 3 to 5 Dec 2026 (before this log)
+- Free contract scanners (Misti, TSA), a TON audit checklist pass, seven review rounds (the last by five AI
+  systems), invariant fuzzers, and the mainnet launch with a 2-of-3 multisig owner and a 500 GRAM limit per
+  trade. Details in the sections below. (PR #3 to #15)
+
+**Adding to this log:** every pull request that improves security adds a dated entry here (and on the website's
+"Security updates" list, and in the app's "Beta and safety" sheet when it applies), in plain words and with the
+same rules as above.
 
 ## Result (as of Dec 6, 2026)
 

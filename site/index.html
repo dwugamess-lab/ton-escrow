@@ -23,7 +23,7 @@
 <header class="nav">
   <div class="w">
     <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M15 14h26v15h-11v42h11v15H18a3 3 0 0 1-3-3z"/><path d="M85 14H59v15h11v42H59v15h23a3 3 0 0 0 3-3z"/><rect x="40" y="40" width="20" height="20" rx="2" transform="rotate(45 50 50)"/></svg>Twinseal</a>
-    <nav class="links" aria-label="Sections"><a href="#story">How it works</a><a href="#tour">Tour</a><a href="#fees">Fees</a><a href="#truth">Safety</a><a href="#faq">FAQ</a></nav>
+    <nav class="links" aria-label="Sections"><a href="#story">How it works</a><a href="#tour">Tour</a><a href="#fees">Fees</a><a href="#truth">Safety</a><a href="#updates">Updates</a><a href="#faq">FAQ</a></nav>
     <a class="btn b2 sm" href="https://t.me/TwinsealBot">Open in Telegram</a>
   </div>
 </header>
@@ -124,6 +124,36 @@
   </div>
 </section>
 
+<section class="log" id="updates">
+  <div class="w">
+    <div class="shead"><span class="kick">Security updates</span><h2 class="mt22">Safer, day by day.</h2><p class="lede">Every change that makes Twinseal safer, newest first. Facts only: Twinseal is not professionally audited yet.</p></div>
+    <ol class="days">
+      <li><time datetime="2026-12-11">11 Dec 2026</time><ul>
+        <li><b>Deal chat reviewed line by line.</b> Five AIs argued over the chat server until all agreed: 30 problems found and fixed, each with a test. Chat can't move GRAM or items.</li>
+        <li><b>Free scanners on every change.</b> Eight scanners check the chat, the app, the helper bot, the website and every past commit. No new problems found.</li>
+        <li><b>Gifts only after on-chain checks.</b> Each of the 56 gift collections passed six checks, such as "nobody can edit the items". One was held back.</li>
+        <li><b>Safer pictures and alerts.</b> Gift pictures come only from links the app builds itself. Listing alerts are off until you turn them on and never show a wallet address.</li>
+      </ul></li>
+      <li><time datetime="2026-12-10">10 Dec 2026</time><ul>
+        <li><b>Chat built so it can't touch money.</b> No wallet, no keys. Only the buyer and seller can open a chat.</li>
+        <li><b>Chat safety stop.</b> If the seller no longer holds the item, "Start escrow" turns off.</li>
+        <li><b>Testers first.</b> Chat stayed with two test accounts until the review was done.</li>
+      </ul></li>
+      <li><time datetime="2026-12-09">9 Dec 2026</time><ul>
+        <li><b>Helper bot live on mainnet.</b> It closes expired trades so deposits go back. Its wallet can only pay gas; refunds always go to the depositors.</li>
+        <li><b>Terms, privacy and a bug bounty page.</b> Plain words on risks, and a private way to report security bugs.</li>
+      </ul></li>
+      <li><time datetime="2026-12-08">8 Dec 2026</time><ul>
+        <li><b>Guard rails for our AI helper.</b> It is blocked from deploying, reading secrets and changing the contracts. The owner reviews every change.</li>
+      </ul></li>
+      <li><time datetime="2026-12-06">6 Dec 2026</time><ul>
+        <li><b>Clearer screens before you sign.</b> Every amount itemised and every address labelled; the button names the exact action.</li>
+      </ul></li>
+    </ol>
+    <p class="more"><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md#security-updates">The full log, with details ↗</a></p>
+  </div>
+</section>
+
 <section class="faq" id="faq">
   <div class="w">
     <div class="shead"><span class="kick">FAQ</span><h2 class="mt22">Good questions.</h2></div>
@@ -158,7 +188,7 @@
       <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M15 14h26v15h-11v42h11v15H18a3 3 0 0 1-3-3z"/><path d="M85 14H59v15h11v42H59v15h23a3 3 0 0 0 3-3z"/><rect x="40" y="40" width="20" height="20" rx="2" transform="rotate(45 50 50)"/></svg>Twinseal</a>
       <p class="fnote">Only @TwinsealBot is ours. We never message you first. This website has no trackers, no cookies and no scripts.</p>
     </div>
-    <div><h4>Verify</h4><ul><li><a href="https://github.com/dwugamess-lab/ton-escrow">Code on GitHub</a></li><li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md">Security summary</a></li><li><a href="https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3">Registry on Tonviewer</a></li><li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">Bug bounty</a></li></ul></div>
+    <div><h4>Verify</h4><ul><li><a href="https://github.com/dwugamess-lab/ton-escrow">Code on GitHub</a></li><li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md">Security summary</a></li><li><a href="#updates">Security updates</a></li><li><a href="https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3">Registry on Tonviewer</a></li><li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">Bug bounty</a></li></ul></div>
     <div><h4>Twinseal</h4><ul><li><a href="https://t.me/TwinsealBot">@TwinsealBot</a></li><li><a href="https://twinseal.pages.dev">The app</a></li><li><a href="https://x.com/TwinsealApp">X @TwinsealApp</a></li><li><a href="https://twinseal.pages.dev/?page=terms">Terms &amp; Privacy</a></li></ul></div>
   </div>
 </footer>
