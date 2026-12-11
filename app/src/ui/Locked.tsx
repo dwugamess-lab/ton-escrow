@@ -203,6 +203,9 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         if (!s) throw new Error('Locked chat is not ready on this device');
         const r = await s.send(text);
         if (s.notices.length) setNotices((n) => [...n, ...s.notices.splice(0).map((x) => noticeLine(x, chat?.role))]);
+        // Daily key check on TON (item 62): an old check shows one line (sending stops after 72 h).
+        const rw = s.rootState.level === 'warn' ? s.rootState.text : undefined;
+        if (rw) setNotices((n) => (n.includes(rw) ? n : [...n, rw]));
         if (r.state === 'waiting') { setWaiting(await s.waiting()); return null; }
         const m: ChatMessage = { id: String(r.seq), seq: r.seq, mine: true, text, at: Math.floor(Date.now() / 1000), hasLink: false, locked: true };
         done.current.add(r.seq);

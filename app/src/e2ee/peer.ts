@@ -21,7 +21,7 @@ import {
 } from './keylog';
 
 export class PeerCheckError extends Error {
-    constructor(message: string, public code: 'unavailable' | 'rollback' | 'fork' | 'invalid') { super(message); }
+    constructor(message: string, public code: 'unavailable' | 'rollback' | 'fork' | 'invalid' | 'root-stale' | 'root-mismatch') { super(message); }
 }
 
 // ---------- wallet public keys ----------

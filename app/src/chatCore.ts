@@ -161,6 +161,7 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         keyFinish: () => call<{ ok: true }>('POST', '/api/keys/pending/finish', {}),
         keyRequest: (card: { signPk: string; boxPk: string; kind: string; name: string }) => call<{ ok: true; expiresAt: number }>('POST', '/api/keys/request', { card }),
         keyRequests: () => call<{ requests: { card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }; at: number }[] }>('GET', '/api/keys/requests'),
+        keyProof: (wallet: string, n: number) => call<{ n: number; proof: { siblings: string[]; leaf: { key: string; value: string } | null } }>('GET', `/api/keys/proof/${encodeURIComponent(wallet)}?n=${n}`),
         keyCancel: (device: string, sig: string) => call<{ ok: true }>('POST', '/api/keys/pending/cancel', { device, sig }),
         sendLocked: (id: string, envelope: string) => call<{ id: string; seq: number; at: number }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { envelope }),
         ack: (id: string, ack: string, sig: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/ack`, { ack, sig }),

@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { Address } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { createServer, Env, D1, D1Stmt } from '../chat-server/src/server';
+import { makeDailyRoot } from '../chat-server/src/keys';
+import { leafKey, mapRoot, verifyProof, checkLogAgainstRoot } from '../app/src/e2ee/keyroot';
 import { ChainReads, NftInfo } from '../chat-server/src/chain';
 import {
     AccountKey, DeviceKeys, deriveDeviceKeys, e2eeReady, fromB64, newAccountKey, newDeviceSeed, parseEnvelope, softSigner, toB64,
@@ -407,5 +409,59 @@ describe('more devices: join requests and older messages (item 61)', () => {
         const r = await sA2.receive(await alice.rows(chatId));
         expect(r.messages).toEqual([]);
         expect(r.problems.length).toBe(1);
+    });
+});
+
+describe('daily key check through the chat server (item 62)', () => {
+    async function rawGet(path: string) {
+        const res = await server.fetch(new Request('https://chat.example' + path), env);
+        return { status: res.status, data: await res.json().catch(() => null), cors: res.headers.get('Access-Control-Allow-Origin') };
+    }
+
+    it('makes one root a day from the newest step of every log, publishes the map, and proves each wallet', async () => {
+        await alice.addDevice('A phone');
+        await bob.addDevice('B phone');
+        const t = now();
+        const r1 = await makeDailyRoot(env, t);
+        expect(r1).toMatchObject({ n: 1, count: 2 });
+        expect(await makeDailyRoot(env, t + 3600)).toBeNull(); // not again within 20 hours
+        const file = await rawGet('/keyroot/latest.json');
+        expect(file.status).toBe(200);
+        expect(file.cors).toBe('*');
+        expect(file.data).toMatchObject({ v: 1, net: 'mainnet', n: 1, count: 2, root: r1!.root });
+        expect(await mapRoot(C, file.data.map)).toBe(r1!.root);  // anyone can rebuild it
+        expect(JSON.stringify(file.data.map)).not.toContain(alice.w.raw); // only hashed wallet positions
+        const root = { net: 'mainnet' as const, n: 1, time: file.data.time, root: r1!.root, count: 2 };
+        for (const p of [alice, bob]) {
+            const pr = await call(alice.tg, 'GET', `/api/keys/proof/${encodeURIComponent(p.w.raw)}?n=1`);
+            expect(pr.status).toBe(200);
+            const log = await p.log();
+            expect(await verifyProof(C, r1!.root, await leafKey(C, 'mainnet', p.w.raw), pr.data.proof)).toBe(`${log.seq}:${log.head}`);
+            await expect(checkLogAgainstRoot(C, 'mainnet', p.w.raw, log.entries, root, pr.data.proof, 'theirs')).resolves.toBeUndefined();
+        }
+        // a day later Alice adds a device: the next root has her new head
+        await alice.addDevice('A laptop');
+        const r2 = await makeDailyRoot(env, t + 21 * 3600);
+        expect(r2!.n).toBe(2);
+        expect(r2!.root).not.toBe(r1!.root);
+        expect((await rawGet('/keyroot/1.json')).data.root).toBe(r1!.root);
+        expect((await call(alice.tg, 'GET', `/api/keys/proof/${encodeURIComponent(alice.w.raw)}?n=99`)).status).toBe(404);
+    });
+
+    it('a stale daily check stops sending; a warning lets it through', async () => {
+        const a1 = await alice.addDevice('A');
+        await bob.addDevice('B');
+        const sA = await alice.session(chatId, bob, a1);
+        (sA as any).o.root = { check: async () => ({ level: 'block', root: null, text: 'The daily security check on the blockchain is more than 3 days old. Sending is paused for safety until it is fresh again.' }) };
+        await expect(sA.send('hello')).rejects.toThrow(/more than 3 days old/);
+        (sA as any).o.root = { check: async () => ({ level: 'warn', root: null, text: 'old' }) };
+        expect((await sA.send('hello')).state).toBe('sent');
+        expect(sA.rootState.level).toBe('warn');
+    });
+
+    it('everything about the daily check is off when the switch is off', async () => {
+        env.E2EE = '0';
+        expect(await makeDailyRoot(env, now())).toBeNull();
+        expect((await rawGet('/keyroot/latest.json')).status).toBe(404);
     });
 });

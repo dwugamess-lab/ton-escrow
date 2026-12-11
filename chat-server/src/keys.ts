@@ -18,6 +18,7 @@ import { TonProof, checkTonProofShape, rawAddress, verifyTonProof, hex } from '.
 import { ackSignedBytes, outerSignedBytes, parseEnvelope } from '../../app/src/e2ee/envelope';
 import { b64url, canonical } from '../../app/src/e2ee/keylog';
 import type { ChainReads } from './chain';
+import { leafKey, leafValue, makeProof, mapRoot } from '../../app/src/e2ee/keyroot';
 
 export interface KeysEnv {
     DB: any;
@@ -264,6 +265,20 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         return { requests: (results as { card: string; at: number }[]).map((r) => ({ card: JSON.parse(r.card), at: r.at })) };
     }
 
+    /** Proof that this wallet's newest key log step is (or isn't) in daily root n (item 62). */
+    async function proof(req: Request, env: E, walletParam: string) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!(await d.allow(env, `kproof:${m.tg.id}`, 300, 3600))) throw d.fail(429, 'Too many requests. Wait a bit.');
+        let raw: string;
+        try { raw = Address.parse(decodeURIComponent(walletParam)).toRawString(); } catch { throw d.fail(400, 'Bad wallet'); }
+        const n = Number(new URL(req.url).searchParams.get('n'));
+        if (!Number.isInteger(n) || n < 1) throw d.fail(400, 'Bad root number');
+        const row = await kdb(env).prepare('SELECT n, map FROM key_roots WHERE n = ?').bind(n).first() as { n: number; map: string } | null;
+        if (!row) throw d.fail(404, 'That daily check is not kept any more', 'no-root');
+        return { n, proof: await makeProof(C, JSON.parse(row.map), await leafKey(C, net(env), raw)) };
+    }
+
     /** Returns a Response-producing handler or null when the path is not a key route. */
     function match(p: string, method: string): ((req: Request, env: E, ctx: any) => Promise<unknown>) | null {
         if (p === '/api/keys/nonce' && method === 'GET') return (r, e) => nonce(r, e);
@@ -272,15 +287,53 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         if (p === '/api/keys/pending/cancel' && method === 'POST') return (r, e) => cancel(r, e);
         if (p === '/api/keys/request' && method === 'POST') return (r, e) => request(r, e);
         if (p === '/api/keys/requests' && method === 'GET') return (r, e) => requests(r, e);
+        const pr = /^\/api\/keys\/proof\/([A-Za-z0-9_%:\-]{40,80})$/.exec(p);
+        if (pr && method === 'GET') return (r, e) => proof(r, e, pr[1]);
         const m = /^\/api\/keys\/([A-Za-z0-9_%:\-]{40,80})$/.exec(p);
         if (m && method === 'GET') return (r, e) => read(r, e, m[1]);
         return null;
     }
 
-    return { match, nonce, read, write, finish, cancel, request, requests };
+    return { match, nonce, read, write, finish, cancel, request, requests, proof };
 }
 
 export { emptyState };
+
+// ---------- the daily key check (item 62) ----------
+
+export const ROOT_EVERY = 20 * 3600; // a new root at most every 20 h (the daily cron may drift)
+export const ROOTS_KEPT = 30;
+
+/** Make today's root from the newest step of every key log. Returns the new root, or null if not due. */
+export async function makeDailyRoot(env: KeysEnv, t: number): Promise<{ n: number; root: string; count: number } | null> {
+    if (!e2eeOn(env)) return null;
+    const db = kdb(env);
+    const last = await db.prepare('SELECT n, time FROM key_roots ORDER BY n DESC LIMIT 1').first() as { n: number; time: number } | null;
+    if (last && t - last.time < ROOT_EVERY) return null;
+    const { results } = await db.prepare(`SELECT k.wallet AS wallet, k.seq AS seq, k.hash AS hash FROM key_log k
+        JOIN (SELECT wallet, MAX(seq) AS m FROM key_log GROUP BY wallet) x ON x.wallet = k.wallet AND x.m = k.seq`).all();
+    const map: Record<string, string> = {};
+    for (const r of results as { wallet: string; seq: number; hash: string }[]) map[await leafKey(C, net(env), r.wallet)] = leafValue({ seq: r.seq, head: r.hash });
+    const root = await mapRoot(C, map);
+    const n = (last?.n ?? 0) + 1;
+    const count = Object.keys(map).length;
+    await db.batch([
+        db.prepare('INSERT INTO key_roots (n, time, root, count, map) VALUES (?, ?, ?, ?, ?)').bind(n, t, root, count, JSON.stringify(map)),
+        db.prepare('DELETE FROM key_roots WHERE n <= ?').bind(n - ROOTS_KEPT),
+    ]);
+    return { n, root, count };
+}
+
+/** Public map file for root n (or the newest): anyone can rebuild the root and compare it with the blockchain. */
+export async function rootFile(env: KeysEnv, n: number | null): Promise<object | null> {
+    if (!e2eeOn(env)) return null;
+    const db = kdb(env);
+    const row = (n === null
+        ? await db.prepare('SELECT * FROM key_roots ORDER BY n DESC LIMIT 1').first()
+        : await db.prepare('SELECT * FROM key_roots WHERE n = ?').bind(n).first()) as { n: number; time: number; root: string; count: number; map: string } | null;
+    if (!row) return null;
+    return { v: 1, net: net(env), n: row.n, time: row.time, root: row.root, count: row.count, map: JSON.parse(row.map) };
+}
 
 // ---------- locked messages (item 60) ----------
 

@@ -15,7 +15,7 @@ import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
 import { visitsDaily, visitsNow, ownerId } from './visits';
-import { keyRoutes, checkLockedSend, checkAck, e2eeOn } from './keys';
+import { keyRoutes, checkLockedSend, checkAck, e2eeOn, makeDailyRoot, rootFile } from './keys';
 
 export interface D1Stmt {
     bind(...args: unknown[]): D1Stmt;
@@ -1150,6 +1150,13 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             if (p === '/api/listing-alerts' && M === 'POST') return json(env, req, await listingAlertsSet(req, env));
             if (p === '/api/sales-recap' && M === 'POST') return json(env, req, await salesRecapSet(req, env));
             if (p === '/tg/webhook' && M === 'POST') return await telegramUpdate(req, env);
+            // Public map file of the daily key check (item 62): anyone can rebuild the root posted on TON.
+            if ((m = /^\/keyroot\/(latest|[1-9]\d{0,9})\.json$/.exec(p)) && M === 'GET') {
+                const f = await rootFile(env, m[1] === 'latest' ? null : Number(m[1]));
+                return new Response(JSON.stringify(f ?? { error: 'Not found' }), { status: f ? 200 : 404, headers: {
+                    'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff',
+                } });
+            }
             const keyRoute = p.startsWith('/api/keys') ? keys.match(p, M) : null;
             if (keyRoute) return json(env, req, await keyRoute(req, env, ctx));
             if (p === '/api/chats' && M === 'GET') return json(env, req, await listChats(req, env, url));
@@ -1179,6 +1186,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 ctx.waitUntil(alertsRun(env).then((r) => console.log('listing alerts', r)).catch((e) => console.log('listing alerts failed', redact(e?.stack || e?.message))));
             } else {
                 ctx.waitUntil(cleanup(env).then((r) => console.log('cleanup', r)));
+                // Daily key check (item 62): today's root; the GitHub publisher job posts it on TON.
+                ctx.waitUntil(makeDailyRoot(env, now()).then((r) => console.log('key root', r ? r.n : 'not due')).catch((e) => console.log('key root failed', redact(e?.message))));
                 // Private website visitor count (item 50): sum up yesterday and send the owner one line.
                 ctx.waitUntil(visitsDaily(env.DB, now(), env.BOT_TOKEN ? ownerId(env.REPORTS_TO) : null, async (chatId, text) =>
                     (await tgCall(env, 'sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).status === 200)

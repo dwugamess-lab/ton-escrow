@@ -281,3 +281,14 @@ CREATE TABLE IF NOT EXISTS key_requests (
   at     INTEGER NOT NULL,
   PRIMARY KEY (wallet, device)
 ) WITHOUT ROWID;
+
+-- Item 62: the daily key check. Once a day the newest step of every key log goes into a sparse Merkle
+-- tree; its root is posted on TON by a separate publisher wallet. The map (sha256 of wallet -> seq:head)
+-- is public at /keyroot/latest.json so anyone can rebuild the root. Last 30 days kept.
+CREATE TABLE IF NOT EXISTS key_roots (
+  n      INTEGER PRIMARY KEY,
+  time   INTEGER NOT NULL,
+  root   TEXT NOT NULL,
+  count  INTEGER NOT NULL,
+  map    TEXT NOT NULL
+);

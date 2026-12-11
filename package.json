@@ -23,6 +23,7 @@
     "libsodium-wrappers-sumo": "0.8.4",
     "ts-jest": "^29.2.5",
     "ts-node": "^10.9.2",
+    "tsx": "4.23.15",
     "typescript": "^5.6.3"
   }
 }

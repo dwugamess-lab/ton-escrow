@@ -1,7 +1,8 @@
 // Locked chat glue for the app (item 60): builds the real device storage, the chat-server transport,
 // and the steps that put this device into the person's key log. Only loaded when VITE_E2EE is "1".
 
-import { CHAIN_ID, E2EE_REVOKE, NETWORK } from '../config';
+import { CHAIN_ID, E2EE_REVOKE, E2EE_ROOT, NETWORK } from '../config';
+import { rootChecker } from './rootcheck';
 import { REVOKE_GRAM, revokePayloadBoc } from './revoke';
 import type { ChatClient } from '../chatCore';
 import { e2eeReady, fromB64, newAccountKey, toB64, utf8 } from './core';
@@ -227,6 +228,10 @@ export async function openSession(api: ChatClient, chatId: string, me: string, p
         myLog: async () => (await myCheckedLog(api, me, device)).state,
         accountKeys: await accountKeysFor(mine.entries, device),
         transport: transport(api), peerEnv: peerEnv(), store: vaultStore(device),
+        root: E2EE_ROOT ? rootChecker({
+            c: C, net: NETWORK, fetch: (u, i) => fetch(u, i), providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS,
+            publisher: E2EE_ROOT, store: vaultStore(device), proof: async (w, n) => (await api.keyProof(w, n)).proof,
+        }) : undefined,
     });
 }
 

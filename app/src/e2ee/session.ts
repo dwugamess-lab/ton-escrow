@@ -22,6 +22,8 @@ import { messageFlags } from './flags';
 import { CheckResult, Notice, PeerCheckError, PeerEnv, Pin, checkPeerLog } from './peer';
 import type { DeviceHandle } from './keystore';
 import { scanRevocations } from './revoke';
+import type { RootChecker } from './rootcheck';
+import { KeyRootError, RootState } from './keyroot';
 
 export type ServerLockedRow = { id: string; seq: number; mine: boolean; envelope: string; at: number };
 export type ServerAck = { mine: boolean; ack: string; sig: string; at: number };
@@ -73,6 +75,7 @@ export type SessionOpts = {
     peerEnv: PeerEnv;
     store: DeviceStore;
     now?: () => number;                 // seconds
+    root?: RootChecker;                 // the daily key check on TON (item 62); off when not set up yet
 };
 
 export class LockedChat {
@@ -83,6 +86,8 @@ export class LockedChat {
     private lastCounter = new Map<string, number>();
     private peerState: LogState | null = null;
     notices: Notice[] = [];
+    /** Result of the last daily key check (item 62): 'warn' shows a line, 'block' stops sending. */
+    rootState: RootState = { level: 'off', root: null };
 
     constructor(private o: SessionOpts) {}
 
@@ -114,6 +119,18 @@ export class LockedChat {
         await this.o.store.set(this.pinKey(), JSON.stringify(r.pin));
         this.peerState = r.state;
         this.notices.push(...r.notices);
+        if (this.o.root) {
+            const mine = await this.o.transport.keyLog(this.o.me);
+            try {
+                this.rootState = await this.o.root.check([
+                { wallet: this.o.me, entries: mine.entries, who: 'mine' },
+                { wallet: this.o.peer, entries: reply.entries, who: 'theirs' },
+                ]);
+            } catch (e) {
+                if (e instanceof KeyRootError) throw new PeerCheckError(e.message, e.kind === 'unavailable' ? 'unavailable' : e.kind === 'rollback' ? 'rollback' : 'root-mismatch');
+                throw e;
+            }
+        }
         return r;
     }
 
@@ -128,6 +145,7 @@ export class LockedChat {
     async send(text: string): Promise<{ state: 'sent'; seq: number } | { state: 'waiting' }> {
         await e2eeReady();
         const peer = await this.checkPeer();
+        if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
         if (!peer || !peer.state.account) {
             const box = await this.outbox();
             box.push(text);
