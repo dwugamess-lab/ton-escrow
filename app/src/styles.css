@@ -74,6 +74,7 @@ header.top { position: sticky; top: 0; z-index: 5; background: var(--bg); paddin
 .warnring { outline: 2px solid var(--warn); }
 .mono { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 12px; background: #2b4a6b; color: #9ccbf7; font-weight: 700; }
 .mono.num { background: #4a3b6b; color: #c9b6f7; }
+.mono.pic { object-fit: cover; background: #2b4a6b; }
 .table { display: flex; flex-direction: column; } .trow { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); } .trow:last-child { border-bottom: 0; } .trow.total { font-size: 16px; }
 .table.good { background: var(--goodbg); }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }

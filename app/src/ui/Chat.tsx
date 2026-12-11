@@ -236,7 +236,7 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
         const n = nameOf(names, Address.parse(c.item));
         return (
             <button key={c.id} className={'card chatrow' + (c.archived ? ' archived' : '')} onClick={() => onOpen(c.id)}>
-                <Monogram name={n} size={40} />
+                <Monogram name={n} size={40} nft={c.item} />
                 <span className="grow left">
                     <span className="row"><b className="ellipsis">{n}</b><span className="small muted">{c.lastAt ? clock(c.lastAt) : ''}</span></span>
                     <span className="row"><span className="small muted2 ellipsis">{c.preview || 'No messages yet'}</span>
@@ -518,7 +518,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         <div className="chatwrap">
             <div className="chathead">
                 <button className="iconbtn" aria-label="Back" onClick={onBack}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
-                <Monogram name={itemName} size={38} />
+                <Monogram name={itemName} size={38} nft={chat?.item ?? (target.kind === 'item' ? target.item : null)} />
                 <div className="grow">
                     <div className="row left nowrap"><b className="ellipsis">{itemName}</b>{role && <span className={'pill ' + (role === 'buyer' ? 'blue' : 'green')}>{role === 'buyer' ? 'Buying' : 'Selling'}</span>}</div>
                     {chat && <div className="small muted">{role === 'buyer' ? 'Seller' : 'Buyer'} {shortAddr(chat.other)}</div>}

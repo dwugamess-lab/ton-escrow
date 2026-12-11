@@ -248,6 +248,13 @@
       "test": "Owner approves; tests cover the expiry rule; npm test and app build pass",
       "owner": true,
       "done": false
+    },
+    {
+      "id": 35,
+      "task": "Show Telegram gifts with their real picture instead of the letter tile (owner asked 11 Dec 2026), everywhere an item tile shows: Market list, item page, Sell picker and steps, My trades, Record, Chat, and the confirm sheet. Pictures only for items in our vetted gift collections, built from Fragment's own gift metadata link on nft.fragment.com (never a link from metadata), with the letter tile if the picture fails to load",
+      "test": "Unit test for the picture-link rule (accepts only https://nft.fragment.com/gift/<name>-<n>.json); npm test passes; app build passes",
+      "done": true,
+      "note": "Dec 11 (SGT): giftImageFromUri in app/src/telegramItems.ts; chain.ts keeps a picture per item only when its collection is on the vetted gift list (knownCollectionKind = gift); Monogram takes an nft prop, shows the picture (lazy, no referrer) and falls back to the letter on error. 2 new tests in tests/GiftItems.spec.ts; npm test 216/216; mainnet build passes."
     }
   ]
 }

@@ -94,7 +94,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
                 const s = i.st.s; const n = nameOf(names, s.cfg.nft);
                 return (
                     <button key={i.c.address.toString()} className="card lcard" onClick={() => onOpen(i)}>
-                        <Monogram name={n} />
+                        <Monogram name={n} nft={s.cfg.nft} />
                         <span className="grow"><span className="lname">{n}</span><br /><TrustLabel v={checks[i.c.address.toString()]} />{i.c.createdAt ? <span className="small muted"> · {ago(i.c.createdAt)}</span> : null}</span>
                         <b>{ton(s.price)} GRAM</b>
                     </button>
@@ -139,7 +139,7 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: {
         <div className="stack">
             <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Item</div>
             <div className="hero">
-                <Monogram name={n} size={88} />
+                <Monogram name={n} size={88} nft={s.cfg.nft} />
                 <h1 className="h1">{n}</h1>
                 <TrustLabel v={v} />
                 <div className="price">{ended && s.closed && s.nftTo && !s.nftTo.equals(s.cfg.seller) ? 'Sold for ' : ''}{ton(s.price)} GRAM</div>

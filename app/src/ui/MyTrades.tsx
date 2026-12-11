@@ -173,7 +173,7 @@ export function MyTrades({ me, rows, names, onNewOffer }: { me: string; rows: Ro
     }, 0n);
     const card = (r: Row) => (
         <div key={r.key} className={'card trade ' + r.tone + (r.party ? ' tap' : '')} onClick={r.party ? () => setOpen(open === r.key ? '' : r.key) : undefined}>
-            <div className="row"><span className="row"><Monogram name={nameOf(names, r.item.st.s.cfg.nft)} size={32} /><b>{r.title}</b></span><span className={'pill ' + r.tone}>{r.badge}</span></div>
+            <div className="row"><span className="row"><Monogram name={nameOf(names, r.item.st.s.cfg.nft)} size={32} nft={r.item.st.s.cfg.nft} /><b>{r.title}</b></span><span className={'pill ' + r.tone}>{r.badge}</span></div>
             <div className="small muted2">{r.text}</div>
             {r.actions.length > 0 && <div className="row wrap">{r.actions}</div>}
             {r.party && open !== r.key && <div className="small muted">Tap for details ▾</div>}
