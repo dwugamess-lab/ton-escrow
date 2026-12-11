@@ -1,8 +1,8 @@
 import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuilder } from '@ton/core';
 import { TonClient } from '@ton/ton';
-import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
+import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionKind, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { indexFetch, throttledAdapter } from './throttle';
-import { TELEMINT_MIN_BALANCE, TG_NUMBERS, TG_USERNAMES, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor } from './telegramItems';
+import { TELEMINT_MIN_BALANCE, TG_NUMBERS, TG_USERNAMES, giftImageFromUri, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor } from './telegramItems';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
@@ -141,6 +141,23 @@ function nftLabel(n: any, meta: any): string {
     return 'Item #' + String(n?.index ?? '?');
 }
 
+/** Pictures of Telegram gifts, by raw item address. Filled from the same indexer reads as
+ *  the names, and only for items whose collection is on our vetted gift list. */
+const imageCache = new Map<string, string>();
+function rememberImage(n: any): void {
+    try {
+        if (!n?.collection_address) return;
+        if (knownCollectionKind(Address.parse(n.collection_address)) !== 'gift') return;
+        const img = giftImageFromUri(n?.content?.uri);
+        if (img) imageCache.set(Address.parse(n.address).toRawString(), img);
+    } catch { /* pictures are best effort */ }
+}
+/** The picture for an item, if it is a vetted Telegram gift whose name was loaded. */
+export function nftImage(nft: Address | string | null | undefined): string | null {
+    if (!nft) return null;
+    try { return imageCache.get((typeof nft === 'string' ? Address.parse(nft) : nft).toRawString()) ?? null; } catch { return null; }
+}
+
 /** NFTs the wallet owns right now, from toncenter's indexer, vetted collections first.
  *  Read-only and best effort: a failed lookup just leaves the address box. */
 export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> {
@@ -155,6 +172,7 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
                 const collection = n.collection_address ? Address.parse(n.collection_address) : null;
                 const collectionName = collection ? knownCollectionName(collection) : null;
                 const name = nftLabel(n, j.metadata?.[n.address]);
+                rememberImage(n);
                 const own = collection ? j.metadata?.[n.collection_address]?.token_info?.[0]?.name : null;
                 const ownName = typeof own === 'string' && own.trim() ? own.trim().slice(0, 40) : (collection ? 'Collection ' + collection.toString().slice(-6) : 'No collection');
                 const group = { key: collection ? collection.toRawString() : 'none', label: collectionName ?? ownName, vetted: !!collectionName };
@@ -201,7 +219,7 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
         try {
             const j = await indexFetch(`${INDEX_API}/nft/items?${q}&limit=50`);
             for (const n of j.nft_items ?? []) {
-                try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); } catch { /* skip */ }
+                try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); rememberImage(n); } catch { /* skip */ }
             }
         } catch { /* names are best effort */ }
     }

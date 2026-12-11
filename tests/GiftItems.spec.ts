@@ -1,6 +1,6 @@
 import { Address, toNano } from '@ton/core';
 import {
-    TG_NUMBERS, TG_USERNAMES, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor,
+    TG_NUMBERS, TG_USERNAMES, giftImageFromUri, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor,
 } from '../app/src/telegramItems';
 
 // Item 30 (11 Dec 2026): Telegram gifts answer the same get_telemint_token_name getter as
@@ -54,5 +54,24 @@ describe('Telegram gifts vs usernames and numbers', () => {
         expect(labelFromUri('https://nft.fragment.com/gift/plushpepe-1081.json')).toBe('Plushpepe #1081');
         expect(labelFromUri('https://nft.fragment.com/gift/durovscap-915.json')).toBe('Durovscap #915');
         expect(labelFromUri('https://example.com/item/1.json')).toBeNull();
+    });
+});
+
+describe('gift pictures', () => {
+    it('builds the picture link only from Fragment gift metadata', () => {
+        expect(giftImageFromUri('https://nft.fragment.com/gift/vicecream-330610.json')).toBe('https://nft.fragment.com/gift/vicecream-330610.webp');
+        expect(giftImageFromUri('https://nft.fragment.com/gift/plushpepe-1081.json')).toBe('https://nft.fragment.com/gift/plushpepe-1081.webp');
+    });
+    it('refuses anything else', () => {
+        for (const u of [
+            'http://nft.fragment.com/gift/vicecream-330610.json',
+            'https://nft.fragment.com.evil.io/gift/vicecream-330610.json',
+            'https://evil.io/nft.fragment.com/gift/vicecream-330610.json',
+            'https://nft.fragment.com/username/durov.json',
+            'https://nft.fragment.com/gift/../x-1.json',
+            'https://nft.fragment.com/gift/vicecream-330610.json?x=1',
+            'https://nft.fragment.com/gift/Vice"Cream-1.json',
+            '', null, undefined, 42,
+        ]) expect(giftImageFromUri(u)).toBeNull();
     });
 });

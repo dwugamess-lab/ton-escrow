@@ -66,7 +66,7 @@ export function NftPicker({ me, value, onPick }: { me: string; value: string; on
         const on = !!sel && sel.equals(n.address);
         return view === 'tiles'
             ? <button key={n.address.toString()} className={'ptile' + (on ? ' on' : '')} aria-pressed={on} onClick={() => onPick(n)}>{n.name}</button>
-            : <button key={n.address.toString()} className={'prow' + (on ? ' on' : '')} aria-pressed={on} onClick={() => onPick(n)}><Monogram name={n.name} size={32} /><span className="grow">{n.name}</span><span className="small muted">{n.group.label}</span></button>;
+            : <button key={n.address.toString()} className={'prow' + (on ? ' on' : '')} aria-pressed={on} onClick={() => onPick(n)}><Monogram name={n.name} size={32} nft={n.address} /><span className="grow">{n.name}</span><span className="small muted">{n.group.label}</span></button>;
     };
     const body = (g: Group) => {
         const expanded = open[g.key] || searching;

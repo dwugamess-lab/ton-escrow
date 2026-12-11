@@ -3,7 +3,7 @@ import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
 import { EXPLORER, GAS, HAS_GIFTS, knownCollectionKind, knownCollectionName } from '../config';
 import { Verification, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
-import { Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
+import { GiftWalletNote, Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
 
 type Cat = 'all' | 'user' | 'num' | 'gift';
 type Sort = 'new' | 'low' | 'high' | 'name';
@@ -68,6 +68,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
                     <option value="new">Newest</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option>
                 </select>
             </div>
+            {cat === 'gift' && <GiftWalletNote />}
             <div className="row small muted refreshrow">
                 <span className="grow">{refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
                 <button className="link" disabled={refreshing} onClick={onRefresh}>Refresh</button>
@@ -94,7 +95,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
                 const s = i.st.s; const n = nameOf(names, s.cfg.nft);
                 return (
                     <button key={i.c.address.toString()} className="card lcard" onClick={() => onOpen(i)}>
-                        <Monogram name={n} />
+                        <Monogram name={n} nft={s.cfg.nft} />
                         <span className="grow"><span className="lname">{n}</span><br /><TrustLabel v={checks[i.c.address.toString()]} />{i.c.createdAt ? <span className="small muted"> · {ago(i.c.createdAt)}</span> : null}</span>
                         <b>{ton(s.price)} GRAM</b>
                     </button>
@@ -139,7 +140,7 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: {
         <div className="stack">
             <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Item</div>
             <div className="hero">
-                <Monogram name={n} size={88} />
+                <Monogram name={n} size={88} nft={s.cfg.nft} />
                 <h1 className="h1">{n}</h1>
                 <TrustLabel v={v} />
                 <div className="price">{ended && s.closed && s.nftTo && !s.nftTo.equals(s.cfg.seller) ? 'Sold for ' : ''}{ton(s.price)} GRAM</div>

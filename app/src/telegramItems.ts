@@ -60,4 +60,14 @@ export function labelFromUri(uri: string): string | null {
     return null;
 }
 
+/** The picture of a Telegram gift, from its metadata link. Only Fragment's own gift links
+ *  are accepted ("https://nft.fragment.com/gift/vicecream-330610.json"), and the picture
+ *  link is built here on the same host, so metadata can never point the app at another
+ *  site. Callers must also check that the item's collection is on our gift list. */
+export function giftImageFromUri(uri: unknown): string | null {
+    if (typeof uri !== 'string') return null;
+    const m = uri.match(/^https:\/\/nft\.fragment\.com\/gift\/([a-z0-9]{1,40}-\d{1,9})\.json$/);
+    return m ? `https://nft.fragment.com/gift/${m[1]}.webp` : null;
+}
+
 export type ItemKind = 'username' | 'number' | 'gift' | 'other';

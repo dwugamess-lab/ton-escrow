@@ -85,7 +85,7 @@ export function RecordPage({ rec, names, updated, onBack }: { rec: TradeRecord; 
                 const n = nameOf(names, x.nft);
                 return (
                     <div key={x.item.c.address.toString()} className="card trade grey">
-                        <div className="row"><span className="row"><Monogram name={n} size={32} /><b>{n}</b></span><b>{ton(x.price)} GRAM</b></div>
+                        <div className="row"><span className="row"><Monogram name={n} size={32} nft={x.nft} /><b>{n}</b></span><b>{ton(x.price)} GRAM</b></div>
                         <div className="small muted2">{x.at ? `started ${ago(x.at)} · ` : ''}<a href={`${EXPLORER}/${x.item.c.address.toString()}`} target="_blank" rel="noreferrer">View the trade contract</a></div>
                     </div>
                 );

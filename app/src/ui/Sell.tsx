@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
-import { GAS, knownCollectionName } from '../config';
+import { GAS, HAS_GIFTS, knownCollectionName } from '../config';
 import { OwnedNft, TxMessage, client, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
 import { NftPicker } from './Picker';
-import { Item, Monogram, Send } from './common';
+import { GiftWalletNote, Item, Monogram, Send } from './common';
 
 type Picked = { address: Address; name: string; collection: Address | null; collectionLabel: string; vetted: boolean };
 type Step = 'pick' | 'price' | 'review' | 'sign';
@@ -44,6 +44,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
             <h1 className="h1">What do you want to sell?</h1>
             <button className="link left" onClick={onPrivate}>Selling to someone you already agreed with? Sell to a specific person ›</button>
             <NftPicker me={me} value={picked?.address.toString() ?? ''} onPick={pickOwned} />
+            {HAS_GIFTS && <GiftWalletNote selling />}
             <details className="small"><summary className="muted">Paste an item address instead</summary>
                 <div className="row"><input placeholder="NFT item address" value={paste} onChange={(e) => setPaste(e.target.value)} /><button className="ghost" onClick={usePaste}>Use</button></div>
             </details>
@@ -55,7 +56,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
 
     if (!picked) { setStep('pick'); return null; }
     const card = (
-        <div className="card itemcard"><Monogram name={picked.name} /><div><div className="lname">{picked.name}</div><div className={'small ' + (picked.vetted ? 'ok' : 'warnc')}>{picked.vetted ? `✓ Twinseal-verified · ${picked.collectionLabel}` : 'Unverified collection'}</div></div></div>
+        <div className="card itemcard"><Monogram name={picked.name} nft={picked.address} /><div><div className="lname">{picked.name}</div><div className={'small ' + (picked.vetted ? 'ok' : 'warnc')}>{picked.vetted ? `✓ Twinseal-verified · ${picked.collectionLabel}` : 'Unverified collection'}</div></div></div>
     );
 
     if (step === 'price') {
@@ -226,7 +227,7 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
             {(initialBuyer || initialPrice) && <div className="small muted2">Buyer and price filled in from your chat. Check both, then review. Nothing is sent until you confirm in your wallet.</div>}
             {itemNote && <div className={itemNote.startsWith('Looking') ? 'small muted' : 'warnc small'}>{itemNote}</div>}
             <div className="small muted2">For a price you agreed in chat. Both sides deposit; the swap happens automatically. If the deadline passes, everyone gets their deposit back.</div>
-            {picked ? <div className="card itemcard"><Monogram name={picked.name} /><div className="grow"><div className="lname">{picked.name}</div><div className="small muted">{picked.collectionLabel}</div></div><button className="link" onClick={() => setPicked(null)}>Change</button></div>
+            {picked ? <div className="card itemcard"><Monogram name={picked.name} nft={picked.address} /><div className="grow"><div className="lname">{picked.name}</div><div className="small muted">{picked.collectionLabel}</div></div><button className="link" onClick={() => setPicked(null)}>Change</button></div>
                 : <NftPicker me={me} value="" onPick={(n) => setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted })} />}
             <label className="field"><span className="lbl">Buyer's wallet address</span><input value={buyerS} onChange={(e) => setBuyer(e.target.value)} placeholder="UQ… or EQ…" /></label>
             <div className="row">
