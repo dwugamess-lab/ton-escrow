@@ -311,6 +311,25 @@
       "test": "Every entry matches a merged PR (dates in SGT from the merge time); the website shows the list on a phone-sized window with no console errors and its link opens the full log; npm test passes; cd app && npm run build passes",
       "done": true,
       "note": "Dec 11 (SGT): 'Security updates' section at the top of docs/SECURITY_REVIEW.md (6, 8, 9, 10, 11 Dec plus a 3-5 Dec summary line; each entry names its PRs, dates from merge times in SGT); website section #updates (nav link Updates, footer link), checked at 390x844 and 1280x900 with no console errors; app Beta and safety sheet links to the log; rule 7 in CLAUDE.md. npm test 244/244; app build passes."
+    },
+    {
+      "id": 44,
+      "task": "Telegram gifts, batch 3 (owner approved 11 Dec 2026: 'add the top 100 gifts'): add the rest of the top 100 Telegram gift collections on Getgems (by 30-day volume) that are not yet listed, with the same 6 on-chain checks as items 31 and 37 (known v1/v2 item code, no owner, no royalty, no editor, first transaction from the gift deployer, real on-chain items). A collection that fails any check or has a new item code is held back and reported, not added. Mirage Lamps stays out (owner decision 11 Dec). Floor price must be under the 500 GRAM beta cap (rule 6 in docs/GIFT_COLLECTIONS.md); collections skipped for their floor are listed in the report",
+      "test": "Every new address has its check recorded in docs/GIFT_COLLECTIONS.md; tests/GiftCollections.spec.ts passes; npm test passes; app build passes",
+      "done": false
+    },
+    {
+      "id": 45,
+      "task": ".ton domains (TON DNS), build (owner chose 11 Dec 2026 after a 6-AI spar, all agreed; this is the build for item 34). Official collection EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz only (no owner, no royalty). Expiry = last renewal + 1 year, read on-chain: show the expiry date on the item, in Sell and before paying; refuse listing, offers and private deals when fewer than 60 days remain (or would remain at the trade deadline); re-check expiry right before the buyer pays. Domain name shown as name.ton with its own icon and a Domains filter. Add the collection to the app allowlist and chat-server COLLECTIONS. No smart contract change. If the chain data does not answer something (e.g. what happens to the editor on transfer), stop and say so",
+      "test": "New tests in tests/ cover: expiry read from chain data, 60-day refusal at listing and at pay time, a domain from a fake collection is refused, name shown as name.ton; npm test passes; app build passes",
+      "done": false
+    },
+    {
+      "id": 46,
+      "task": ".ton domains, owner smoke test on mainnet: list a cheap .ton domain from the main wallet at 1 GRAM, buy it with the second wallet, then check on-chain that the domain moved, the seller got paid and the domain's editor (who can change where it points) is now the buyer",
+      "test": "On-chain: domain owner = buyer, editor = buyer, seller received the price; owner sees Sold in History",
+      "owner": true,
+      "done": false
     }
   ]
 }
