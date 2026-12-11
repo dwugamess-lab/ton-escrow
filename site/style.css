@@ -199,3 +199,4 @@ details.scam summary{color:var(--amb)}
 .live i{width:8px;height:8px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 4px rgba(62,224,176,.16)}
 .live b{font:500 15px/1 "Geist Mono",monospace;color:var(--ink)}
 .live a{color:var(--mint);text-decoration:none;font-weight:500}.live a:hover{text-decoration:underline}
+.txt p.fine{font-size:15px;margin-top:22px;max-width:30em;padding-left:12px;border-left:2px solid var(--hair2)}

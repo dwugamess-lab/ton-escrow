@@ -60,7 +60,7 @@
 
 <section class="story" id="story">
   <div class="w">
-    <div class="shead"><span class="kick">How it works</span><h2 class="mt22">Three moves. Zero trust.</h2><p class="lede">You never hand your username or your GRAM to a person, or to us.</p></div>
+    <div class="shead"><span class="kick">How it works</span><h2 class="mt22">Four moves. Zero trust.</h2><p class="lede">You never hand your username or your GRAM to a person, or to us.</p></div>
     <div>
       <article class="ch">
         <div class="txt"><div class="num">01 / LOCK</div><h3>Lock it in its own contract.</h3><p>List a username from your wallet, or offer GRAM on any name. Each trade gets a fresh contract that only this trade uses.</p><ul><li>Seller can cancel a listing any time</li><li>Buyer can withdraw an offer any time</li></ul></div>
@@ -73,6 +73,10 @@
       <article class="ch">
         <div class="txt"><div class="num">03 / SWAP</div><h3>Both sides cross at once.</h3><p>The username goes to the buyer and the GRAM to the seller in the same step. Every trade lands on a public record anyone can check.</p><ul><li>No Twinseal wallet in between</li><li>Admins can't move what a trade holds</li></ul></div>
         <div class="stage3"><div class="ph"><div class="s"><div class="isl"></div><div class="bar"></div><img src="img/app5.jpg" alt="Twinseal on-chain record of completed trades"></div></div></div>
+      </article>
+      <article class="ch">
+        <div class="txt"><div class="num">04 / TALK</div><h3>Message sellers without sharing your Telegram profile.</h3><p>In deal chat they see only your wallet address, never your Telegram name, @username or photo. Agree a price, then lock it in escrow from the same chat.</p><ul><li>The app tells you if your wallet can point to you</li><li>Chat can never move your GRAM</li></ul><p class="fine">Your wallet is public on the blockchain: a Telegram username or a "Gifted by" gift in it can point to you. For more privacy, trade from a separate wallet.</p></div>
+        <div class="stage3"><div class="ph"><div class="s"><div class="isl"></div><div class="bar"></div><img src="img/app6.jpg" alt="Deal chat: the buyer sees the seller only as a wallet address, and the seller suggests a price"></div></div></div>
       </article>
     </div>
   </div>
@@ -110,7 +114,7 @@
         <div class="st"><b>Admins can't touch a trade.</b><p>2 of 3 signatures for any change; fee never above 3%. <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md">How ↗</a></p></div>
         <div class="st"><b>Only checked items.</b><p>Usernames, +888 numbers, 95 Telegram gift collections and .ton domains. Each collection is checked on-chain, and items that can be edited after you buy them are never allowed.</p></div>
         <div class="st"><b>Chat can't move money.</b><p>Deal chat only carries words. You still check and sign every trade in your own wallet.</p></div>
-        <div class="st"><b>Open code, 240+ tests.</b><p>Public source, fuzz tests, free scanners. <a href="https://github.com/dwugamess-lab/ton-escrow">Code ↗</a></p></div>
+        <div class="st"><b>Open code, 280+ tests.</b><p>Public source, fuzz tests, free scanners. <a href="https://github.com/dwugamess-lab/ton-escrow">Code ↗</a></p></div>
         <div class="addr"><div><small>Registry contract</small><code>EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3</code></div><a class="btn b2 sm" href="https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3">Verify ↗</a></div>
       </div>
       <div class="col no">
@@ -131,6 +135,7 @@
     <ol class="days" tabindex="0" aria-label="Security updates, newest first. Scroll for older days.">
       <li><time datetime="2026-12-12">12 Dec 2026</time><ul>
         <li><b>.ton domains with a renewal check.</b> Only the official TON DNS collection. Buying is turned off when a domain's yearly renewal is less than 60 days away, checked again right before you pay.</li>
+        <li><b>Privacy warnings in deal chat.</b> Before you sell a gift whose public page says who gave it, the app shows that line and asks you to confirm. Chats also tells you if your wallet holds something that can point to you.</li>
       </ul></li>
       <li><time datetime="2026-12-11">11 Dec 2026</time><ul>
         <li><b>Deal chat reviewed line by line.</b> Five AIs argued over the chat server until all agreed: 30 problems found and fixed, each with a test. Chat can't move GRAM or items.</li>
@@ -173,7 +178,7 @@
       <details><summary>Why the 500 GRAM limit?</summary><p>Twinseal is new and not professionally audited. The limit keeps any mistake small. It goes up only after an audit.</p></details>
       <details><summary>What if Twinseal disappears?</summary><p>Each trade lives in its own contract on the blockchain, not on our servers. Cancelling and refunding are messages from your wallet straight to that contract, though without our app this needs some technical help.</p></details>
       <details><summary>I found a bug. What do I do?</summary><p>Please don't post it publicly. Use the private form on the <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">bug bounty</a> page. Reward amounts are not set yet; valid reports are credited.</p></details>
-      <details><summary>Who can read my deal chat?</summary><p>Only you and the other side of the trade see it in the app. It is not end-to-end encrypted, so our server could technically read it. Never share recovery words or send GRAM outside a Twinseal trade.</p></details>
+      <details><summary>Who can read my deal chat?</summary><p>Only you and the other side of the trade see it in the app. They see your wallet address, never your Telegram name, @username or photo. But your wallet is public: a Telegram username, +888 number, .ton name or "Gifted by" gift in it can point to you, so use a separate wallet for more privacy. Chat is not end-to-end encrypted, so our server could technically read it. Never share recovery words or send GRAM outside a Twinseal trade.</p></details>
       <details class="scam"><summary>Someone says they're Twinseal support.</summary><p>That's a scammer. We never message first, Twinseal staff never appear in your deal chat, and we never ask for recovery words. Only @TwinsealBot is ours.</p></details>
     </div>
   </div>
