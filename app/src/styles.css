@@ -300,3 +300,15 @@ header { justify-content: space-between; margin-bottom: 8px; }
 .lcard > .grow > .lname { display: block; }
 .lcard > b { flex: none; margin-left: auto; }
 .lsub { display: block; contain: inline-size; }
+
+/* Locked (end-to-end encrypted) chat, item 60 */
+.pill.lockpill { color: var(--ok); display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; }
+.pill.lockpill svg { width: 11px; height: 11px; }
+.lockcard { align-self: stretch; margin: 6px 0; border-radius: 16px; background: var(--bg2); border: 1px solid var(--line, rgba(127,127,127,.3)); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
+.lockcard .btn { margin-top: 2px; }
+.sysline.keyline { color: var(--warn); }
+.bubble.waitingb { opacity: .75; border: 1px dashed #9db8d3; }
+.bubble.lockedprob { background: none; border: 1px dashed var(--warn); color: var(--warn); }
+.bubble.lockedprob .btime { color: var(--muted); }
+.lockcard.warncard { border-color: var(--warn); color: var(--warn); }
+.lockcard.warncard div { color: var(--text, inherit); }

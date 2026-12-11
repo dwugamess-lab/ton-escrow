@@ -14,8 +14,20 @@ export interface ChatSummary {
     preview?: string | null; // null: unchanged since the "since" the app passed (keep the old one)
     archived?: boolean;  // no new message for 30 days: shown under "Archived", still readable
 }
-export interface ChatMessage { id: string; seq: number; mine: boolean; text: string; at: number; hasLink: boolean; hasAddress?: boolean }
-export interface ChatDetail extends ChatSummary { messages: ChatMessage[]; theyReadUpTo: number; blockedByMe: boolean; paused: boolean }
+export interface ChatMessage {
+    id: string; seq: number; mine: boolean; text: string; at: number; hasLink: boolean; hasAddress?: boolean;
+    /** Locked (end-to-end encrypted) message: the server sends the envelope; the app opens it and fills text. */
+    locked?: boolean; envelope?: string;
+    /** Locked message that failed a check on this phone (never shown as text). */
+    problem?: string;
+    lockedFlags?: string[];
+}
+export interface LockedAck { mine: boolean; ack: string; sig: string; at: number }
+export interface ChatDetail extends ChatSummary {
+    messages: ChatMessage[]; theyReadUpTo: number; blockedByMe: boolean; paused: boolean;
+    // Only when the server's locked-chat switch is on:
+    lockedChat?: boolean; me?: string; otherRaw?: string; acks?: LockedAck[]; theyWaitForMe?: boolean; iWait?: boolean;
+}
 export interface TonProofItem { timestamp: number; domain: { lengthBytes: number; value: string }; payload: string; signature: string }
 
 export class ChatError extends Error {
@@ -142,6 +154,15 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         setListingAlerts: (b: { on: false } | { on: true; every: number; kinds: AlertKind[]; maxPrice: string | null }) =>
             call<ListingAlerts>('POST', '/api/listing-alerts', b),
         setSalesRecap: (on: boolean) => call<ListingAlerts>('POST', '/api/sales-recap', { on }),
+        // Locked chat (items 58-60)
+        keyLog: (wallet: string) => call<{ entries: any[]; head: string | null; seq: number; pending: any }>('GET', `/api/keys/${encodeURIComponent(wallet)}`),
+        keyNonce: () => call<{ nonce: string }>('GET', '/api/keys/nonce'),
+        keyStep: (entry: string, auth: unknown) => call<{ pending: boolean; seq: number; hash: string; readyAt?: number }>('POST', '/api/keys', { entry, auth }),
+        keyFinish: () => call<{ ok: true }>('POST', '/api/keys/pending/finish', {}),
+        keyCancel: (device: string, sig: string) => call<{ ok: true }>('POST', '/api/keys/pending/cancel', { device, sig }),
+        sendLocked: (id: string, envelope: string) => call<{ id: string; seq: number; at: number }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { envelope }),
+        ack: (id: string, ack: string, sig: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/ack`, { ack, sig }),
+        wait: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/wait`, {}),
     };
 }
 export type ChatClient = ReturnType<typeof chatClient>;

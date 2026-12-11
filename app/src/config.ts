@@ -10,6 +10,9 @@ export const APP_NAME = 'Twinseal';
 export const DEPLOY_OWNER = import.meta.env.VITE_OWNER ? Address.parse(import.meta.env.VITE_OWNER) : null;
 export const DEPLOY_FEE_WALLET = import.meta.env.VITE_FEE_WALLET ? Address.parse(import.meta.env.VITE_FEE_WALLET) : null;
 export const BETA_CAP_TEXT = '500 GRAM';
+// Locked (end-to-end encrypted) chat, items 56-67: OFF unless the build sets VITE_E2EE=1. Stays off for
+// everyone until the owner's real-phone test (item 66) passes. The chat server has its own switch (E2EE).
+export const E2EE_ON = (import.meta.env.VITE_E2EE as string | undefined) === '1';
 // Telegram bot username (without @). Used for deal links that open inside Telegram.
 export const BOT_USERNAME = (import.meta.env.VITE_BOT_USERNAME as string | undefined) || '';
 // TON Connect chain id: wallets on the other network are refused, so nobody
