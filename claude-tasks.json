@@ -274,7 +274,8 @@
       "id": 40,
       "task": "New-listing alerts, app part: an 'Alerts' switch on the Market screen opens a small sheet: on/off (off by default), how often (every 4, 8 or 12 hours, or once a day; once a day pre-selected), which kinds (Usernames, Numbers, Gifts) and an optional max price in GRAM. Turning on asks Telegram to let @TwinsealBot message the person. Plain messages for every error (e.g. 'Open @TwinsealBot and press Start, then try again'). Terms & Privacy say what is stored (Telegram user id and these choices, deleted when alerts are turned off) and that alerts are never financial advice",
       "test": "cd app && npm run build passes; npm test passes; checked on a phone-sized window (sheet opens, saves, shows errors); Terms text updated",
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): app/src/ui/ListingAlerts.tsx: 'Alerts' button next to Refresh on the Market (only inside Telegram, when chat is set up) opens the sheet; it asks the server only when opened (Privacy page: login data is sent only when you use it), and remembers On/Off on the device. Turning on asks Telegram's 'allow messages' first; if the bot can't message the person, a button opens @TwinsealBot to press Start. Alert buttons t.me/TwinsealBot?startapp=item_<listing> open that listing, only if it is on the app's own checked Market list. Terms & Privacy: new 'New-listing alerts' paragraph. 2 new tests (link and max-price rules); npm test 239/239; mainnet build passes; checked at 375x740 with a mocked server (sheet, bad price error, turned on, saved)."
     },
     {
       "id": 41,

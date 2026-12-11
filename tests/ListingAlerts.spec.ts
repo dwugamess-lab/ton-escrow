@@ -13,6 +13,7 @@ import {
 } from '../chat-server/src/listings';
 import { telemintLabel as appLabel, TG_USERNAMES, TG_NUMBERS } from '../app/src/telegramItems';
 import { Sale, SaleState } from '../build/Marketplace/Marketplace_Sale';
+import { cleanMaxPrice, itemFromStart } from '../app/src/chatCore';
 
 function d1(db: DatabaseSync): D1 {
     const stmt = (sql: string, args: any[] = []): D1Stmt => ({
@@ -413,5 +414,21 @@ describe('listing alerts: the bot webhook', () => {
         });
         await other.alertsRun(env);
         expect(tgCalls.map((c) => c.method)).toEqual(['getWebhookInfo']);
+    });
+});
+
+describe('listing alerts: app helpers (item 40)', () => {
+    it('reads only well-formed listing links', () => {
+        const a = addr('11').toString({ urlSafe: true, bounceable: true });
+        expect(itemFromStart(`item_${a}`)).toBe(a);
+        for (const bad of [null, undefined, '', 'item_', `deal_${a}`, `item_${a}x`, 'item_<script>', `item_${a.slice(1)}`]) expect(itemFromStart(bad as any)).toBeNull();
+    });
+
+    it('accepts the same max prices as the server', () => {
+        expect(cleanMaxPrice('')).toBeNull();
+        expect(cleanMaxPrice(' 50 ')).toBe('50');
+        expect(cleanMaxPrice('12,5')).toBe('12.5');
+        for (const bad of ['abc', '0', '-1', '1e3', '200000', '1.0000000001']) expect(cleanMaxPrice(bad)).toBe('bad');
+        for (const ok of ['50', '12.5', '0.1', '100000']) expect(typeof parseChoice({ every: 4, kinds: ['gift'], maxPrice: cleanMaxPrice(ok) })).toBe('object');
     });
 });

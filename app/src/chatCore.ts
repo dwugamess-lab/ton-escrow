@@ -138,9 +138,34 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         block: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/block`, {}),
         unblock: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/unblock`, {}),
         report: (id: string, reason: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/report`, { reason }),
+        listingAlerts: () => call<ListingAlerts>('GET', '/api/listing-alerts'),
+        setListingAlerts: (b: { on: false } | { on: true; every: number; kinds: AlertKind[]; maxPrice: string | null }) =>
+            call<ListingAlerts>('POST', '/api/listing-alerts', b),
     };
 }
 export type ChatClient = ReturnType<typeof chatClient>;
+
+// ---------- new-listing alerts (item 40) ----------
+export type AlertKind = 'username' | 'number' | 'gift';
+export interface ListingAlerts { on: boolean; every: number; kinds: AlertKind[]; maxPrice: string | null; available?: boolean; bot?: string | null }
+export const ALERT_EVERY = [4, 8, 12, 24] as const;
+export const everyText = (h: number) => (h === 24 ? 'Once a day' : `Every ${h} hours`);
+
+/** The max price as typed: '' = any price; else a plain GRAM amount (like the server accepts), or 'bad'. */
+export function cleanMaxPrice(s: string): string | null | 'bad' {
+    const t = s.trim().replace(',', '.');
+    if (!t) return null;
+    if (!/^\d{1,6}(\.\d{1,9})?$/.test(t)) return 'bad';
+    const n = Number(t);
+    return n > 0 && n <= 100000 ? t : 'bad';
+}
+
+/** Listing address from a start parameter like "item_EQ..." (alert buttons), else null. The app then
+ *  opens it only if it is on its own Market list (genuine, checked like every listing). */
+export function itemFromStart(sp: string | null | undefined): string | null {
+    const m = /^item_([A-Za-z0-9_-]{48})$/.exec(sp ?? '');
+    return m ? m[1] : null;
+}
 
 /** Chat id from a start parameter like "chat_0123456789abcdef01234567", else null. */
 export function chatIdFromStart(sp: string | null | undefined): string | null {
