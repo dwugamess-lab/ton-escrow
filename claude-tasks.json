@@ -324,14 +324,16 @@
       "task": "Live 'completed trades' counter, step 2, website: the twinseal-home site shows 'N trades completed on-chain' (and the GRAM total) only when the count is MORE than 10, with a link to the on-chain record. The page keeps NO scripts: a small Cloudflare Pages Function reads /api/stats on the server, caches it 10 minutes and writes the number into the HTML; if the chat server can't be reached or the count is 10 or less, the page is served exactly as today. The Safety 'A short track record' line keeps matching the real count (CLAUDE.md rule 8)",
       "test": "Tests in tests/ for the function: count 10 -> no counter; 11 -> counter with the right number; server down or bad answer -> page unchanged; no script tag ever added. Website checked at 390x844 and 1280x900 with a mocked count of 11, no console errors. npm test passes",
       "owner": false,
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): site/_worker.js (Pages advanced mode, runs on Cloudflare, not in the browser) + site/_routes.json (only / and /index.html go through it; assets untouched). Reads GET /api/stats (2 s timeout, cached 10 min), shows the counter under the hero numbers and rewrites the Safety track-record line only when completed > 10 and the first count is finished; anything else = page byte-for-byte as site/index.html. Sets the same security headers as site/_headers (test checks they match). 6 tests in tests/SiteCounter.spec.ts; npm test 254/254; checked at 390x844 and 1280x900 with a mocked count of 27."
     },
     {
       "id": 46,
       "task": "Live 'completed trades' counter, owner steps: after the merge, add the secret TEST_WALLETS on Cloudflare worker twinseal-chat (the owner's own test wallets, so their test trades are not counted), then open twinseal-home.pages.dev and check that no counter shows yet (today's count is below 11)",
       "test": "Owner confirms the secret is saved; /api/stats answers; the website shows no counter while the count is 10 or less",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "Not needed: the owner decided on 11 Dec 2026 to count every completed trade, including their own test trades, so TEST_WALLETS stays unset (the option remains in the code). The website's Safety line says the count includes our own early test trades."
     },
     {
       "id": 47,
