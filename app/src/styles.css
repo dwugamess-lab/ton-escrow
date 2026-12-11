@@ -283,9 +283,15 @@ header { justify-content: space-between; margin-bottom: 8px; }
 @media (prefers-reduced-motion: reduce) { .chatfeed > *, .stopcard, .chaincard, .proposal, .escrowbar { animation: none; } .iconbtn, .escrowbar .btn { transition: none; } }
 .privnote { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); } .privnote ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 
-/* Long names (e.g. long .ton domains, +888 numbers, long @usernames) must never run over the label next to them:
-   names break onto the next line, and the collection label can shrink and wrap on the right. */
-.grow, .lname, .prow > span, .row > .row b { overflow-wrap: anywhere; word-break: break-word; }
-.prow > .small { flex: 0 1 auto; max-width: 42%; text-align: right; }
-.row > .row { min-width: 0; flex: 0 1 auto; }
-.row > .row ~ b, .row > .row ~ .pill { flex: none; }
+/* Long names (e.g. long .ton domains, +888 numbers, long @usernames) must never run over what sits next to them:
+   only a name that cannot fit the row at all breaks onto a second line. */
+.grow, .lname, .row > .row b { overflow-wrap: anywhere; word-break: break-word; }
+/* Name first: in My trades and Record, when a name and its badge or price don't fit on one line,
+   the badge or price moves to its own line on the right, so the name gets the full width. */
+.row > .row { min-width: 0; flex: 1 1 auto; justify-content: flex-start; }
+.row > .row ~ b, .row > .row ~ .pill { flex: none; margin-left: auto; }
+.trade > .row:first-child { flex-wrap: wrap; row-gap: 4px; }
+/* Market: a long name gets the full width and the price moves to its own line on the right. */
+.lcard.long { flex-wrap: wrap; row-gap: 2px; }
+.lcard.long > .grow { flex-basis: calc(100% - 76px); }
+.lcard.long > b { flex-basis: 100%; text-align: right; }
