@@ -212,6 +212,39 @@
       "test": "Every new scanner finding is fixed with a test or written down with the reason (docs/SECURITY_REVIEW.md); the workflow runs on scripts/ and site/; npm test passes",
       "done": true,
       "note": "Dec 11 (SGT): the scanner workflow (chat-security-scan.yml, 'Security scan (code, secrets, libraries)') now also covers scripts/ (keeper bot and admin scripts) and site/ with CodeQL, Semgrep (11 packs) and ESLint; njsscan run once on the compiled scripts. Result: 0 security findings; 6 ESLint file-path warnings in scripts are false alarms (paths come from the workflow or fixed names). Contracts: Misti 0.9 + TSA v0.5.3 weekly (last 7 Dec: only gas/style hints and intended rejections); no other free Tact scanner exists; checked by hand against TONScanner's 8 defects and Trail of Bits' TON checklist: nothing new, no contract change. Details in docs/SECURITY_REVIEW.md. npm test 195 passed (no code changed since that run)."
+    },
+    {
+      "id": 30,
+      "task": "Telegram gifts, app support: gift items answer Telegram's get_telemint_token_name like usernames, so (a) the 1 GRAM Telemint top-up must apply ONLY to the Telegram Usernames and Anonymous Numbers collections, never to gifts; (b) names must show as the gift's name and number (e.g. 'Plush Pepe #1081'), never '@plushpepe-1081'; (c) Sell/Deal pickers, Market, My trades, History and the deal chat show gifts correctly with plain wording. Approved by the owner 11 Dec 2026 (gifts first). No contract change",
+      "test": "New tests in tests/ fail before and pass after (top-up only for the 2 Telegram collections, gift labels); npm test passes; cd app && npm run build passes; checked on a phone-sized window",
+      "done": false
+    },
+    {
+      "id": 31,
+      "task": "Telegram gifts, first batch: add about 20 gift collections to the vetted list (app KNOWN_COLLECTIONS mainnet, chat-server COLLECTIONS), picked by Getgems 30-day volume with a floor under the 500 GRAM cap. Each address must be checked on-chain and the evidence written in docs/GIFT_COLLECTIONS.md: deployed by Telegram's gift deployer EQAVgTYjmtsV3VnfkMZB-e_TEs_rhmTyGPTD5fzp2V5sBwm6 (first transaction), item code hash in the known set, no royalty_params, no get_editor. Never accept a collection by code hash or name alone",
+      "test": "Every address in the list has its check recorded; a script or test re-checks the list format; npm test passes; app build passes",
+      "done": false
+    },
+    {
+      "id": 32,
+      "task": "Telegram gifts, owner steps and mainnet smoke test: owner merges, redeploys the chat server (exact command given), sends one cheap gift from Telegram to a TON wallet, then lists it and buys it between the owner's 2 wallets, guided click by click. Gifts do not exist on testnet",
+      "test": "Gift arrives in the buyer wallet and GRAM in the seller wallet (checked on-chain); History shows it for both sides",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 33,
+      "task": "After the audit: gifts fee 0.5% (same as usernames/numbers), decided by the owner 11 Dec 2026, replacing the 1.5% planned for 'other NFTs' on 9 Dec. Prepare it as the registry's default fee (one multisig order) and update the fee texts in the app, website and docs. Not before the audit",
+      "test": "Owner signs the order after the audit; the registry config getter shows defaultFeeBps 50; app and site texts match",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 34,
+      "task": "Later: .ton domains (TON DNS). Only with an expiry check: show the expiry date and refuse listings or deals that could expire within 60 days of the trade deadline. Owner decides when",
+      "test": "Owner approves; tests cover the expiry rule; npm test and app build pass",
+      "owner": true,
+      "done": false
     }
   ]
 }
