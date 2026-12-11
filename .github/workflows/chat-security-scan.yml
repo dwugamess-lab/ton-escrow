@@ -1,7 +1,8 @@
-name: Security scan (chat server and app)
+name: Security scan (code, secrets, libraries)
 
-# Free scanners for the deal chat server (chat-server/) and the Mini App (app/), added 11 Dec 2026.
-# The contract scanners (Misti + TSA) are in security-scan.yml.
+# Free scanners for all of Twinseal's TypeScript and web code, added 11 Dec 2026: the deal chat server
+# (chat-server/), the Mini App (app/), the keeper bot and admin scripts (scripts/; the keeper holds a wallet's
+# recovery words as a secret) and the website (site/). The contract scanners (Misti + TSA) are in security-scan.yml.
 #   codeql    - GitHub CodeQL (security-extended + security-and-quality) on the TypeScript, and on these workflow files
 #   semgrep   - Semgrep community rule packs (JavaScript/TypeScript, React, Node, OWASP Top 10, CWE Top 25, JWT,
 #               XSS, secrets, GitHub Actions)
@@ -15,10 +16,10 @@ name: Security scan (chat server and app)
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['chat-server/**', 'app/**', 'package.json', 'package-lock.json', '.github/**']
+    paths: ['chat-server/**', 'app/**', 'scripts/**', 'site/**', 'package.json', 'package-lock.json', '.github/**']
   push:
     branches: ['main', 'claude/**']
-    paths: ['chat-server/**', 'app/**', 'package.json', 'package-lock.json', '.github/**']
+    paths: ['chat-server/**', 'app/**', 'scripts/**', 'site/**', 'package.json', 'package-lock.json', '.github/**']
   schedule:
     - cron: '41 4 * * 1'   # weekly (Monday): new advisories appear even when the code doesn't change
 
@@ -42,7 +43,7 @@ jobs:
       matrix:
         include:
           - language: javascript-typescript
-            config: "paths: ['chat-server/src', 'app/src']"
+            config: "paths: ['chat-server/src', 'app/src', 'scripts', 'site']"
           - language: actions
             config: "name: workflows"
     steps:
@@ -83,7 +84,7 @@ jobs:
           for pack in p/default p/javascript p/typescript p/react p/nodejs p/owasp-top-ten p/cwe-top-25 p/jwt p/xss p/secrets p/github-actions; do
             out="reports/semgrep-$(echo "$pack" | tr '/' '_').json"
             semgrep scan --metrics=off --disable-version-check --quiet --config "$pack" --json --output "$out" \
-              chat-server/src app/src .github/workflows || true
+              chat-server/src app/src scripts site .github/workflows || true
             if [ -s "$out" ]; then
               echo "== $pack: $(jq '.results | length' "$out") finding(s) in $(jq '(.paths.scanned // []) | length' "$out") file(s), $(jq '.errors | length' "$out") error(s)"
             else
@@ -107,7 +108,7 @@ jobs:
         run: |
           npm ci --prefix .github/security --ignore-scripts --no-audit --no-fund
           .github/security/node_modules/.bin/eslint -c .github/security/eslint.security.cjs --no-inline-config \
-            chat-server/src app/src || true
+            chat-server/src app/src scripts || true
 
   secrets:
     runs-on: ubuntu-24.04
