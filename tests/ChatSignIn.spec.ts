@@ -33,3 +33,40 @@ describe('chat sign-in error text', () => {
         expect(signInErrorText(undefined)).toBe('Your wallet could not finish signing. Try again, or try another wallet app.');
     });
 });
+
+describe('chat sign-in after coming back from the wallet', () => {
+    const { retryUnreachable, whenVisible } = require('../app/src/chatCore');
+    const noSleep = async () => {};
+    it('retries a request that never reached the server, then succeeds', async () => {
+        let n = 0;
+        const r = await retryUnreachable(async () => { n++; if (n < 3) throw new ChatError(0, 'unreachable'); return 'ok'; }, [1, 1, 1], noSleep);
+        expect(r).toBe('ok');
+        expect(n).toBe(3);
+    });
+    it('never retries a server answer (e.g. code expired, wallet moving)', async () => {
+        let n = 0;
+        await expect(retryUnreachable(async () => { n++; throw new ChatError(400, 'Sign-in request expired, try again'); }, [1, 1], noSleep)).rejects.toThrow('expired');
+        expect(n).toBe(1);
+    });
+    it('gives up after the last wait and reports unreachable', async () => {
+        let n = 0;
+        const p = retryUnreachable(async () => { n++; throw new ChatError(0, 'unreachable'); }, [1, 1, 1], noSleep);
+        await expect(p).rejects.toBeInstanceOf(ChatError);
+        expect(n).toBe(4);
+    });
+    it('waits for the page to be visible again, or at most the limit', async () => {
+        await whenVisible(undefined);
+        await whenVisible({ visibilityState: 'visible' });
+        const listeners: Record<string, Function> = {};
+        const doc: any = { visibilityState: 'hidden', addEventListener: (k: string, f: Function) => { listeners[k] = f; }, removeEventListener: jest.fn() };
+        let done = false;
+        const p = whenVisible(doc, 10000).then(() => { done = true; });
+        await Promise.resolve();
+        expect(done).toBe(false);
+        doc.visibilityState = 'visible'; listeners.visibilitychange();
+        await p;
+        expect(done).toBe(true);
+        expect(doc.removeEventListener).toHaveBeenCalled();
+        await whenVisible({ ...doc, visibilityState: 'hidden' }, 5); // limit reached
+    });
+});
