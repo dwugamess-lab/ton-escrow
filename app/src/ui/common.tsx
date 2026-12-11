@@ -45,6 +45,20 @@ export function Monogram({ name, size = 40, nft }: { name: string; size?: number
     return <span className={cls} style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">{ch}</span>;
 }
 
+/** Plain warning about "offchain" Telegram gifts: marketplaces sell gifts that are not yet
+ *  NFTs in a wallet, and those cannot be traded on Twinseal until they are minted. */
+export function GiftWalletNote({ selling }: { selling?: boolean }) {
+    return (
+        <div className="card note small">
+            <b>Gifts must be in your wallet.</b>{' '}
+            {selling
+                ? 'Only gifts that are NFTs in your TON wallet show up here. A gift that is still in Telegram, or that a marketplace marks "Offchain", must first be minted or withdrawn to your wallet.'
+                : 'Twinseal only trades gifts that are real NFTs in a TON wallet.'}
+            {' '}Buying a gift somewhere else to sell here? Check it is not marked "Offchain" before you pay. Offchain gifts cannot be traded here until they are minted, which can take days.
+        </div>
+    );
+}
+
 export function TrustLabel({ v }: { v: Verification | null | undefined }) {
     if (!v) return <span className="small muted">checking…</span>;
     if (v.ok) return <span className="small ok">✓ Twinseal-verified · {v.label}</span>;

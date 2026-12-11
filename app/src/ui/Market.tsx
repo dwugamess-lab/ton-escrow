@@ -3,7 +3,7 @@ import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
 import { EXPLORER, GAS, HAS_GIFTS, knownCollectionKind, knownCollectionName } from '../config';
 import { Verification, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
-import { Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
+import { GiftWalletNote, Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
 
 type Cat = 'all' | 'user' | 'num' | 'gift';
 type Sort = 'new' | 'low' | 'high' | 'name';
@@ -68,6 +68,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
                     <option value="new">Newest</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option>
                 </select>
             </div>
+            {cat === 'gift' && <GiftWalletNote />}
             <div className="row small muted refreshrow">
                 <span className="grow">{refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
                 <button className="link" disabled={refreshing} onClick={onRefresh}>Refresh</button>

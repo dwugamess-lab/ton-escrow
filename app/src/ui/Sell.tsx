@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
-import { GAS, knownCollectionName } from '../config';
+import { GAS, HAS_GIFTS, knownCollectionName } from '../config';
 import { OwnedNft, TxMessage, client, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
 import { NftPicker } from './Picker';
-import { Item, Monogram, Send } from './common';
+import { GiftWalletNote, Item, Monogram, Send } from './common';
 
 type Picked = { address: Address; name: string; collection: Address | null; collectionLabel: string; vetted: boolean };
 type Step = 'pick' | 'price' | 'review' | 'sign';
@@ -44,6 +44,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
             <h1 className="h1">What do you want to sell?</h1>
             <button className="link left" onClick={onPrivate}>Selling to someone you already agreed with? Sell to a specific person ›</button>
             <NftPicker me={me} value={picked?.address.toString() ?? ''} onPick={pickOwned} />
+            {HAS_GIFTS && <GiftWalletNote selling />}
             <details className="small"><summary className="muted">Paste an item address instead</summary>
                 <div className="row"><input placeholder="NFT item address" value={paste} onChange={(e) => setPaste(e.target.value)} /><button className="ghost" onClick={usePaste}>Use</button></div>
             </details>

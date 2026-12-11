@@ -255,6 +255,13 @@
       "test": "Unit test for the picture-link rule (accepts only https://nft.fragment.com/gift/<name>-<n>.json); npm test passes; app build passes",
       "done": true,
       "note": "Dec 11 (SGT): giftImageFromUri in app/src/telegramItems.ts; chain.ts keeps a picture per item only when its collection is on the vetted gift list (knownCollectionKind = gift); Monogram takes an nft prop, shows the picture (lazy, no referrer) and falls back to the letter on error. 2 new tests in tests/GiftItems.spec.ts; npm test 216/216; mainnet build passes."
+    },
+    {
+      "id": 36,
+      "task": "Plain warning about offchain Telegram gifts (owner approved 11 Dec 2026 after buying one by mistake): only gifts that are NFTs in a TON wallet can be traded; gifts still in Telegram or marked \"Offchain\" on a marketplace must be minted or withdrawn first. Show it in Sell step 1 and on the Market when the Gifts filter is on",
+      "test": "App build passes; the note shows in Sell step 1 (when gifts are enabled) and under the Gifts filter",
+      "done": true,
+      "note": "Dec 11 (SGT): GiftWalletNote in app/src/ui/common.tsx, used in Sell step 1 (HAS_GIFTS) and Market (Gifts chip). tsc and mainnet build pass; npm test 216/216 (no logic change)."
     }
   ]
 }
