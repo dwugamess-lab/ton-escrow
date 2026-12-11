@@ -59,4 +59,77 @@ export const GIFT_COLLECTIONS_MAINNET: { address: string; name: string }[] = [
     { address: 'EQDvZ_9Z3tJ9k6eELLtTeuQAz4yOOWyYFZfzqNv2dGJiHvrF', name: 'Westside Signs' },
     // Astral Shards: Getgems 30-day volume 22.6K GRAM, floor 156.9 GRAM (11 Dec 2026)
     { address: 'EQDIReleOkTxCD4g_XEm8xj0LYNg6-zMsTGAAwCA-vEbkGBu', name: 'Astral Shards' },
+    // Batch 2 (item 37, 11 Dec 2026): Getgems 30-day ranks 27-66, floor under 500 GRAM.
+    // Durov's Glasses: Getgems 30-day rank 27, volume 21.7K GRAM, floor 230.9 GRAM (11 Dec 2026)
+    { address: 'EQDsNmzs1xb4df4U439Oo91bp-s2UDP_DxfL-E0Yhf4UULLu', name: "Durov's Glasses" },
+    // Nail Bracelets: Getgems 30-day rank 28, volume 21.6K GRAM, floor 165 GRAM (11 Dec 2026)
+    { address: 'EQAZjuUJmbP-V4Ryowjexh7bIcdNrrojr0WKSpdggB0zbst5', name: "Nail Bracelets" },
+    // Signet Rings: Getgems 30-day rank 30, volume 20.7K GRAM, floor 45.2 GRAM (11 Dec 2026)
+    { address: 'EQCrGA9slCoksgD-NyRDjtHySKN0Ts8k6hdueJkUkZZdD4_K', name: "Signet Rings" },
+    // UFC Strikes: Getgems 30-day rank 31, volume 20.6K GRAM, floor 26.9 GRAM (11 Dec 2026)
+    { address: 'EQDaj18cd61VLZHCHsM7sKbfxBudD3gaSfcN02olVnQ3BCIB', name: "UFC Strikes" },
+    // Victory Medals: Getgems 30-day rank 32, volume 20.4K GRAM, floor 7 GRAM (11 Dec 2026)
+    { address: 'EQC-ZdsouFU-xMa509yP8kzKceZnGV7lSQskxima1Mr3iDYB', name: "Victory Medals" },
+    // Sky Stilettos: Getgems 30-day rank 33, volume 20.3K GRAM, floor 32.3 GRAM (11 Dec 2026)
+    { address: 'EQAkqbUwkuFy5sgkgXEGSr9WSxnbslVCc25Ri9BfAEIzXFU-', name: "Sky Stilettos" },
+    // Input Keys: Getgems 30-day rank 34, volume 19.7K GRAM, floor 8.9 GRAM (11 Dec 2026)
+    { address: 'EQBSIId7sMmlqN8oBGaMNtUeuaLeSQPUR1ByMwpnfWL3hhZq', name: "Input Keys" },
+    // Lol Pops: Getgems 30-day rank 35, volume 19.1K GRAM, floor 6.8 GRAM (11 Dec 2026)
+    { address: 'EQC6zjid8vJNEWqcXk10XjsdDLRKbcPZzbHusuEW6FokOWIm', name: "Lol Pops" },
+    // Eternal Roses: Getgems 30-day rank 37, volume 17.4K GRAM, floor 42.9 GRAM (11 Dec 2026)
+    { address: 'EQDumy3bnZYzV4bSWMSSZkmXqx50XuH5d9RlX_yEi2FNlivk', name: "Eternal Roses" },
+    // Ice Creams: Getgems 30-day rank 38, volume 17.3K GRAM, floor 6.8 GRAM (11 Dec 2026)
+    { address: 'EQBUvskEvmWdp_V6HX-2Tyfp4mFSzMzdg9TaUz6zKVz6Ov3f', name: "Ice Creams" },
+    // Swag Bags: Getgems 30-day rank 39, volume 17.2K GRAM, floor 8.6 GRAM (11 Dec 2026)
+    { address: 'EQCgaTxb2wA_3Bi8Ec4FFNu8CauoHo0VPpnwxdrhAgOrOXvA', name: "Swag Bags" },
+    // Spring Baskets: Getgems 30-day rank 40, volume 16.7K GRAM, floor 8.7 GRAM (11 Dec 2026)
+    { address: 'EQCZ4-h65iTiWDPRPcLlS63gbcS40YBadEFLA4W-iIWUZld0', name: "Spring Baskets" },
+    // Mood Packs: Getgems 30-day rank 41, volume 16.1K GRAM, floor 7.1 GRAM (11 Dec 2026)
+    { address: 'EQBV5XozKA0e06Z5y6eL7pWrUUpEolbPhNdcNS0K4ZDk1jCs', name: "Mood Packs" },
+    // Stellar Rockets: Getgems 30-day rank 42, volume 16K GRAM, floor 7.9 GRAM (11 Dec 2026)
+    { address: 'EQDIruSTyxvq60gUH8j2kkj3qzoBrBaJy9WkKbeNNRasWe4j', name: "Stellar Rockets" },
+    // Easter Eggs: Getgems 30-day rank 43, volume 15.8K GRAM, floor 6.9 GRAM (11 Dec 2026)
+    { address: 'EQAwnP7dGfE_WO0xiCiulkAXUG1K1bWH1vE1k64T4G-7gruO', name: "Easter Eggs" },
+    // Santa Hats: Getgems 30-day rank 44, volume 15.3K GRAM, floor 10.7 GRAM (11 Dec 2026)
+    { address: 'EQAaTIR7oJyowDiumYLVN0oe61kGE3I6EPEn7WgHPGuWAeCy', name: "Santa Hats" },
+    // Sharp Tongues: Getgems 30-day rank 45, volume 14.9K GRAM, floor 62.7 GRAM (11 Dec 2026)
+    { address: 'EQBw2tO5UaJ4c_YXt3I8y5KD0k37staZxedV2O5HmryiK0dN', name: "Sharp Tongues" },
+    // Trapped Hearts: Getgems 30-day rank 47, floor 25.9 GRAM (11 Dec 2026)
+    { address: 'EQCyAMkb6bNyNlKPH0tJbubk1VVjASqyq9sZwkJ8AbxMkxxU', name: "Trapped Hearts" },
+    // Cupid Charms: Getgems 30-day rank 48, floor 32.7 GRAM (11 Dec 2026)
+    { address: 'EQA0JBiVCjdgqkiHiYmIgTUBbZI6mNbnSymqf0HFC7FhxpuT', name: "Cupid Charms" },
+    // Light Swords: Getgems 30-day rank 49, floor 9.2 GRAM (11 Dec 2026)
+    { address: 'EQDRrfw5pgIC4e6NafUAx52Z9Ym6q1k26xxaXR_qx0LKJJ7D', name: "Light Swords" },
+    // Clover Pins: Getgems 30-day rank 50, floor 7.9 GRAM (11 Dec 2026)
+    { address: 'EQAXHW9KVYYgDmLaUNcgzNPZ4WKGek97-ldsd0fPUHg4K7SU', name: "Clover Pins" },
+    // Lucky Lockets: Getgems 30-day rank 51, floor 17.7 GRAM (11 Dec 2026)
+    { address: 'EQArKKrJoXA8ZF4wBoP88HfW1bB6WsD2fyZSoTThDNEZRcoo', name: "Lucky Lockets" },
+    // Instant Ramens: Getgems 30-day rank 52, floor 6.8 GRAM (11 Dec 2026)
+    { address: 'EQBIj0uF-qIASqv6qIvcTif2wKSdt4WQc4mcoBywNp5GntuG', name: "Instant Ramens" },
+    // Jolly Chimps: Getgems 30-day rank 53, floor 11.2 GRAM (11 Dec 2026)
+    { address: 'EQCeTSJOPXP_SSvOjILY-kui4bGHUmsa-U7TXP4DjUANTl4s', name: "Jolly Chimps" },
+    // Perfume Bottles: Getgems 30-day rank 54, floor 98.9 GRAM (11 Dec 2026)
+    { address: 'EQDJsN9OJBhKGZoWZWtkEpzkCfIu16Z9UzTWbYjeLpuHdT5f', name: "Perfume Bottles" },
+    // Khabib's Papakhas: Getgems 30-day rank 55, floor 40 GRAM (11 Dec 2026)
+    { address: 'EQDsiZuliQn_FTUeyCVaVhojljY7LmimdUtJK1SntGTzff5z', name: "Khabib's Papakhas" },
+    // Neko Helmets: Getgems 30-day rank 56, floor 52.7 GRAM (11 Dec 2026)
+    { address: 'EQBayCY2wZwrVBExNfLL8v9K0mHNmrQTntZldgpYiRwB_QKK', name: "Neko Helmets" },
+    // Rare Birds: Getgems 30-day rank 57, floor 38.6 GRAM (11 Dec 2026)
+    { address: 'EQAIwEMO6wB8Iby8Va0EQGPkDWcVc6uUmMOfXmEyqZmM93sl', name: "Rare Birds" },
+    // Evil Eyes: Getgems 30-day rank 58, floor 12.7 GRAM (11 Dec 2026)
+    { address: 'EQDQ6DjRabTYSAxf2xrZsnsXtqcIm1bj9dF5x_h8lNjWPmH4', name: "Evil Eyes" },
+    // Lush Bouquets: Getgems 30-day rank 60, floor 10.6 GRAM (11 Dec 2026)
+    { address: 'EQA2lHcvZWW_bN_2NMKrkEUv9xz6fx8wTE5upa8u1neZb6hJ', name: "Lush Bouquets" },
+    // Bonded Rings: Getgems 30-day rank 61, floor 58.6 GRAM (11 Dec 2026)
+    { address: 'EQCMBgeRNOjZo6A_GpF4G66VTA8V4vpSitIZzJP3Qz4ZO5YM', name: "Bonded Rings" },
+    // Faith Amulets: Getgems 30-day rank 62, floor 8.6 GRAM (11 Dec 2026)
+    { address: 'EQD9z87hRZAV7C2MV1gk39-bSg5Yfs2EdMr9HfK81IuB2Rlc', name: "Faith Amulets" },
+    // Pool Floats: Getgems 30-day rank 63, floor 6.8 GRAM (11 Dec 2026)
+    { address: 'EQD1YFp12AGEgX6C3uiWh751EcRxPZo6GtBmHziY29jcbQzS', name: "Pool Floats" },
+    // Ion Gems: Getgems 30-day rank 64, floor 101 GRAM (11 Dec 2026)
+    { address: 'EQDL7HMbca0FufrjHFcRoiLkEiOXkXoO_vH2gVUN8JNp4khK', name: "Ion Gems" },
+    // Mighty Arms: Getgems 30-day rank 65, floor 157.8 GRAM (11 Dec 2026)
+    { address: 'EQDeX0F1GDugNjtxkFRihu9ZyFFumBv2jYF5Al1thx2ADDQs', name: "Mighty Arms" },
+    // Timeless Books: Getgems 30-day rank 66, floor 7.3 GRAM (11 Dec 2026)
+    { address: 'EQC212djrq0gglQXi8MSFX1bcw4LHw3Es62lKvt1lZzzsYuF', name: "Timeless Books" },
 ];
