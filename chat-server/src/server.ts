@@ -14,6 +14,8 @@ import { parseTestWallets, statsSummary } from './stats';
 import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
+import { visitsDaily, visitsNow, ownerId } from './visits';
+
 export interface D1Stmt {
     bind(...args: unknown[]): D1Stmt;
     first<T = any>(): Promise<T | null>;
@@ -555,9 +557,18 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         }
         const msg = u?.message;
         if (msg?.chat?.type !== 'private' || !Number.isSafeInteger(msg.from?.id) || msg.chat.id !== msg.from.id || typeof msg.text !== 'string') return ok();
-        const cmd = /^\/(start|stop)(?:@\w+)?(?:\s|$)/i.exec(msg.text.trim())?.[1]?.toLowerCase();
+        const cmd = /^\/(start|stop|visits)(?:@\w+)?(?:\s|$)/i.exec(msg.text.trim())?.[1]?.toLowerCase();
         if (!cmd || !(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
-        if (cmd === 'stop') {
+        if (cmd === 'visits') {
+            // Private website visitor count (item 50): only the owner (secret REPORTS_TO) gets numbers.
+            const owner = ownerId(env.REPORTS_TO);
+            const text = owner === msg.from.id
+                ? await visitsNow(env.DB, now())
+                : owner === null
+                    ? `Website visit numbers go only to the Twinseal owner. Owner: save ${msg.from.id} (your Telegram user ID) as the secret REPORTS_TO on the twinseal-chat worker in Cloudflare, then send /visits again.`
+                    : 'This command is only for the Twinseal team.';
+            await tgCall(env, 'sendMessage', { chat_id: msg.from.id, text, disable_web_page_preview: true });
+        } else if (cmd === 'stop') {
             const a = await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(msg.from.id).run();
             const r = await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(msg.from.id).run();
             await tgCall(env, 'sendMessage', {
@@ -1057,6 +1068,11 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 ctx.waitUntil(alertsRun(env).then((r) => console.log('listing alerts', r)).catch((e) => console.log('listing alerts failed', redact(e?.stack || e?.message))));
             } else {
                 ctx.waitUntil(cleanup(env).then((r) => console.log('cleanup', r)));
+                // Private website visitor count (item 50): sum up yesterday and send the owner one line.
+                ctx.waitUntil(visitsDaily(env.DB, now(), env.BOT_TOKEN ? ownerId(env.REPORTS_TO) : null, async (chatId, text) =>
+                    (await tgCall(env, 'sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).status === 200)
+                    .then((sent) => console.log('website visits', sent ? 'sent' : 'not sent'))
+                    .catch((e) => console.log('website visits failed', redact(e?.message))));
             }
         },
         alertsRun,

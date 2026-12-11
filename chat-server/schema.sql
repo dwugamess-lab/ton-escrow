@@ -194,3 +194,25 @@ CREATE TABLE IF NOT EXISTS stats_queue (
   kind    TEXT NOT NULL,
   tries   INTEGER NOT NULL DEFAULT 0
 );
+
+-- Item 50 (11 Dec 2026): private website visitor count. Written by the website (site/_worker.js, which has
+-- this database bound as VISITS), read by the daily clean-up and /visits for the owner only. No IP address,
+-- no browser name, no cookie is ever stored. Days are Singapore days ('YYYY-MM-DD').
+CREATE TABLE IF NOT EXISTS visit_days (
+  day      TEXT PRIMARY KEY,
+  views    INTEGER NOT NULL DEFAULT 0,  -- home-page views by people (bots left out)
+  bots     INTEGER NOT NULL DEFAULT 0,  -- views by bots and link previews
+  visitors INTEGER                      -- different visitors that day, filled in once the day is over
+);
+-- One random salt per day. Deleted once the day is summed up, so a day's codes can't be linked to another day's.
+CREATE TABLE IF NOT EXISTS visit_salt (
+  day  TEXT PRIMARY KEY,
+  salt TEXT NOT NULL
+);
+-- One-day codes (part of a SHA-256 of salt + IP + browser name) to count different visitors. Deleted
+-- when the day is summed up (the next daily clean-up).
+CREATE TABLE IF NOT EXISTS visit_seen (
+  day TEXT NOT NULL,
+  h   TEXT NOT NULL,
+  PRIMARY KEY (day, h)
+) WITHOUT ROWID;
