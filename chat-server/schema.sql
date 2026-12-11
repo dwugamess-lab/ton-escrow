@@ -179,3 +179,18 @@ CREATE TABLE IF NOT EXISTS sales_recap (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sales_recap_next ON sales_recap(next_at);
+
+-- Public trade counter (item 44): one row per completed Twinseal trade, kept for good (public blockchain
+-- data: the trade contract, its kind and price; no people, no wallets). The owner's own test trades
+-- (secret TEST_WALLETS) are left out. stats_queue holds trades from the registry's history still to be read.
+CREATE TABLE IF NOT EXISTS trade_stats (
+  address    TEXT PRIMARY KEY,       -- the trade contract, raw form
+  kind       TEXT NOT NULL,          -- 'sale', 'offer' or 'deal'
+  price      INTEGER NOT NULL,       -- nanoGRAM
+  counted_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS stats_queue (
+  address TEXT PRIMARY KEY,
+  kind    TEXT NOT NULL,
+  tries   INTEGER NOT NULL DEFAULT 0
+);

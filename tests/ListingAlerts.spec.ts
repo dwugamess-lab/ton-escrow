@@ -17,6 +17,7 @@ import { Sale, SaleState } from '../build/Marketplace/Marketplace_Sale';
 import { Offer, OfferState } from '../build/Marketplace/Marketplace_Offer';
 import { Deal, DealState } from '../build/Marketplace/Marketplace_Deal';
 import { recapText, RECAP_STOP, offerCodeHash } from '../chat-server/src/sales';
+import { parseTestWallets, testWalletsKey } from '../chat-server/src/stats';
 import { cleanMaxPrice, itemFromStart } from '../app/src/chatCore';
 
 function d1(db: DatabaseSync): D1 {
@@ -79,7 +80,7 @@ const fakeReads: ChainReads & ListingReads = {
     offerState: async (a) => { reads.push('offer'); return offers.get(a.toRawString()) ?? null; },
     registryPage: async (_r, before) => {
         reads.push('page');
-        const older = history.filter((x) => BigInt(x.lt) < BigInt(before.lt)).sort((a, b) => Number(BigInt(b.lt) - BigInt(a.lt))).slice(0, 50);
+        const older = [...history, ...deploys].filter((x) => !before || BigInt(x.lt) < BigInt(before.lt)).sort((a, b) => Number(BigInt(b.lt) - BigInt(a.lt))).slice(0, 50);
         const last = older[older.length - 1];
         return { deploys: older, last: last ? { lt: last.lt, hash: last.hash! } : null, count: older.length };
     },
@@ -470,14 +471,14 @@ function sell(sale: Address, to: Address = BUYER) {
     st.closed = true; st.active = false; st.nftTo = to;
     nfts.get(st.cfg.nft.toRawString())!.owner = to;
 }
-async function newOffer(opts: { token?: string; price?: string; collection?: Address } = {}) {
+async function newOffer(opts: { token?: string; price?: string; collection?: Address; buyer?: Address } = {}) {
     const index = nextIndex++;
     const nft = addr((Number(index) + 0x40).toString(16).padStart(2, '0'));
     const collection = opts.collection ?? USERNAMES;
     nfts.set(nft.toRawString(), { index, collection, owner: SELLER });
     confirmed.add(nft.toRawString());
     if (opts.token) names.set(nft.toRawString(), opts.token);
-    const cfg = { $$type: 'OfferConfig' as const, buyer: BUYER, nft, collection, price: toNano(opts.price ?? '7'), feeBps: 0n, royaltyBps: 0n, royaltyAddr: SELLER, feeWallet: SELLER, expiry: 0n };
+    const cfg = { $$type: 'OfferConfig' as const, buyer: opts.buyer ?? BUYER, nft, collection, price: toNano(opts.price ?? '7'), feeBps: 0n, royaltyBps: 0n, royaltyAddr: SELLER, feeWallet: SELLER, expiry: 0n };
     const init = await Offer.init(REGISTRY, index, cfg);
     const a = contractAddress(0, init);
     offers.set(a.toRawString(), { $$type: 'OfferState', registry: REGISTRY, id: index, cfg, deployed: true, closed: false, nftTo: null });
@@ -590,5 +591,94 @@ describe('sales recap', () => {
         list.forEach((x) => sell(x.sale));
         for (let i = 6; i < 30; i++) { outside = 0; await server.alertsRun(env, t0 + i * 900); expect(outside).toBeLessThanOrEqual(RUN_BUDGET); }
         expect(db.prepare("SELECT COUNT(*) AS n FROM trades WHERE state = 'sold'").get()).toEqual({ n: 30 });
+    });
+});
+
+describe('public trade counter (item 44)', () => {
+    const TESTW = addr('55');
+    const stats = async () => {
+        const res = await server.fetch(new Request('https://chat.example/api/stats', { method: 'GET' }), env);
+        expect(res.headers.get('Cache-Control')).toBe('public, max-age=600');
+        return (await res.json()) as any;
+    };
+    const counted = () => (db.prepare('SELECT COUNT(*) AS n FROM trade_stats').get() as any).n;
+
+    it('counts bought listings, accepted offers and paid deals once each, and nothing else', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        expect(await stats()).toEqual({ completed: 0, gram: '0', updated: null }); // nothing counted yet
+        await server.alertsRun(env, t0);
+        const bought = await newListing({ token: 'sold1', price: '40' });
+        const cancelled = await newListing({ token: 'cancel1' });
+        const wrong = await newListing({ collection: NOT_ALLOWED, token: 'wrong1' });
+        const fake = await newListing({ token: 'fake1', fakeAddress: true });
+        const offer = await newOffer({ token: 'offer1', price: '7' });
+        const refunded = await newOffer({ token: 'refund1' });
+        const deal = await newDeal({ token: 'deal1', price: '3' });
+        await server.alertsRun(env, t0 + 900);
+        sell(bought.sale); sell(cancelled.sale, SELLER); sell(wrong.sale); sell(fake.sale);
+        const o = offers.get(offer.toRawString())!; o.closed = true; o.nftTo = BUYER;
+        offers.get(refunded.toRawString())!.closed = true;
+        const dl = deals.get(deal.toRawString())! as any; dl.closed = true; dl.nftTo = BUYER;
+        for (let i = 1; i < 12; i++) await server.alertsRun(env, t0 + 900 + i * 3600);
+        const s = await stats();
+        expect(s).toEqual({ completed: 3, gram: '50', updated: expect.any(Number) });
+        expect(Object.keys(s).sort()).toEqual(['completed', 'gram', 'updated']); // numbers only: no names, no wallets
+        // seen again and again: still counted once
+        for (let i = 12; i < 20; i++) await server.alertsRun(env, t0 + 900 + i * 3600);
+        expect(counted()).toBe(3);
+    });
+
+    it('counts trades that completed before the server started (lifetime count), unlike the recap', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        const oldSold = await newListing({ token: 'oldsold', price: '12' });
+        const oldCancel = await newListing({ token: 'oldcancel' });
+        const oldOpen = await newListing({ token: 'oldopen', price: '2' });
+        sell(oldSold.sale); sell(oldCancel.sale, SELLER);
+        history = deploys; deploys = [];
+        await newListing({ token: 'newone' });
+        for (let i = 0; i < 4; i++) await server.alertsRun(env, t0 + i * 900);
+        expect((await stats()).completed).toBe(1);
+        expect(db.prepare("SELECT COUNT(*) AS n FROM trades WHERE state = 'sold'").get()).toEqual({ n: 0 }); // recap unchanged
+        sell(oldOpen.sale); // still open during the count: counted when it completes
+        for (let i = 1; i < 6; i++) await server.alertsRun(env, t0 + 3600 + i * 3600);
+        expect(await stats()).toMatchObject({ completed: 2, gram: '14' });
+    });
+
+    it("leaves out the owner's test trades (TEST_WALLETS), and recounts when the list changes", async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        env.TEST_WALLETS = ` ${TESTW.toString()}, not-an-address `;
+        await server.alertsRun(env, t0);
+        const real = await newListing({ token: 'real1', price: '5' });
+        const toTest = await newListing({ token: 'totest', price: '6' });
+        const testOffer = await newOffer({ token: 'testoffer', buyer: TESTW, price: '8' });
+        const realOffer = await newOffer({ token: 'realoffer', price: '9' });
+        await server.alertsRun(env, t0 + 900);
+        sell(real.sale); sell(toTest.sale, TESTW);
+        for (const a of [testOffer, realOffer]) { const o = offers.get(a.toRawString())!; o.closed = true; o.nftTo = o.cfg.buyer; }
+        for (let i = 1; i < 10; i++) await server.alertsRun(env, t0 + 900 + i * 3600);
+        expect(await stats()).toMatchObject({ completed: 2, gram: '14' }); // real listing + real offer
+        // the secret is never stored: only a hash of it
+        const metaText = JSON.stringify(db.prepare('SELECT * FROM meta').all());
+        expect(metaText).not.toContain(TESTW.toRawString().slice(2));
+        expect(metaText).toContain(await testWalletsKey(parseTestWallets(env.TEST_WALLETS)));
+        // the seller of every listing here is now a test wallet too: the whole count is redone
+        env.TEST_WALLETS = `${TESTW.toString()},${SELLER.toString()}`;
+        for (let i = 0; i < 10; i++) await server.alertsRun(env, t0 + 20 * 3600 + i * 900);
+        expect(await stats()).toMatchObject({ completed: 1, gram: '9' }); // only the real offer is left
+        expect(parseTestWallets('x, ,')).toEqual([]);
+    });
+
+    it('reads a long history inside 45 outside requests per run', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        for (let i = 0; i < 70; i++) { const l = await newListing({ token: 'hist' + i, price: '1' }); sell(l.sale); }
+        history = deploys; deploys = [];
+        let runs = 0;
+        while ((await stats()).updated === null && runs < 60) {
+            outside = 0;
+            await server.alertsRun(env, t0 + runs * 900);
+            expect(outside).toBeLessThanOrEqual(RUN_BUDGET);
+            runs++;
+        }
+        expect(await stats()).toMatchObject({ completed: 70, gram: '70' });
     });
 });

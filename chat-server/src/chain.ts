@@ -229,7 +229,7 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
         async registryPage(registry, before) {
             const get = client.getTransactions;
             if (!get) return { deploys: [], last: null, count: 0 };
-            const txs = (await read('registry history', () => get.call(client, registry, { limit: 50, lt: before.lt, hash: before.hash, archival: true }))) ?? [];
+            const txs = (await read('registry history', () => get.call(client, registry, before ? { limit: 50, lt: before.lt, hash: before.hash, archival: true } : { limit: 50, archival: true }))) ?? [];
             const last = txs.length ? txs[txs.length - 1] : null;
             return { deploys: deploysOf(txs), last: last ? { lt: last.lt.toString(), hash: last.hash().toString('base64') } : null, count: txs.length };
         },

@@ -45,6 +45,7 @@ blockchain. It only reads the blockchain to check who is who.
   Cloudflare secret, never shown, never in the database. It is never replaced once set. There is no copy:
   if it is deleted, old messages become unreadable (they show "[could not decrypt]"); new ones work with a new key.
 - `TONCENTER_API_KEY` (optional): a separate key, not the app's.
+- `TEST_WALLETS` (optional, not set: the owner decided on 11 Dec 2026 to count every completed trade): comma list of wallets whose trades are left out of `GET /api/stats`. Only a hash of the list is stored; changing it redoes the count from the registry's history.
 
 ## How it is deployed
 
@@ -71,6 +72,7 @@ All calls send the header `Authorization: tma <initData>` (Telegram's `initData`
 | `GET /api/listing-alerts` | My new-listing alert choices (`on`, `every`, `kinds`, `maxPrice`) and whether alerts are available |
 | `POST /api/listing-alerts` `{on, every, kinds, maxPrice}` | Turn them on (sends a confirmation), change them, or turn them off (`{on: false}` deletes the row). No wallet needed |
 | `POST /api/sales-recap` `{on}` | Daily sales recap on (sends a confirmation) or off |
+| `GET /api/stats` | Public, no sign-in: `{completed, gram, updated}` for the website's trade counter. Lifetime count of completed Twinseal trades checked on-chain, the owner's test trades (`TEST_WALLETS`) left out. `updated` is null until the first full count is done. Cached 10 minutes |
 | `POST /tg/webhook` | Telegram only (secret header): "Stop alerts" and "Stop daily recap" taps, `/start`, `/stop` |
 | `GET /api/chats/:id/verify?after=N&head=H` | Check the hash chain, 500 messages per call (continue with `count` and `head` from the last answer while `more` is true). 10 an hour. |
 
