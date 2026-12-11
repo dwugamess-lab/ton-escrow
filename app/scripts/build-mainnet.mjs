@@ -17,6 +17,17 @@ const env = {
     VITE_BOT_USERNAME: process.env.VITE_BOT_USERNAME || 'TwinsealBot',
     VITE_KNOWN_COLLECTIONS: '', // mainnet: only the list built into config.ts
 };
+// Item 66 (owner's locked-chat phone test): Cloudflare preview builds (any branch except main) are a test
+// copy with locked chat switched on. The chat server still answers locked-chat calls only for the Telegram
+// accounts in its E2EE_TESTERS secret. The live app (branch main) is never changed by this.
+const branch = process.env.CF_PAGES_BRANCH || '';
+if (branch && branch !== 'main') {
+    env.VITE_E2EE = '1';
+    env.VITE_CHAT_API = process.env.VITE_CHAT_API || 'https://twinseal-chat.dwu-gamess.workers.dev';
+    console.log(`Preview build of ${branch}: locked chat test copy (VITE_E2EE=1)`);
+} else if (env.VITE_E2EE === '1') {
+    console.log('Live build with VITE_E2EE=1');
+}
 console.log(`Mainnet build: registry ${cfg.registry}, owner ${cfg.owner}, fee wallet ${cfg.feeWallet}, url ${appUrl}`);
 execSync('npm run build', { stdio: 'inherit', env });
 const manifest = { url: appUrl, name: 'Twinseal', iconUrl: `${appUrl}/icon.png` };

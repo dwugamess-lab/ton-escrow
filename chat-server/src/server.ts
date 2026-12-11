@@ -60,6 +60,8 @@ export interface Env {
     MAX_LISTING_ALERT_USERS?: string; // most people who can have new-listing alerts on at once (default 2000; what the free plan can send)
     TEST_WALLETS?: string;      // secret, optional: comma list of the owner's own test wallets. Their trades are left out of the public trade count (GET /api/stats).
     E2EE?: string;              // "1" = locked (end-to-end encrypted) chat switched on. Default off until the owner's phone test (item 66).
+    E2EE_TESTERS?: string;      // secret, optional (item 66): comma list of Telegram user ids. While E2EE is "0", locked chat is on
+                                // for these people only (their signed Telegram sign-in is checked first). Empty = nobody.
     LEGACY_CONVERT_AFTER?: string; // item 64: unix time. Before it, chats show a notice (copy your old messages). From it, plain
                                    // messages are refused and old ones are locked to each person's own key, then wiped here.
     LEGACY_DONE?: string;       // item 64: "1" once the owner destroyed MSG_KEY: the server never decrypts anything again.
@@ -225,6 +227,23 @@ export class HttpError extends Error {
 export function testers(env: Env): Set<string> | null {
     const ids = String(env.TESTERS || '').split(',').map((s) => s.trim()).filter((s) => /^\d+$/.test(s));
     return ids.length ? new Set(ids) : null;
+}
+
+/**
+ * Item 66 (owner's real-phone test): locked chat on for the listed Telegram accounts only, while E2EE stays "0"
+ * for everyone else. The id is taken only from a sign-in whose Telegram signature checks out; anything else
+ * leaves the switch off. Returns the same env when nothing changes.
+ */
+export async function e2eeFor(req: Request, env: Env): Promise<Env> {
+    if (env.E2EE === '1') return env;
+    const ids = String(env.E2EE_TESTERS || '').split(',').map((s) => s.trim()).filter((s) => /^\d+$/.test(s));
+    if (!ids.length) return env;
+    const data = initDataOf(req);
+    if (!data) return env;
+    try {
+        const tg = await validateInitData(data, env.BOT_TOKEN, num(env.INIT_DATA_MAX_AGE, DAY));
+        return ids.includes(String(tg.id)) ? { ...env, E2EE: '1' } : env;
+    } catch { return env; }
 }
 
 function cors(env: Env, req: Request): Record<string, string> {
@@ -1226,14 +1245,15 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         fail: (status, message, code) => new HttpError(status, message, code), now, show,
     });
 
-    async function route(req: Request, env: Env, ctx?: Ctx): Promise<Response> {
+    async function route(req: Request, env0: Env, ctx?: Ctx): Promise<Response> {
+        const env = await e2eeFor(req, env0);
         const url = new URL(req.url);
         const p = url.pathname;
         const M = req.method;
         if (M === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
         try {
             let m: RegExpExecArray | null;
-            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env.E2EE === '1', ...(legacyAfter(env) ? { legacyAfter: legacyAfter(env), legacyChatsLeft: (await env.DB.prepare(`SELECT COUNT(DISTINCT chat_id) AS n FROM messages WHERE ${PLAIN}`).first<{ n: number }>())?.n ?? 0 } : {}) });
+            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env0.E2EE === '1', e2eeTestersOnly: env0.E2EE !== '1' && !!String(env0.E2EE_TESTERS || '').trim(), ...(legacyAfter(env) ? { legacyAfter: legacyAfter(env), legacyChatsLeft: (await env.DB.prepare(`SELECT COUNT(DISTINCT chat_id) AS n FROM messages WHERE ${PLAIN}`).first<{ n: number }>())?.n ?? 0 } : {}) });
             if (p === '/api/stats' && M === 'GET') {
                 // Public totals for the website's trade counter (item 44): numbers only, no names, no wallets.
                 const res = json(env, req, await statsSummary(env.DB));

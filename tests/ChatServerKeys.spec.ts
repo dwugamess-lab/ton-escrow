@@ -5,7 +5,7 @@ import { createHmac, createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Address } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
-import { createServer, Env, D1, D1Stmt } from '../chat-server/src/server';
+import { createServer, Env, D1, D1Stmt, e2eeFor } from '../chat-server/src/server';
 import { ChainReads } from '../chat-server/src/chain';
 import { e2eeReady, deriveDeviceKeys, newDeviceSeed, newAccountKey, DeviceKeys } from '../app/src/e2ee/core';
 import {
@@ -360,5 +360,32 @@ describe('key log rules without the server (item 58)', () => {
         }
         expect(() => fromB64url('AB=')).toThrow();
         expect(() => fromB64url('AF')).toThrow(); // non-zero spare bits
+    });
+});
+
+describe('E2EE_TESTERS: locked chat on for the owner test accounts only (item 66)', () => {
+    const base = { BOT_TOKEN: BOT, E2EE: '0', E2EE_TESTERS: '111, 222' } as unknown as Env;
+    const req = (data?: string) => new Request('https://x/api/keys/log/abc', { headers: data ? { Authorization: 'tma ' + data } : {} });
+    it('switches on only for a listed account with a genuine Telegram sign-in', async () => {
+        expect((await e2eeFor(req(initData(111)), base)).E2EE).toBe('1');
+        expect((await e2eeFor(req(initData(222)), base)).E2EE).toBe('1');
+        expect((await e2eeFor(req(initData(333)), base)).E2EE).toBe('0');
+        expect((await e2eeFor(req(), base)).E2EE).toBe('0');
+        // A made-up sign-in naming a listed id, with a wrong signature, changes nothing.
+        const forged = initData(111).replace(/hash=[0-9a-f]+/, 'hash=' + '0'.repeat(64));
+        expect((await e2eeFor(req(forged), base)).E2EE).toBe('0');
+    });
+    it('changes nothing when the list is empty or the switch is already on', async () => {
+        const none = { ...base, E2EE_TESTERS: '' } as Env;
+        expect(await e2eeFor(req(initData(111)), none)).toBe(none);
+        const on = { ...base, E2EE: '1' } as Env;
+        expect(await e2eeFor(req(initData(333)), on)).toBe(on);
+    });
+    it('the server answers locked-chat calls for a listed account and 404 for anyone else', async () => {
+        env = { ...env, E2EE: '0', E2EE_TESTERS: String(ALICE) } as Env;
+        expect((await call(ALICE, 'GET', '/api/keys/nonce')).status).toBe(200);
+        expect((await call(EVE, 'GET', '/api/keys/nonce')).status).toBe(404);
+        env = { ...env, E2EE_TESTERS: '' } as Env;
+        expect((await call(ALICE, 'GET', '/api/keys/nonce')).status).toBe(404);
     });
 });
