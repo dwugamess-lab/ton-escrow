@@ -359,25 +359,29 @@
       "id": 50,
       "task": "Deal chat privacy: gift \"Gifted by\" warning (owner asked 11 Dec 2026 to market chat as wallet-to-wallet; 6-AI spar agreed this fix comes first). Telegram gift NFTs can carry public original details (\"Gifted by NAME to NAME on DATE\" and both Telegram user ids) in their metadata and on their t.me/nft page. Read them from the indexer for vetted gift collections only. Before listing a gift (Sell) or creating a private deal for one, show the exact public line and ask the seller to tick that they understand; show a short note on that item in chat. Never call anything anonymous or private",
       "test": "New tests in tests/ cover: the public line is read from original_details and from the description, a gift without it gives nothing, control and text-direction characters are removed, long names are cut; npm test passes; app build passes",
-      "done": false
+      "done": true,
+      "note": "Done 11 Dec 2026: app/src/privacy.ts giftOriginText (description or original_details, cleaned, cut to 160), cached from indexer reads in chain.ts; Sell and private deal show the exact line with an \"I understand\" tick before continuing; chat shows the line under the safety bar. tests/ChatPrivacy.spec.ts; npm test 264 pass; app build passes."
     },
     {
       "id": 51,
       "task": "Deal chat privacy: wallet check. When the person's chat wallet is known (Chats screen), look at what the wallet holds once and, if it holds a Telegram username, a +888 number, a .ton name (official TON DNS collection EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz) or a gift with public \"Gifted by\" details, say plainly that this wallet can point to them, name what was found, and suggest chatting from a separate wallet. Dismissible; shows again if something new is found. Never say a wallet is clean or safe",
       "test": "New tests in tests/ cover: each kind is found, nothing found gives no note, the dismiss key changes when findings change, the wording never says clean/safe/anonymous/private; npm test passes; app build passes",
-      "done": false
+      "done": true,
+      "note": "Done 11 Dec 2026: Chats screen WalletPrivacyNote looks once per session at the chat wallet's NFTs (usernames, +888 numbers, .ton names, gifts with a Gifted-by line) and names up to 3 per kind with a separate-wallet tip; Got it hides it until findings change (exposureKey). Tests in tests/ChatPrivacy.spec.ts, incl. banned-words check."
     },
     {
       "id": 52,
       "task": "Deal chat privacy wording in the app: add \"Your wallet is public\" as a point in the once-only Before you chat sheet (shown again once to everyone), and the same caveat in the Privacy page chat section and on-device storage list. Words agreed in the 6-AI spar; banned: anonymous, private, secure, untraceable, \"without knowing who they are\", first/only",
       "test": "App build passes; the sheet and Privacy page show the new lines; npm test passes",
-      "done": false
+      "done": true,
+      "note": "Done 11 Dec 2026: Before you chat sheet has point 5 \"Your wallet is public.\" (key bumped to v2 so everyone sees it once); Privacy page chat section and on-device list updated. Checked in a mocked dark-theme screenshot."
     },
     {
       "id": 53,
       "task": "Website: new step \"04 / TALK\" after 03 / SWAP in How it works (owner asked 11 Dec 2026), same style, with a real dark-theme chat screenshot. Headline \"Message sellers without sharing your Telegram profile.\", lines agreed in the 6-AI spar (they see only your wallet address; agree a price then start escrow from the same chat; your wallet is public, use a separate wallet for more privacy). Heading becomes four moves. FAQ \"Who can read my deal chat?\" gets the same caveat. Security log entry (doc + website) for items 50-52. Show the owner a preview before merge",
       "test": "Site renders (desktop and phone screenshot checked), no banned words in the new text, npm test passes",
-      "done": false
+      "done": true,
+      "note": "Done 11 Dec 2026: site 04 / TALK article with app6.jpg (real app build, mocked data), heading Four moves, FAQ caveat, Security updates 12 Dec entry (site + docs/SECURITY_REVIEW.md), test counts 264 / 260+. Desktop and phone screenshots checked; preview sent to owner with the PR."
     }
   ]
 }

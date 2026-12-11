@@ -14,6 +14,16 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 12 Dec 2026
+- **Privacy warnings in deal chat.** In a chat the other person sees only your wallet address, but a wallet is
+  public. Telegram gifts can carry public "original details" ("Gifted by NAME to NAME", with both Telegram user
+  ids) in their metadata and on their t.me/nft page, and a Telegram username, +888 number or .ton name in a wallet
+  can be tied to its owner. Before someone lists a gift that shows such a line (or puts it in a private deal), the
+  app now shows the exact line and asks them to confirm; a chat about that gift shows it too. The Chats screen
+  looks once at what the chat wallet holds and, if it finds one of these, says so and suggests a separate wallet.
+  The "Before you chat" sheet gained "Your wallet is public", shown once more to everyone. Read-only, app only:
+  no contract or chat server change. (items 50-52)
+
 ### 11 Dec 2026
 - **Deal chat server reviewed line by line.** Five AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek) argued
   over the code for five rounds until all five agreed. 30 problems were found and fixed, each with its own test

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
 import { GAS, HAS_GIFTS, knownCollectionName } from '../config';
-import { OwnedNft, TxMessage, client, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
+import { OwnedNft, TxMessage, client, giftOrigin, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
 import { NftPicker } from './Picker';
 import { GiftWalletNote, Item, Monogram, Send } from './common';
+import { GiftOriginWarning, useGiftOrigin } from './Privacy';
 
 type Picked = { address: Address; name: string; collection: Address | null; collectionLabel: string; vetted: boolean };
 type Step = 'pick' | 'price' | 'review' | 'sign';
@@ -24,6 +25,10 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
     const [price, setPrice] = useState('');
     const [err, setErr] = useState('');
     const meA = me ? Address.parse(me) : null;
+    // A gift whose public page names people (item 50): the seller ticks that they saw it.
+    const origin = useGiftOrigin(picked?.address);
+    const [originAck, setOriginAck] = useState(false);
+    useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
 
     const pickOwned = (n: OwnedNft) => { setErr(''); setPaste(''); setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted }); };
     const usePaste = async () => {
@@ -34,7 +39,8 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
         if (!meA || !info.owner.equals(meA)) return setErr("The connected wallet doesn't own that item.");
         const label = knownCollectionName(info.collection);
         setPicked({ address: a, name: `Item ${a.toString().slice(0, 4)}…${a.toString().slice(-4)}`, collection: info.collection, collectionLabel: label ?? 'Unverified collection', vetted: !!label });
-        setStep('price');
+        // A gift whose public page names people stays on this screen until the seller ticks the warning.
+        if (!(await giftOrigin(a))) setStep('price');
     };
 
     if (step === 'pick') return (
@@ -44,13 +50,14 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
             <h1 className="h1">What do you want to sell?</h1>
             <button className="link left" onClick={onPrivate}>Selling to someone you already agreed with? Sell to a specific person ›</button>
             <NftPicker me={me} value={picked?.address.toString() ?? ''} onPick={pickOwned} />
+            {picked && <GiftOriginWarning line={origin} ack={originAck} onAck={setOriginAck} />}
             {HAS_GIFTS && <GiftWalletNote selling />}
             <details className="small"><summary className="muted">Paste an item address instead</summary>
                 <div className="row"><input placeholder="NFT item address" value={paste} onChange={(e) => setPaste(e.target.value)} /><button className="ghost" onClick={usePaste}>Use</button></div>
             </details>
             {err && <div className="warnc small">{err}</div>}
             {picked && !picked.vetted && <div className="warnc small">{picked.name} is from an unverified collection. You can list it, but the Twinseal app does not let buyers buy it yet.</div>}
-            <div className="cta"><button className="btn" disabled={!picked} onClick={() => setStep('price')}>{picked ? `Continue with ${picked.name}` : 'Pick an item'}</button></div>
+            <div className="cta"><button className="btn" disabled={!picked || (!!origin && !originAck)} onClick={() => setStep('price')}>{!picked ? 'Pick an item' : origin && !originAck ? 'Read the note about this gift first' : `Continue with ${picked.name}`}</button></div>
         </div>
     );
 
@@ -202,8 +209,12 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
     }, [initialItem?.toString(), me]);
     const [hours, setHours] = useState('24');
     const [err, setErr] = useState('');
+    const origin = useGiftOrigin(picked?.address);
+    const [originAck, setOriginAck] = useState(false);
+    useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
     const create = () => {
         setErr('');
+        if (origin && !originAck) return setErr("Tick \"I understand\" under the gift's public page first.");
         // The chat's item can't be picked (e.g. it sits in a listing): repeat why, next to the button.
         if (!picked?.collection) return setErr(itemNote && !itemNote.startsWith('Looking') ? itemNote : 'Pick the item first.');
         const buyer = parseAddr(buyerS); if (!buyer) return setErr("The buyer's address isn't a valid TON address.");
@@ -229,6 +240,7 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
             <div className="small muted2">For a price you agreed in chat. Both sides deposit; the swap happens automatically. If the deadline passes, everyone gets their deposit back.</div>
             {picked ? <div className="card itemcard"><Monogram name={picked.name} picSize={96} nft={picked.address} /><div className="grow"><div className="lname">{picked.name}</div><div className="small muted">{picked.collectionLabel}</div></div><button className="link" onClick={() => setPicked(null)}>Change</button></div>
                 : <NftPicker me={me} value="" onPick={(n) => setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted })} />}
+            <GiftOriginWarning line={origin} ack={originAck} onAck={setOriginAck} />
             <label className="field"><span className="lbl">Buyer's wallet address</span><input value={buyerS} onChange={(e) => setBuyer(e.target.value)} placeholder="UQ… or EQ…" /></label>
             <div className="row">
                 <label className="field grow"><span className="lbl">Price (GRAM)</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
