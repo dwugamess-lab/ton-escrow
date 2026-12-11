@@ -169,19 +169,29 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
 
         // A wallet-only new device while other devices are active waits WALLET_ADD_WAIT (24 h): a wallet
         // signature can be tricked out of someone, a device signature can't be phished the same way.
-        if (auth.by === 'wallet' && e.type === 'add' && activeDevices(state, t).length > 0) {
+        // The same goes for bringing back an expired device with the wallet only (item 61).
+        if (auth.by === 'wallet' && (e.type === 'add' || e.type === 'renew') && activeDevices(state, t).length > 0) {
             await kdb(env).prepare(
                 `INSERT INTO key_pending (wallet, seq, hash, entry, auth, at, tg_id, ready_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(wallet) DO UPDATE SET seq = ?2, hash = ?3, entry = ?4, auth = ?5, at = ?6, tg_id = ?7, ready_at = ?8`,
             ).bind(wallet, e.seq, hash, entryText, JSON.stringify(auth), t, m.tg.id, t + WALLET_ADD_WAIT).run();
             if (env.BOT_TOKEN) {
                 d.later(ctx, d.botSay(env, m.tg.id,
-                    `Security notice: a new device ("${e.device!.name}") was approved with your wallet ${d.show(env, wallet).slice(0, 4)}…${d.show(env, wallet).slice(-4)} for locked chat. ` +
-                    `It can read your chats in 24 hours.\n\nIf that was you, do nothing. If not: open Twinseal on a device you already use, go to Chats → Devices and tap "Stop". Chat can never move your GRAM or items.`));
+                    `Security notice: ${e.type === 'add' ? `a new device ("${e.device!.name}")` : `an expired device ("${state.devices.get(e.target!)?.card.name ?? 'device'}")`} was approved with your wallet ${d.show(env, wallet).slice(0, 4)}…${d.show(env, wallet).slice(-4)} for locked chat. ` +
+                    `It can read your chats in 24 hours.\n\nIf that was you, do nothing. If not: open Twinseal on a device you already use, open any chat, tap ⋯ then Devices, and tap "Stop it". Chat can never move your GRAM or items.`));
             }
             return { pending: true, readyAt: t + WALLET_ADD_WAIT, seq: e.seq, hash };
         }
         await append(env, wallet, { seq: e.seq, hash, entry: entryText, auth: JSON.stringify(auth), at: t });
+        if (e.type === 'add') {
+            await kdb(env).prepare('DELETE FROM key_requests WHERE wallet = ? AND device = ?').bind(wallet, e.device!.signPk).run();
+            // Every new device is announced (a new computer most of all): if it wasn't you, remove it in Devices.
+            if (env.BOT_TOKEN && e.seq > 1) {
+                d.later(ctx, d.botSay(env, m.tg.id,
+                    `A new ${e.device!.kind === 'desktop' ? 'computer' : 'phone'} ("${e.device!.name}") was added to your Twinseal locked chat. ` +
+                    `If that wasn't you, open Twinseal on a device you trust, open any chat, tap ⋯ then Devices, and remove it. Chat can never move your GRAM or items.`));
+            }
+        }
         return { pending: false, seq: e.seq, hash };
     }
 
@@ -224,18 +234,50 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         return { ok: true };
     }
 
+    /** A new device asks to join this wallet's key log (its public keys only). */
+    async function request(req: Request, env: E) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
+        if (!(await d.allow(env, `kreq:${m.tg.id}`, 10, 3600))) throw d.fail(429, 'Too many requests. Wait an hour.');
+        const { card } = await d.body(req);
+        const c = card ?? {};
+        const ok = typeof c.signPk === 'string' && /^[A-Za-z0-9_-]{43}$/.test(c.signPk) && typeof c.boxPk === 'string' && /^[A-Za-z0-9_-]{43}$/.test(c.boxPk)
+            && (c.kind === 'phone' || c.kind === 'desktop') && typeof c.name === 'string' && c.name.length >= 1 && c.name.length <= 40 && !/[\u0000-\u001f\u007f]/.test(c.name);
+        if (!ok) throw d.fail(400, 'Bad device');
+        const t = d.now();
+        const clean = JSON.stringify({ signPk: c.signPk, boxPk: c.boxPk, kind: c.kind, name: c.name });
+        await kdb(env).batch([
+            kdb(env).prepare('DELETE FROM key_requests WHERE at < ?').bind(t - 900),
+            kdb(env).prepare(`INSERT INTO key_requests (wallet, device, card, at) SELECT ?1, ?2, ?3, ?4
+                WHERE (SELECT COUNT(*) FROM key_requests WHERE wallet = ?1) < 3
+                ON CONFLICT(wallet, device) DO UPDATE SET card = ?3, at = ?4`).bind(m.wallet, c.signPk, clean, t),
+        ]);
+        return { ok: true, expiresAt: t + 900 };
+    }
+
+    async function requests(req: Request, env: E) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
+        const { results } = await kdb(env).prepare('SELECT card, at FROM key_requests WHERE wallet = ? AND at >= ? ORDER BY at DESC LIMIT 3').bind(m.wallet, d.now() - 900).all();
+        return { requests: (results as { card: string; at: number }[]).map((r) => ({ card: JSON.parse(r.card), at: r.at })) };
+    }
+
     /** Returns a Response-producing handler or null when the path is not a key route. */
     function match(p: string, method: string): ((req: Request, env: E, ctx: any) => Promise<unknown>) | null {
         if (p === '/api/keys/nonce' && method === 'GET') return (r, e) => nonce(r, e);
         if (p === '/api/keys' && method === 'POST') return (r, e, c) => write(r, e, c);
         if (p === '/api/keys/pending/finish' && method === 'POST') return (r, e) => finish(r, e);
         if (p === '/api/keys/pending/cancel' && method === 'POST') return (r, e) => cancel(r, e);
+        if (p === '/api/keys/request' && method === 'POST') return (r, e) => request(r, e);
+        if (p === '/api/keys/requests' && method === 'GET') return (r, e) => requests(r, e);
         const m = /^\/api\/keys\/([A-Za-z0-9_%:\-]{40,80})$/.exec(p);
         if (m && method === 'GET') return (r, e) => read(r, e, m[1]);
         return null;
     }
 
-    return { match, nonce, read, write, finish, cancel };
+    return { match, nonce, read, write, finish, cancel, request, requests };
 }
 
 export { emptyState };

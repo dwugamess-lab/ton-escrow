@@ -143,6 +143,8 @@ export type PeerEnv = {
     fetch: FetchLike;
     providers: Providers;
     keyCache?: Map<string, string>; // wallet → key, for this session
+    /** Revocation address (item 61): when set, devices removed on-chain are read from the blockchain too. */
+    revokeAddress?: string;
 };
 
 /** Checks one wallet approval of one entry. */
@@ -212,6 +214,7 @@ function pinOf(state: LogState, entries: StoredEntry[], at: number): Pin {
  */
 export async function checkPeerLog(
     env: PeerEnv, net: 'mainnet' | 'testnet', wallet: string, entries: StoredEntry[], pinned: Pin | null, at: number,
+    revoked?: Map<string, number>,
 ): Promise<CheckResult> {
     if (pinned && pinned.wallet !== wallet) throw new PeerCheckError('Saved keys are for another wallet', 'invalid');
     // 1. Compare with the pin before any network read.
@@ -232,7 +235,7 @@ export async function checkPeerLog(
     // 2. Replay everything, checking each wallet approval ourselves.
     let state: LogState;
     try {
-        state = await replayLog(net, wallet, entries, env.crypto, (se) => checkWalletApproval(env, wallet, se));
+        state = await replayLog(net, wallet, entries, env.crypto, (se) => checkWalletApproval(env, wallet, se), revoked);
     } catch (e) {
         if (e instanceof PeerCheckError) throw e;
         throw new PeerCheckError(`This person's security keys failed a check (${e instanceof KeyLogError ? e.message : 'bad data'}). Chat stopped for safety.`, 'invalid');

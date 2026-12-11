@@ -16,6 +16,8 @@ export type LockedPhase =
     | { phase: 'restorable'; error?: string }
     | { phase: 'wiped'; error?: string }
     | { phase: 'pending'; readyAt: number }
+    | { phase: 'joining'; code: string; until: number }
+    | { phase: 'removed' }
     | { phase: 'ready' }
     | { phase: 'stopped'; text: string };
 
@@ -77,8 +79,9 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         const log = await api().keyLog(chat.me);
         const mine = log.entries.length ? await c.myCheckedLog(api(), chat.me, r.device) : null;
         const status = mine ? c.deviceStatus(mine.state, r.device) : 'absent';
-        if (status === 'absent' || status === 'removed' || status === 'expired') {
-            if (log.pending && typeof log.pending.entry === 'string' && log.pending.entry.includes(`"signPk":"${(await import('../e2ee/keylog')).b64url(r.device.signer.signPk)}"`)) {
+        if (status === 'removed') { setState({ phase: 'removed' }); return; }
+        if (status === 'absent' || status === 'expired') {
+            if (log.pending && typeof log.pending.entry === 'string' && log.pending.entry.includes(`"${(await import('../e2ee/keylog')).b64url(r.device.signer.signPk)}"`)) {
                 setState({ phase: 'pending', readyAt: log.pending.readyAt });
                 return;
             }
@@ -86,6 +89,9 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             return;
         }
         if (status === 'no-account') await c.newAccountGeneration(api(), chat.me, r.device);
+        // Renew this device's 7-day certificate and rotate the account key when due (item 61). A failure
+        // here (e.g. another device rotated at the same moment) is harmless: it runs again next time.
+        else await c.maintain(api(), chat.me, r.device).catch(() => null);
         session.current = await c.openSession(api(), chat.id, chat.me, chat.otherRaw, r.device);
         setWaiting(await session.current.waiting());
         setState({ phase: 'ready' });
@@ -123,6 +129,40 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         await c.replaceThisDevice();
         setState({ phase: 'setup' });
     }, []);
+
+    /** "Approve from my other device": this device asks to join and shows a 6-digit code. */
+    const join = useCallback(async () => {
+        if (!chat?.me) return;
+        setState({ phase: 'setup', busy: true });
+        try {
+            const c = await import('../e2ee/client');
+            const r = await c.loadThisDevice(true);
+            if (r.state !== 'ready') { await start(false); return; }
+            dev.current = r.device;
+            const code = await c.askToJoin(api(), r.device, deviceName());
+            setState({ phase: 'joining', code, until: Date.now() + 14 * 60_000 });
+        } catch (e) {
+            setState({ phase: 'setup', error: chatErrorText(e) });
+        }
+    }, [chat?.me, start]);
+    const cancelJoin = useCallback(() => setState({ phase: 'setup' }), []);
+
+    // While waiting for the other device, look every 5 seconds whether it approved this one.
+    useEffect(() => {
+        if (state.phase !== 'joining' || !chat?.me || !dev.current) return;
+        const until = state.until;
+        let busy = false;
+        const t = setInterval(async () => {
+            if (busy) return;
+            if (Date.now() > until) { clearInterval(t); setState({ phase: 'setup', error: 'The request ran out after 15 minutes. Try again.' }); return; }
+            busy = true;
+            try {
+                const c = await import('../e2ee/client');
+                if (await c.isApproved(api(), chat.me!, dev.current!)) { clearInterval(t); await start(false); }
+            } catch { /* try again in 5 s */ } finally { busy = false; }
+        }, 5000);
+        return () => clearInterval(t);
+    }, [state.phase, chat?.me, start]);
 
     const finishPending = useCallback(async () => {
         try { await api().keyFinish(); await start(false); } catch (e) { setState({ phase: 'stopped', text: chatErrorText(e) }); }
@@ -180,7 +220,8 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
 
     // Locked chat is used for sending when this device is ready (and always once the chat is locked).
     const active = state.phase === 'ready';
-    return { state, active, send, show, setup, restore, replace, finishPending, notices, missing, waiting };
+    const reload = useCallback(() => start(false).catch((e) => setState({ phase: 'stopped', text: stopText(e) })), [start]);
+    return { state, active, send, show, setup, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, reload, device: () => dev.current, me: chat?.me ?? '' };
 }
 
 function stopText(e: unknown): string {
@@ -214,8 +255,25 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
                 <div className="lockcard small">
                     <b>Turn on locked chat on this device.</b>
                     <div>Your messages get locked on this device so only you and {other} can read them, not Twinseal. Your wallet approves this device once (no transaction, no cost).</div>
-                    <div><button className="btn" disabled={s.busy} onClick={v.setup}>{s.busy ? 'Waiting for your wallet…' : 'Turn on locked chat'}</button></div>
+                    <div><button className="btn" disabled={s.busy} onClick={v.setup}>{s.busy ? 'Waiting…' : 'Turn on locked chat'}</button></div>
+                    <div className="muted2">Already use locked chat on another phone or computer? <button className="link" disabled={s.busy} onClick={v.join}>Approve from my other device</button> (no wallet needed, ready at once).</div>
                     {s.error && <div className="warnc">{s.error}</div>}
+                </div>
+            )}
+            {s.phase === 'joining' && (
+                <div className="lockcard small" role="status">
+                    <b>Approve this device on your other device.</b>
+                    <div>Open Twinseal there, open any chat, tap ⋯ then Devices, and approve the request that shows this code:</div>
+                    <div className="paircode" aria-label={'Code ' + s.code.split('').join(' ')}>{s.code.slice(0, 3)} {s.code.slice(3)}</div>
+                    <div className="muted2">Only approve if both screens show the same code. Waiting… (the request lasts 15 minutes)</div>
+                    <div><button className="link" onClick={v.cancelJoin}>Cancel</button></div>
+                </div>
+            )}
+            {s.phase === 'removed' && (
+                <div className="lockcard small" role="alert">
+                    <b>This device was removed from your locked chat.</b>
+                    <div>It can't read new locked messages. If you still use it, set it up again as a new device; the other person will see that your security key changed.</div>
+                    <div><button className="btn" onClick={v.replace}>Set up as a new device</button></div>
                 </div>
             )}
             {s.phase === 'restorable' && (

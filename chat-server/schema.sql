@@ -272,3 +272,12 @@ CREATE TABLE IF NOT EXISTS locked_waiting (
   at      INTEGER NOT NULL,
   PRIMARY KEY (chat_id, wallet)
 ) WITHOUT ROWID;
+-- Item 61: a new device asks to join (public keys only); one of the person's existing devices approves
+-- it after both screens show the same 6-digit code. Kept 15 minutes.
+CREATE TABLE IF NOT EXISTS key_requests (
+  wallet TEXT NOT NULL,
+  device TEXT NOT NULL,   -- the new device's signing public key
+  card   TEXT NOT NULL,   -- JSON: signPk, boxPk, kind, name
+  at     INTEGER NOT NULL,
+  PRIMARY KEY (wallet, device)
+) WITHOUT ROWID;

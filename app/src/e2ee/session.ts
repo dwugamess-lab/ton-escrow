@@ -21,6 +21,7 @@ import { CryptoFns, LogState, StoredEntry, b64url, canonical, fromB64url, parseE
 import { messageFlags } from './flags';
 import { CheckResult, Notice, PeerCheckError, PeerEnv, Pin, checkPeerLog } from './peer';
 import type { DeviceHandle } from './keystore';
+import { scanRevocations } from './revoke';
 
 export type ServerLockedRow = { id: string; seq: number; mine: boolean; envelope: string; at: number };
 export type ServerAck = { mine: boolean; ack: string; sig: string; at: number };
@@ -99,7 +100,17 @@ export class LockedChat {
             if (pin) throw new PeerCheckError("This person's security keys disappeared. Chat stopped for safety.", 'rollback');
             return null; // they never set up locked chat
         }
-        const r = await checkPeerLog(this.o.peerEnv, this.o.net, this.o.peer, reply.entries, pin, this.now());
+        // Devices the other person removed ON-CHAIN (item 61), read from two public providers.
+        let revoked: Map<string, number> | undefined;
+        if (this.o.peerEnv.revokeAddress) {
+            const since = Math.max(0, (reply.entries[0]?.at ?? 0) - 86400);
+            try {
+                revoked = await scanRevocations(this.o.peerEnv.fetch, this.o.peerEnv.providers, this.o.peer, this.o.peerEnv.revokeAddress, since);
+            } catch (e) {
+                throw new PeerCheckError(e instanceof Error ? e.message : "Can't check removed devices right now.", 'unavailable');
+            }
+        }
+        const r = await checkPeerLog(this.o.peerEnv, this.o.net, this.o.peer, reply.entries, pin, this.now(), revoked);
         await this.o.store.set(this.pinKey(), JSON.stringify(r.pin));
         this.peerState = r.state;
         this.notices.push(...r.notices);
@@ -256,21 +267,36 @@ export class LockedChat {
 }
 
 /**
- * Every account key generation this device can open from a key log (the newest last generation's seal
- * for this device, plus older ones it was sealed to), newest first.
+ * Every account key generation this device can open, newest first: the generations sealed to this
+ * device, plus older ones carried in a newer generation's history (so a device added later can read
+ * messages from before it joined, item 61).
  */
 export async function accountKeysFor(entries: StoredEntry[], device: DeviceHandle): Promise<AccountKey[]> {
+    const s = await e2eeReady();
     const me = b64url(device.signer.signPk);
-    const keys: AccountKey[] = [];
+    const byGen = new Map<number, AccountKey>();
     for (const se of entries) {
         const e = parseEntry(se.entry);
         if (e.type !== 'account') continue;
-        const seal = e.account!.seals.find((s) => s.device === me);
+        const a = e.account!;
+        const seal = a.seals.find((x) => x.device === me);
         if (!seal) continue;
-        try {
-            const sk = await device.openSeal(fromB64url(seal.box));
-            keys.push({ pk: fromB64url(e.account!.pk), sk });
-        } catch { /* not for us */ }
+        let sk: Uint8Array;
+        try { sk = await device.openSeal(fromB64url(seal.box)); } catch { continue; }
+        const pk = fromB64url(a.pk);
+        byGen.set(a.gen, { pk, sk });
+        if (a.history) {
+            try {
+                const list = JSON.parse(new TextDecoder().decode(s.crypto_box_seal_open(fromB64url(a.history), pk, sk)));
+                for (const h of list) {
+                    if (!byGen.has(h.gen)) {
+                        const hk = { pk: fromB64url(h.pk), sk: fromB64url(h.sk) };
+                        // only keep a pair whose secret really makes its public key
+                        if (b64url(s.crypto_scalarmult_base(hk.sk)) === h.pk) byGen.set(h.gen, hk);
+                    }
+                }
+            } catch { /* history unreadable: older messages show as "not made for this device" */ }
+        }
     }
-    return keys.reverse();
+    return [...byGen.entries()].sort((x, y) => y[0] - x[0]).map(([, k]) => k);
 }

@@ -13,6 +13,8 @@ export const BETA_CAP_TEXT = '500 GRAM';
 // Locked (end-to-end encrypted) chat, items 56-67: OFF unless the build sets VITE_E2EE=1. Stays off for
 // everyone until the owner's real-phone test (item 66) passes. The chat server has its own switch (E2EE).
 export const E2EE_ON = (import.meta.env.VITE_E2EE as string | undefined) === '1';
+// Where "remove a device" transactions go (item 61). Empty = removing devices is off. Owner decides.
+export const E2EE_REVOKE = (import.meta.env.VITE_E2EE_REVOKE as string | undefined) || '';
 // Telegram bot username (without @). Used for deal links that open inside Telegram.
 export const BOT_USERNAME = (import.meta.env.VITE_BOT_USERNAME as string | undefined) || '';
 // TON Connect chain id: wallets on the other network are refused, so nobody

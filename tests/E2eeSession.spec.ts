@@ -11,7 +11,7 @@ import { ChainReads, NftInfo } from '../chat-server/src/chain';
 import {
     AccountKey, DeviceKeys, deriveDeviceKeys, e2eeReady, fromB64, newAccountKey, newDeviceSeed, parseEnvelope, softSigner, toB64,
 } from '../app/src/e2ee/core';
-import { CERT_SECONDS, GENESIS, b64url, canonical, entryHash, entrySigMessage, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
+import { CERT_SECONDS, GENESIS, b64url, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
 import { MAINNET_PROVIDERS, PeerEnv, noticeText } from '../app/src/e2ee/peer';
 import { DeviceStore, LockedChat, ServerLockedRow, Transport, accountKeysFor } from '../app/src/e2ee/session';
 import type { DeviceHandle } from '../app/src/e2ee/keystore';
@@ -123,19 +123,24 @@ class Person {
         expect(r.status).toBe(200);
         return r.data;
     }
-    async addDevice(name: string) {
-        const d = deriveDeviceKeys(newDeviceSeed(), CTX);
+    async addDevice(name: string, opts: { history?: boolean; tamper?: boolean; keys?: DeviceKeys } = {}) {
+        const d = opts.keys ?? deriveDeviceKeys(newDeviceSeed(), CTX);
         const by = this.devices.length ? this.devices[0] : 'wallet';
         await this.step({ type: 'add', device: { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone', name }, expires: now() + CERT_SECONDS }, by);
         this.devices.push(d);
-        await this.rotate();
+        await this.rotate(opts);
         return d;
     }
-    async rotate() {
+    /** history: older account keys go along, sealed to the new key (like client.newAccountGeneration). */
+    async rotate(opts: { history?: boolean; tamper?: boolean } = {}) {
+        const older = opts.history ? await accountKeysFor((await this.log()).entries, softDevice(this.devices[0], sodium)) : [];
         this.account = newAccountKey();
         this.gen++;
         const seals = this.devices.map((d) => ({ device: pk(d.signPk), box: pk(sodium.crypto_box_seal(this.account!.sk, d.boxPk)) }));
-        await this.step({ type: 'account', account: { gen: this.gen, pk: pk(this.account.pk), seals } }, this.devices[0]);
+        let hist = older.map((k, i) => ({ gen: this.gen - 1 - i, pk: pk(k.pk), sk: pk(k.sk) }));
+        if (opts.tamper) hist = hist.map((h) => ({ ...h, sk: pk(newAccountKey().sk) }));
+        const history = hist.length ? pk(sodium.crypto_box_seal(new TextEncoder().encode(JSON.stringify(hist)), this.account.pk)) : undefined;
+        await this.step({ type: 'account', account: { gen: this.gen, pk: pk(this.account.pk), seals, ...(history ? { history } : {}) } }, this.devices[0]);
     }
     transport(): Transport {
         return {
@@ -342,5 +347,65 @@ describe('locked messages: what the server cannot get away with (item 60)', () =
         expect((await call(alice.tg, 'GET', `/api/chats/${chatId}`)).data.acks).toBeUndefined();
         // and normal chat still works exactly as before
         expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { text: 'plain works' })).status).toBe(200);
+    });
+});
+
+describe('more devices: join requests and older messages (item 61)', () => {
+    it('a new device asks to join, the other device sees it with the same 6-digit code and approves it', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const a2 = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const card = { signPk: pk(a2.signPk), boxPk: pk(a2.boxPk), kind: 'desktop', name: 'A laptop' };
+        const r = await call(alice.tg, 'POST', '/api/keys/request', { card });
+        expect(r.status).toBe(200);
+        const seen = (await call(alice.tg, 'GET', '/api/keys/requests')).data.requests;
+        expect(seen.map((x: any) => x.card)).toEqual([card]);
+        expect(await pairCode(seen[0].card, C)).toBe(await pairCode(card, C));
+        // someone else never sees it
+        expect((await call(bob.tg, 'GET', '/api/keys/requests')).data.requests).toEqual([]);
+        // approved by the phone (device-signed: no 24 h wait), then the request is gone
+        await alice.addDevice('A laptop', { keys: a2 });
+        expect((await call(alice.tg, 'GET', '/api/keys/requests')).data.requests).toEqual([]);
+        const st = await alice.state();
+        expect(st.devices.get(pk(a2.signPk))!.byWallet).toBe(false);
+        void a1;
+    });
+
+    it('join requests: junk is refused and at most 3 wait at once', async () => {
+        const bad = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: 'x', boxPk: 'y', kind: 'phone', name: 'n' } });
+        expect(bad.status).toBe(400);
+        const ctl = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: pk(deriveDeviceKeys(newDeviceSeed(), CTX).signPk), boxPk: pk(deriveDeviceKeys(newDeviceSeed(), CTX).boxPk), kind: 'phone', name: 'bad\u0007name' } });
+        expect(ctl.status).toBe(400);
+        for (let i = 0; i < 5; i++) {
+            const d = deriveDeviceKeys(newDeviceSeed(), CTX);
+            expect((await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone', name: 'P' + i } })).status).toBe(200);
+        }
+        expect((await call(alice.tg, 'GET', '/api/keys/requests')).data.requests.length).toBe(3);
+    });
+
+    it('a device added later can read older messages through the key history', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const sB = await bob.session(chatId, alice, b1);
+        await sB.send('sent before the laptop existed');
+        const a2 = await alice.addDevice('A laptop', { history: true });
+        const sA2 = await alice.session(chatId, bob, a2);
+        const r = await sA2.receive(await alice.rows(chatId));
+        expect(r.problems).toEqual([]);
+        expect(r.messages.map((m) => m.text)).toEqual(['sent before the laptop existed']);
+        void a1;
+    });
+
+    it('a history with key pairs that do not match is ignored (older messages stay unreadable, nothing wrong is shown)', async () => {
+        await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const sB = await bob.session(chatId, alice, b1);
+        await sB.send('old one');
+        const a2 = await alice.addDevice('A laptop', { history: true, tamper: true });
+        const keys = await accountKeysFor((await alice.log()).entries, softDevice(a2, sodium));
+        expect(keys.length).toBe(1); // only the new key, the bad pairs were dropped
+        const sA2 = await alice.session(chatId, bob, a2);
+        const r = await sA2.receive(await alice.rows(chatId));
+        expect(r.messages).toEqual([]);
+        expect(r.problems.length).toBe(1);
     });
 });

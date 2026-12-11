@@ -2,10 +2,11 @@
 // Chat is only words. It can never move GRAM or items: only the user's wallet can, after
 // they check and sign in the app's normal screens.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Address } from '@ton/core';
+import { Address, toNano } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
 import { BOT_USERNAME, CHAT_API, CHAIN_ID, EXPLORER } from '../config';
 import { LockedPanel, useLocked } from './Locked';
+import { DevicesSheet } from './Devices';
 import type { WalletProof } from '../e2ee/client';
 import {
     ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText, signInErrorText, retryUnreachable, whenVisible,
@@ -397,6 +398,13 @@ async function walletApproval(tc: ReturnType<typeof useTonConnectUI>[0], payload
     }
 }
 
+/** Locked chat (item 61): one small transaction from the person's own wallet (removing a device). */
+async function walletSend(tc: ReturnType<typeof useTonConnectUI>[0], me: string, to: string, gram: string, payload: string): Promise<void> {
+    const w = tc.wallet;
+    if (!w || !me || !Address.parse(w.account.address).equals(Address.parse(me))) throw new Error('Connect the same wallet you trade with first');
+    await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: to, amount: toNano(gram).toString(), payload }] });
+}
+
 export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, onStale }: {
     me: string; target: Target; onBack: () => void; onTerms: () => void;
     items?: ChainItemLike[]; onStartEscrow?: (s: StartEscrow) => void;
@@ -425,6 +433,8 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const [tc] = useTonConnectUI();
     const approve = useCallback((payload: string) => walletApproval(tc, payload, me), [tc, me]);
     const locked = useLocked(chatApi, chat, approve);
+    const [devicesOpen, setDevicesOpen] = useState(false);
+    const sendTx = useCallback((to: string, gram: string, payload: string) => walletSend(tc, me, to, gram, payload), [tc, me]);
     const shown = useMemo(() => (chat ? locked.show(chat.messages) : []), [chat?.messages, locked.show]);
 
     // Open: by chat id (from the list or a link), or by item ("Message seller").
@@ -578,6 +588,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 <div className="chatmenu" role="menu">
                     <button role="menuitem" onClick={() => act(chat.blockedByMe ? 'unblock' : 'block')}>{chat.blockedByMe ? 'Unblock' : 'Block'} {role === 'buyer' ? 'seller' : 'buyer'}</button>
                     <button role="menuitem" onClick={() => { setMenu(false); setReporting(true); }}>Report</button>
+                    {locked.active && <button role="menuitem" onClick={() => { setMenu(false); setDevicesOpen(true); }}>Devices</button>}
                     {BOT_USERNAME && <button role="menuitem" onClick={copyLink}>Copy chat link</button>}
                 </div>
             )}
@@ -673,6 +684,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 </>)}
             </>)}
 
+            {devicesOpen && locked.active && <DevicesSheet v={locked} api={chatApi} sendTx={sendTx} onClose={() => setDevicesOpen(false)} />}
             {reporting && (
                 <div className="modal" role="dialog" aria-modal="true" aria-label="Report this chat" onClick={() => setReporting(false)}>
                     <div className="sheet" onClick={(e) => e.stopPropagation()}>

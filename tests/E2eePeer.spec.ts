@@ -8,7 +8,7 @@ import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { e2eeReady, deriveDeviceKeys, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
 import {
-    CERT_SECONDS, GENESIS, StoredEntry, b64url, canonical, entryHash, entrySigMessage, walletPayload, webCryptoFns,
+    CERT_SECONDS, GENESIS, StoredEntry, b64url, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns,
 } from '../app/src/e2ee/keylog';
 import {
     MAINNET_PROVIDERS, PeerCheckError, PeerEnv, Pin, chainKey, checkPeerLog, checkWalletApproval, keyFromStateInit, noticeText, safetyNumber,
@@ -240,5 +240,77 @@ describe('safety number (item 59)', () => {
         expect(n1).toMatch(/^(\d{5} ){11}\d{5}$/);
         expect(await safetyNumber(C, b, a)).toBe(n1);
         expect(await safetyNumber(C, { ...a, devices: ['A1'] }, b)).not.toBe(n1);
+    });
+});
+
+describe('devices: certificates, renewals and on-chain removal (item 61)', () => {
+    const w = () => makeWallet('v4r2', 'devices-61');
+    const replay = (b: LogBuilder, revoked?: Map<string, number>) => replayLog('mainnet', b.w.raw, b.entries, C, async () => true, revoked);
+    const renew = (b: LogBuilder, target: DeviceKeys, by: DeviceKeys | 'wallet', at: number, seqPrev?: { seq: number; prev: string }) =>
+        b.push(canonical({ v: 1, net: 'mainnet', wallet: b.w.raw, seq: seqPrev?.seq ?? b.entries.length + 1, prev: seqPrev?.prev ?? b.head, type: 'renew', time: at,
+            target: pk(target.signPk), expires: at + CERT_SECONDS }), by, at);
+
+    it('a device whose 7-day certificate ran out cannot approve anything, nor renew itself', async () => {
+        const d1 = dev(), d2 = dev();
+        const b = await new LogBuilder(w()).add(d1, 'wallet', T0);
+        await b.add(d2, d1, T0 + CERT_SECONDS + 10);
+        await expect(replay(b)).rejects.toThrow(/approving device is not active/);
+        const b2 = await new LogBuilder(w()).add(d1, 'wallet', T0);
+        await renew(b2, d1, d1, T0 + CERT_SECONDS + 10);
+        await expect(replay(b2)).rejects.toThrow(/not active/);
+        // the wallet can bring it back
+        const b3 = await new LogBuilder(w()).add(d1, 'wallet', T0);
+        await renew(b3, d1, 'wallet', T0 + CERT_SECONDS + 10);
+        expect((await replay(b3)).devices.get(pk(d1.signPk))!.expires).toBe(T0 + 2 * CERT_SECONDS + 10);
+    });
+
+    it('a renewal can only extend, and never skip over a removal', async () => {
+        const d1 = dev(), d2 = dev();
+        const b = await new LogBuilder(w()).add(d1, 'wallet', T0);
+        await b.add(d2, d1, T0 + 60);
+        const before = { seq: b.entries.length + 1, prev: b.head };
+        await b.remove(d2, d1, T0 + 120);
+        // d2 tries to renew itself on the head from before its removal: refused as a fork
+        await renew(b, d2, d2, T0 + 180, before);
+        await expect(replay(b)).rejects.toThrow(/already taken|fork/);
+        b.entries.pop();
+        // on the right head it is simply not in the log any more
+        await renew(b, d2, d1, T0 + 180);
+        await expect(replay(b)).rejects.toThrow(/not in this log/);
+    });
+
+    it('an on-chain removal beats later renewals, approvals and re-adds', async () => {
+        const d1 = dev(), d2 = dev(), d3 = dev();
+        const base = async () => { const b = await new LogBuilder(w()).add(d1, 'wallet', T0); await b.add(d2, d1, T0 + 60); return b; };
+        // removed on-chain at T0+1000; a renewal signed later is refused
+        let b = await base();
+        await renew(b, d2, d2, T0 + 2000);
+        await expect(replay(b, new Map([[pk(d2.signPk), T0 + 1000]]))).rejects.toThrow(/removed on the blockchain/);
+        // ...even by the wallet
+        b = await base();
+        await renew(b, d2, 'wallet', T0 + 2000);
+        await expect(replay(b, new Map([[pk(d2.signPk), T0 + 1000]]))).rejects.toThrow(/removed on the blockchain/);
+        // the removed device can't add a new one after that time
+        b = await base();
+        await b.add(d3, d2, T0 + 2000);
+        await expect(replay(b, new Map([[pk(d2.signPk), T0 + 1000]]))).rejects.toThrow(/removed on the blockchain/);
+        // steps it signed BEFORE the removal stay valid, and the device ends up removed
+        b = await base();
+        await renew(b, d2, d2, T0 + 500);
+        const s = await replay(b, new Map([[pk(d2.signPk), T0 + 1000]]));
+        expect(s.devices.get(pk(d2.signPk))!.removed).toBe(true);
+        // a removed key can never be added again
+        const b4 = await new LogBuilder(w()).add(d1, 'wallet', T0);
+        await b4.add(d2, d1, T0 + 2000);
+        await expect(replay(b4, new Map([[pk(d2.signPk), T0 + 1000]]))).rejects.toThrow(/removed on the blockchain/);
+    });
+
+    it('the join code is 6 digits and the same on both screens, different for other keys', async () => {
+        const d = dev();
+        const card = { signPk: pk(d.signPk), boxPk: pk(d.boxPk) };
+        const c1 = await pairCode(card, C);
+        expect(c1).toMatch(/^\d{6}$/);
+        expect(await pairCode({ ...card }, C)).toBe(c1);
+        expect(await pairCode({ ...card, boxPk: pk(dev().boxPk) }, C)).not.toBe(c1);
     });
 });
