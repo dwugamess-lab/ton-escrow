@@ -194,3 +194,8 @@ details.scam summary{color:var(--amb)}
 .more{max-width:860px;margin:18px auto 0;text-align:center}
 .more a{color:var(--mint);text-decoration:none;font-weight:500}.more a:hover{text-decoration:underline}
 @media(max-width:720px){.days>li{grid-template-columns:1fr;gap:10px}}
+/* Live trade counter (item 45): written in by _worker.js on the server, only once more than 10 trades completed */
+.live{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:6px 14px;margin:0 auto 48px;font-size:15px;color:var(--mut);text-align:center}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 4px rgba(62,224,176,.16)}
+.live b{font:500 15px/1 "Geist Mono",monospace;color:var(--ink)}
+.live a{color:var(--mint);text-decoration:none;font-weight:500}.live a:hover{text-decoration:underline}
