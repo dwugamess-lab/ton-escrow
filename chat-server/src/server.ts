@@ -15,6 +15,7 @@ import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
 import { visitsDaily, visitsNow, ownerId } from './visits';
+import { keyRoutes } from './keys';
 
 export interface D1Stmt {
     bind(...args: unknown[]): D1Stmt;
@@ -56,6 +57,8 @@ export interface Env {
     PUBLIC_URL?: string;        // this server's own address, e.g. https://twinseal-chat.dwu-gamess.workers.dev: where Telegram sends button taps (/tg/webhook)
     MAX_LISTING_ALERT_USERS?: string; // most people who can have new-listing alerts on at once (default 2000; what the free plan can send)
     TEST_WALLETS?: string;      // secret, optional: comma list of the owner's own test wallets. Their trades are left out of the public trade count (GET /api/stats).
+    E2EE?: string;              // "1" = locked (end-to-end encrypted) chat switched on. Default off until the owner's phone test (item 66).
+    KEYS_DB?: D1;               // optional own database for locked-chat keys (falls back to DB)
 }
 
 /** What a Worker hands to fetch(): lets work (like an alert) finish after the reply is sent. */
@@ -1021,6 +1024,12 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         return { ok: true, count: n, head: prev, more: results.length > VERIFY_PAGE };
     }
 
+    // Locked chat key log (item 58). Answers 404 unless E2EE is "1".
+    const keys = keyRoutes<Env>({
+        auth, allow: (env, key, limit, per) => allow(env, key, limit, per), withChain, botSay: (env, id, text) => botSay(env, id, text), later, body,
+        fail: (status, message, code) => new HttpError(status, message, code), now, show,
+    });
+
     async function route(req: Request, env: Env, ctx?: Ctx): Promise<Response> {
         const url = new URL(req.url);
         const p = url.pathname;
@@ -1028,7 +1037,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         if (M === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
         try {
             let m: RegExpExecArray | null;
-            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env) });
+            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env.E2EE === '1' });
             if (p === '/api/stats' && M === 'GET') {
                 // Public totals for the website's trade counter (item 44): numbers only, no names, no wallets.
                 const res = json(env, req, await statsSummary(env.DB));
@@ -1043,6 +1052,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             if (p === '/api/listing-alerts' && M === 'POST') return json(env, req, await listingAlertsSet(req, env));
             if (p === '/api/sales-recap' && M === 'POST') return json(env, req, await salesRecapSet(req, env));
             if (p === '/tg/webhook' && M === 'POST') return await telegramUpdate(req, env);
+            const keyRoute = p.startsWith('/api/keys') ? keys.match(p, M) : null;
+            if (keyRoute) return json(env, req, await keyRoute(req, env, ctx));
             if (p === '/api/chats' && M === 'GET') return json(env, req, await listChats(req, env, url));
             if (p === '/api/chats' && M === 'POST') return json(env, req, await openChat(req, env));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})$/.exec(p)) && M === 'GET') return json(env, req, await getChat(req, env, m[1], url));

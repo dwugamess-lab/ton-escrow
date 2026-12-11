@@ -1,0 +1,239 @@
+// End-to-end encrypted deal chat: the key log on the chat server (item 58, design part 3).
+// The rules themselves live in app/src/e2ee/keylog.ts (shared with the app, so both apply the same).
+//
+// Switched OFF unless the server variable E2EE is "1". Off = every /api/keys call answers 404.
+//
+// What the server can and cannot do here: it stores each wallet's chain of device keys and refuses
+// anything that breaks the rules (bad signature, wrong previous hash, a second entry with the same
+// number, a wallet proof that doesn't match). It can't make a device key for someone: every entry
+// is signed by one of their devices or by their wallet, and other people's apps check those
+// signatures themselves (item 59), so a server that lied would be caught.
+import { Address } from '@ton/core';
+import {
+    Approval, KeyAuth, KeyLogError, StoredEntry, WALLET_ADD_WAIT, activeDevices, applyEntry, cancelSigMessage,
+    emptyState, entryHash, fromB64url, parseAuth, parseEntry, replayLog, splitWalletPayload, webCryptoFns, LogState,
+    MAX_ENTRIES,
+} from '../../app/src/e2ee/keylog';
+import { TonProof, checkTonProofShape, rawAddress, verifyTonProof, hex } from './lib';
+import type { ChainReads } from './chain';
+
+export interface KeysEnv {
+    DB: any;
+    KEYS_DB?: any;      // own D1 database for keys (owner step); falls back to DB
+    E2EE?: string;      // "1" = locked chat switched on
+    TON_NETWORK?: string;
+    FRONTEND_DOMAIN: string;
+    BOT_TOKEN: string;
+    BOT_USERNAME?: string;
+}
+
+type Me = { tg: { id: number }; wallet: string | null };
+
+export type KeyDeps<E extends KeysEnv> = {
+    auth(req: Request, env: E): Promise<Me>;
+    allow(env: E, key: string, limit: number, windowSec: number): Promise<boolean>;
+    withChain<T>(env: E, tgId: number, reads: number, f: (r: ChainReads) => Promise<T>): Promise<T>;
+    botSay(env: E, chatId: number, text: string): Promise<unknown>;
+    later(ctx: any, job: Promise<unknown>): unknown;
+    body(req: Request): Promise<any>;
+    fail(status: number, message: string, code?: string): Error;
+    now(): number;
+    show(env: E, raw: string): string;
+};
+
+const C = webCryptoFns();
+const NONCE_TTL = 900;
+export const KEY_LIMITS = {
+    nonce: { n: 10, per: 900 },     // wallet approval codes per Telegram account per 15 minutes
+    write: { n: 30, per: 86400 },   // key log steps per Telegram account per day
+    read: { n: 600, per: 3600 },    // key log reads per Telegram account per hour
+};
+
+export const e2eeOn = (env: KeysEnv) => env.E2EE === '1';
+const net = (env: KeysEnv) => ((env.TON_NETWORK || 'testnet') === 'mainnet' ? 'mainnet' : 'testnet') as 'mainnet' | 'testnet';
+const kdb = (env: KeysEnv) => env.KEYS_DB ?? env.DB;
+
+type Row = { wallet: string; seq: number; hash: string; entry: string; auth: string; at: number };
+type PendingRow = Row & { tg_id: number; ready_at: number };
+
+/** Stored wallet approvals were checked when they arrived (with the chain key); the server trusts its own check. */
+const trustStored = async () => true;
+
+export async function loadLog(env: KeysEnv, wallet: string): Promise<{ rows: Row[]; state: LogState }> {
+    const { results } = await kdb(env).prepare('SELECT * FROM key_log WHERE wallet = ? ORDER BY seq ASC LIMIT ?').bind(wallet, MAX_ENTRIES + 1).all();
+    const rows = results as Row[];
+    const entries: StoredEntry[] = rows.map((r) => ({ entry: r.entry, auth: JSON.parse(r.auth), at: r.at, hash: r.hash }));
+    const state = await replayLog(net(env), wallet, entries, C, trustStored);
+    return { rows, state };
+}
+
+export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
+    const off = () => d.fail(404, 'Not found');
+
+    async function nonce(req: Request, env: E) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!(await d.allow(env, `knonce:${m.tg.id}`, KEY_LIMITS.nonce.n, KEY_LIMITS.nonce.per))) {
+            throw d.fail(429, 'Too many wallet approvals. Wait 15 minutes, then try again.');
+        }
+        const n = hex(crypto.getRandomValues(new Uint8Array(16)));
+        await env.DB.batch([
+            env.DB.prepare('DELETE FROM proof_payloads WHERE expires_at < ?').bind(d.now()),
+            env.DB.prepare('INSERT INTO proof_payloads (payload, tg_id, expires_at) VALUES (?, ?, ?)').bind('k' + n, m.tg.id, d.now() + NONCE_TTL),
+        ]);
+        return { nonce: n };
+    }
+
+    async function read(req: Request, env: E, walletParam: string) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
+        if (!(await d.allow(env, `kread:${m.tg.id}`, KEY_LIMITS.read.n, KEY_LIMITS.read.per))) throw d.fail(429, 'Too many key checks. Wait a few minutes.');
+        let raw: string;
+        try { raw = rawAddress(decodeURIComponent(walletParam)); } catch { throw d.fail(400, 'Bad wallet address'); }
+        const { results } = await kdb(env).prepare('SELECT seq, hash, entry, auth, at FROM key_log WHERE wallet = ? ORDER BY seq ASC LIMIT ?').bind(raw, MAX_ENTRIES + 1).all();
+        const pending = await kdb(env).prepare('SELECT seq, hash, entry, at, ready_at FROM key_pending WHERE wallet = ?').bind(raw).first() as any;
+        const rows = results as Row[];
+        return {
+            wallet: d.show(env, raw),
+            raw,
+            entries: rows.map((r) => ({ seq: r.seq, hash: r.hash, entry: r.entry, auth: JSON.parse(r.auth), at: r.at })),
+            head: rows.length ? rows[rows.length - 1].hash : null,
+            seq: rows.length,
+            pending: pending ? { seq: pending.seq, hash: pending.hash, entry: pending.entry, at: pending.at, readyAt: pending.ready_at } : null,
+        };
+    }
+
+    /** Checks a wallet approval: shape, website, time, single-use nonce, payload = nonce + this entry's hash, and the wallet's key read from the blockchain. */
+    async function checkWallet(env: E, tgId: number, wallet: string, auth: KeyAuth & { by: 'wallet' }, hash: string) {
+        const p = auth.proof as TonProof;
+        try { checkTonProofShape(p, env.FRONTEND_DOMAIN); } catch (e: any) { throw d.fail(400, e.message); }
+        const parts = splitWalletPayload(p.payload);
+        if (parts.hash !== hash) throw d.fail(400, 'The wallet approved a different step. Try again.');
+        const used = await env.DB.prepare('DELETE FROM proof_payloads WHERE payload = ? AND tg_id = ? AND expires_at >= ?').bind('k' + parts.nonce, tgId, d.now()).run();
+        if (used.meta.changes !== 1) throw d.fail(400, 'Approval request expired, try again');
+        const key = await d.withChain(env, tgId, 1, (r) => r.publicKey(Address.parseRaw(wallet)));
+        if (!key) throw d.fail(400, 'This wallet is not active yet. Send any transaction from it once, then try again.');
+        try { await verifyTonProof({ address: wallet, proof: p, publicKeyHex: key, expectedDomain: env.FRONTEND_DOMAIN }); } catch (e: any) { throw d.fail(400, e.message); }
+    }
+
+    async function append(env: E, wallet: string, row: { seq: number; hash: string; entry: string; auth: string; at: number }) {
+        // INSERT fails on a second entry with the same (wallet, seq): two writers at once can't fork the log.
+        try {
+            await kdb(env).batch([
+                kdb(env).prepare('INSERT INTO key_log (wallet, seq, hash, entry, auth, at) VALUES (?, ?, ?, ?, ?, ?)').bind(wallet, row.seq, row.hash, row.entry, row.auth, row.at),
+                kdb(env).prepare('DELETE FROM key_pending WHERE wallet = ?').bind(wallet),
+            ]);
+        } catch {
+            throw d.fail(409, 'Your keys changed on another device at the same moment. Reload and try again.', 'key-conflict');
+        }
+    }
+
+    async function write(req: Request, env: E, ctx: any) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
+        const wallet = m.wallet;
+        const b = await d.body(req);
+        if (!(await d.allow(env, `kwrite:${m.tg.id}`, KEY_LIMITS.write.n, KEY_LIMITS.write.per))) throw d.fail(429, 'Too many key changes today. Try again tomorrow.');
+        let entryText: string;
+        let auth: KeyAuth;
+        try {
+            entryText = String(b.entry ?? '');
+            parseEntry(entryText);
+            auth = parseAuth(b.auth);
+        } catch (e: any) {
+            throw d.fail(400, e instanceof KeyLogError ? e.message : 'Bad request');
+        }
+        const t = d.now();
+        const { state } = await loadLog(env, wallet);
+        const hash = await entryHash(entryText, C);
+        const e = parseEntry(entryText);
+        if (e.wallet !== wallet) throw d.fail(403, 'You can only change the keys of your own confirmed wallet');
+
+        let approval: Approval;
+        if (auth.by === 'wallet') {
+            // Check the entry against the log first (cheap), so a bad step never costs a blockchain read or a nonce.
+            try { await applyEntry(state, entryText, { by: 'wallet', verified: true }, t, C); } catch (err: any) { throw d.fail(409, err.message, 'key-conflict'); }
+            await checkWallet(env, m.tg.id, wallet, auth, hash);
+            approval = { by: 'wallet', verified: true };
+        } else {
+            approval = auth;
+        }
+        let res;
+        try { res = await applyEntry(state, entryText, approval, t, C); } catch (err: any) {
+            throw d.fail(err instanceof KeyLogError && /already taken|missing|previous/.test(err.message) ? 409 : 400, err.message, 'key-conflict');
+        }
+
+        // A wallet-only new device while other devices are active waits WALLET_ADD_WAIT (24 h): a wallet
+        // signature can be tricked out of someone, a device signature can't be phished the same way.
+        if (auth.by === 'wallet' && e.type === 'add' && activeDevices(state, t).length > 0) {
+            await kdb(env).prepare(
+                `INSERT INTO key_pending (wallet, seq, hash, entry, auth, at, tg_id, ready_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(wallet) DO UPDATE SET seq = ?2, hash = ?3, entry = ?4, auth = ?5, at = ?6, tg_id = ?7, ready_at = ?8`,
+            ).bind(wallet, e.seq, hash, entryText, JSON.stringify(auth), t, m.tg.id, t + WALLET_ADD_WAIT).run();
+            if (env.BOT_TOKEN) {
+                d.later(ctx, d.botSay(env, m.tg.id,
+                    `Security notice: a new device ("${e.device!.name}") was approved with your wallet ${d.show(env, wallet).slice(0, 4)}…${d.show(env, wallet).slice(-4)} for locked chat. ` +
+                    `It can read your chats in 24 hours.\n\nIf that was you, do nothing. If not: open Twinseal on a device you already use, go to Chats → Devices and tap "Stop". Chat can never move your GRAM or items.`));
+            }
+            return { pending: true, readyAt: t + WALLET_ADD_WAIT, seq: e.seq, hash };
+        }
+        await append(env, wallet, { seq: e.seq, hash, entry: entryText, auth: JSON.stringify(auth), at: t });
+        return { pending: false, seq: e.seq, hash };
+    }
+
+    /** After the wait: put the waiting device into the log, if nothing changed in between. */
+    async function finish(req: Request, env: E) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
+        const p = await kdb(env).prepare('SELECT * FROM key_pending WHERE wallet = ?').bind(m.wallet).first() as PendingRow | null;
+        if (!p) throw d.fail(404, 'Nothing is waiting');
+        const t = d.now();
+        if (t < p.ready_at) throw d.fail(409, `Still waiting for safety. Try again in about ${Math.ceil((p.ready_at - t) / 3600)} hours.`, 'key-waiting');
+        const { state } = await loadLog(env, m.wallet);
+        try {
+            await applyEntry(state, p.entry, { by: 'wallet', verified: true }, t, C);
+        } catch (err: any) {
+            // Something changed while it waited (e.g. another device stopped it): it can't go in.
+            await kdb(env).prepare('DELETE FROM key_pending WHERE wallet = ? AND hash = ?').bind(m.wallet, p.hash).run();
+            throw d.fail(409, 'This new device was stopped or your keys changed while it waited. Add it again.', 'key-conflict');
+        }
+        await append(env, m.wallet, { seq: p.seq, hash: p.hash, entry: p.entry, auth: p.auth, at: t });
+        return { ok: true, seq: p.seq, hash: p.hash };
+    }
+
+    /** An active device stops a waiting wallet-only device (signature over the waiting entry's hash). */
+    async function cancel(req: Request, env: E) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
+        const b = await d.body(req);
+        const p = await kdb(env).prepare('SELECT * FROM key_pending WHERE wallet = ?').bind(m.wallet).first() as PendingRow | null;
+        if (!p) throw d.fail(404, 'Nothing is waiting');
+        const { state } = await loadLog(env, m.wallet);
+        const dev = state.devices.get(String(b.device ?? ''));
+        if (!dev || dev.removed || dev.expires <= d.now()) throw d.fail(403, 'Only one of your active devices can stop this');
+        let ok = false;
+        try { ok = await C.ed25519Verify(fromB64url(String(b.sig ?? '')), cancelSigMessage(p.hash), fromB64url(dev.card.signPk)); } catch { ok = false; }
+        if (!ok) throw d.fail(403, 'Device signature is wrong');
+        await kdb(env).prepare('DELETE FROM key_pending WHERE wallet = ? AND hash = ?').bind(m.wallet, p.hash).run();
+        return { ok: true };
+    }
+
+    /** Returns a Response-producing handler or null when the path is not a key route. */
+    function match(p: string, method: string): ((req: Request, env: E, ctx: any) => Promise<unknown>) | null {
+        if (p === '/api/keys/nonce' && method === 'GET') return (r, e) => nonce(r, e);
+        if (p === '/api/keys' && method === 'POST') return (r, e, c) => write(r, e, c);
+        if (p === '/api/keys/pending/finish' && method === 'POST') return (r, e) => finish(r, e);
+        if (p === '/api/keys/pending/cancel' && method === 'POST') return (r, e) => cancel(r, e);
+        const m = /^\/api\/keys\/([A-Za-z0-9_%:\-]{40,80})$/.exec(p);
+        if (m && method === 'GET') return (r, e) => read(r, e, m[1]);
+        return null;
+    }
+
+    return { match, nonce, read, write, finish, cancel };
+}
+
+export { emptyState };

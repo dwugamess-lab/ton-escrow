@@ -216,3 +216,28 @@ CREATE TABLE IF NOT EXISTS visit_seen (
   h   TEXT NOT NULL,
   PRIMARY KEY (day, h)
 ) WITHOUT ROWID;
+
+-- Locked (end-to-end encrypted) chat, item 58: each wallet's key log, a straight chain of device-key
+-- steps (docs/E2EE_CHAT_DESIGN.md part 3). Only PUBLIC keys and signatures are stored here; no secret
+-- key ever reaches the server. Used only when the server variable E2EE is "1". Owner step before
+-- switching on: move these two tables to their own D1 database bound as KEYS_DB (D1 Free = 500 MB each).
+CREATE TABLE IF NOT EXISTS key_log (
+  wallet TEXT NOT NULL,     -- raw address
+  seq    INTEGER NOT NULL,  -- 1, 2, 3, ...: (wallet, seq) is unique, so the log can't fork
+  hash   TEXT NOT NULL,     -- SHA-256 of entry
+  entry  TEXT NOT NULL,     -- canonical JSON, see app/src/e2ee/keylog.ts
+  auth   TEXT NOT NULL,     -- who approved it: a device signature or the wallet's ton_proof
+  at     INTEGER NOT NULL,  -- server time it arrived
+  PRIMARY KEY (wallet, seq)
+) WITHOUT ROWID;
+-- A new device approved by the wallet alone waits 24 hours here, so the person's other devices can stop it.
+CREATE TABLE IF NOT EXISTS key_pending (
+  wallet   TEXT PRIMARY KEY,
+  seq      INTEGER NOT NULL,
+  hash     TEXT NOT NULL,
+  entry    TEXT NOT NULL,
+  auth     TEXT NOT NULL,
+  at       INTEGER NOT NULL,
+  tg_id    INTEGER NOT NULL,
+  ready_at INTEGER NOT NULL
+);
