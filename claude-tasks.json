@@ -232,7 +232,8 @@
       "task": "Telegram gifts, owner steps and mainnet smoke test: owner merges, redeploys the chat server (exact command given), sends one cheap gift from Telegram to a TON wallet, then lists it and buys it between the owner's 2 wallets, guided click by click. Gifts do not exist on testnet",
       "test": "Gift arrives in the buyer wallet and GRAM in the seller wallet (checked on-chain); History shows it for both sides",
       "owner": true,
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): passed on mainnet. Owner bought on-chain gift Vice Cream #330610 (EQAZ6o_dP2DikxZ9mT0Ep0lPMjnmN5o59T4GZ3IIHJbSX3j8), listed it at 1 GRAM from the main wallet (listing EQARAduwXNcMjFTmfUHZYrMKx0NLtblAnZ9kdJwvroTwW3qu, Twinseal-verified label shown), bought it with the second wallet UQDi1Ql8...Qdsv. toncenter: gift now owned by the buyer; listing paid 1 GRAM to the seller and refunded 0.234 GRAM to the buyer. History shows Bought (buyer) and Sold, You received 1 GRAM (seller). Chat server with the gift list deployed by Workers Builds 08:14 UTC. Lesson: Getgems lists many offchain gifts (EQf_tg_gift... addresses) that are not in a wallet and cannot be traded until minted."
     },
     {
       "id": 33,
