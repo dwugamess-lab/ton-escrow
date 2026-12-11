@@ -20,7 +20,7 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   renewal is less than 60 days away (or would be by a private deal's deadline), when it is in an auction, or when
   the date can't be read. This is checked when the item opens and again right before your wallet opens. Every
   sale renews a domain for a year, and who can edit it always moves with it (checked on the blockchain). See
-  `docs/TON_DOMAINS.md`. (PR #72)
+  `docs/TON_DOMAINS.md`. (PR #74)
 
 ### 11 Dec 2026
 - **Deal chat server reviewed line by line.** Five AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek) argued
