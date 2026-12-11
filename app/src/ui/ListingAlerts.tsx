@@ -15,10 +15,14 @@ const tgApp = () => (window as any).Telegram?.WebApp;
 function askWriteAccess(): Promise<boolean> {
     return new Promise((resolve) => {
         const w = tgApp();
+        // Some Telegram apps never answer when the bot may already message the person: after 6 seconds
+        // go on anyway (the server's confirmation message decides, and says so if the bot can't).
+        const timer = setTimeout(() => resolve(true), 6000);
+        const done = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
         try {
-            if (!w?.requestWriteAccess || (w.isVersionAtLeast && !w.isVersionAtLeast('6.9'))) { resolve(true); return; }
-            w.requestWriteAccess((ok: boolean) => resolve(!!ok));
-        } catch { resolve(true); }
+            if (!w?.requestWriteAccess || (w.isVersionAtLeast && !w.isVersionAtLeast('6.9'))) { done(true); return; }
+            w.requestWriteAccess((ok: boolean) => done(!!ok));
+        } catch { done(true); }
     });
 }
 
