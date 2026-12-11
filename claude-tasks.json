@@ -302,7 +302,8 @@
       "id": 42,
       "task": "Daily sales recap (owner idea 11 Dec 2026), a second opt-in switch in the Alerts sheet: once a day @TwinsealBot lists the items sold on Twinseal in the last 24 hours (item name and price, the total, a button to the app's on-chain record). Never any wallet address or person. Counts only trades the chat server saw go from open to completed on-chain in genuine Twinseal contracts (listing bought, offer accepted, private deal paid), with the item in an allowed collection that confirms it. No message on days with no sales; Stop button in every recap; /stop turns everything off. Same limits as the listing alerts (free plan, 45 outside requests per run). No smart contract change",
       "test": "New tests in tests/ cover: a bought listing, an accepted offer and a paid private deal are counted; cancelled, refunded, fake and wrong-collection trades and trades that closed before the server saw them open are not; no message when nothing sold; no wallet addresses in the message; Stop button; runs stay within 45 outside requests. npm test passes; chat server dry-run build passes; app build passes",
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): chat-server/src/sales.ts (+ items.ts shared with listing alerts): the 15-minute run notes every trade the registry deploys (plus a one-time look back of up to 60 days), re-reads open ones about hourly (8 a run) and counts a sale only after seeing it open, then closed with the item sent to the buyer, item allowed and confirmed. Tables trades and sales_recap; POST /api/sales-recap; 'Stop daily recap' button; /stop turns off all alerts. App: 'Daily sales recap' switch in the Alerts sheet; 'See the on-chain record' opens t.me/TwinsealBot?startapp=record. Terms updated. 5 new tests in tests/ListingAlerts.spec.ts; npm test 244/244; wrangler dry-run and mainnet app build pass; checked at 375x740 with a mocked server."
     }
   ]
 }

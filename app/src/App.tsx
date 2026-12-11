@@ -47,6 +47,13 @@ function startParamChat(): string | null {
     return chatIdFromStart(sp);
 }
 
+function startParam(): string | undefined {
+    const url = new URL(window.location.href);
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+    return (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param
+        || url.searchParams.get('tgWebAppStartParam') || hash.get('tgWebAppStartParam') || undefined;
+}
+
 /** Listing link from a new-listing alert: t.me/<bot>?startapp=item_<listing address>. */
 function startParamItem(): string | null {
     const url = new URL(window.location.href);
@@ -327,6 +334,7 @@ function Main() {
     const [tab, setTab] = useState<Tab>(startParamDeal() ? 'trades' : 'market');
     const [overlay, setOverlay] = useState<Overlay>(() => {
         if (startOnTerms()) return { kind: 'terms' };
+        if (startParam() === 'record') return { kind: 'record' }; // "See the on-chain record" in the daily sales recap
         const chatId = chatConfigured() ? startParamChat() : null;
         return chatId ? { kind: 'chat', id: chatId } : null;
     });

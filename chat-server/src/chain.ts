@@ -7,6 +7,7 @@ import type { ContractProvider, Transaction } from '@ton/core';
 import type { Deploy, ListingReads } from './listings';
 import { Sale, SaleState } from '../../build/Marketplace/Marketplace_Sale';
 import { Deal, DealState } from '../../build/Marketplace/Marketplace_Deal';
+import { Offer } from '../../build/Marketplace/Marketplace_Offer';
 
 export interface NftInfo { index: bigint; collection: Address | null; owner: Address }
 
@@ -129,7 +130,7 @@ export interface RunMethodClient {
     getContractState(address: Address): Promise<{ state: string; code: Buffer | null }>;
     provider(address: Address): ContractProvider;
     /** Only for new-listing alerts (item 39): the registry's newest transactions. */
-    getTransactions?(address: Address, opts: { limit: number; archival?: boolean }): Promise<Transaction[]>;
+    getTransactions?(address: Address, opts: { limit: number; lt?: string; hash?: string; archival?: boolean }): Promise<Transaction[]>;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -169,6 +170,18 @@ export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits 
  * ChainUnavailable. Before 11 Dec 2026 both were null, so a toncenter hiccup made a listed item's
  * "seller" the listing contract itself, or called a real item fake.
  */
+/** Contracts the registry deployed in these transactions (with each transaction's lt and hash). */
+function deploysOf(txs: Transaction[]): Deploy[] {
+    const out: Deploy[] = [];
+    for (const tx of txs) {
+        for (const m of tx.outMessages.values()) {
+            if (m.info.type !== 'internal' || !m.init?.code || !m.init.data) continue;
+            out.push({ lt: tx.lt.toString(), hash: tx.hash().toString('base64'), now: tx.now, address: m.info.dest, codeHash: m.init.code.hash().toString('hex'), init: { code: m.init.code, data: m.init.data } });
+        }
+    }
+    return out;
+}
+
 export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): ChainReads & ListingReads {
     async function read<T>(what: string, f: () => Promise<T>): Promise<T | null> {
         try { return await readWithRetry(what, f, hooks.waits, hooks.beforeRetry); } catch (e) {
@@ -211,14 +224,17 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
             const get = client.getTransactions;
             if (!get) return [];
             const txs = await read('registry transactions', () => get.call(client, registry, { limit: 50 }));
-            const out: Deploy[] = [];
-            for (const tx of txs ?? []) {
-                for (const m of tx.outMessages.values()) {
-                    if (m.info.type !== 'internal' || !m.init?.code || !m.init.data) continue;
-                    out.push({ lt: tx.lt.toString(), now: tx.now, address: m.info.dest, codeHash: m.init.code.hash().toString('hex'), init: { code: m.init.code, data: m.init.data } });
-                }
-            }
-            return out;
+            return deploysOf(txs ?? []);
+        },
+        async registryPage(registry, before) {
+            const get = client.getTransactions;
+            if (!get) return { deploys: [], last: null, count: 0 };
+            const txs = (await read('registry history', () => get.call(client, registry, { limit: 50, lt: before.lt, hash: before.hash, archival: true }))) ?? [];
+            const last = txs.length ? txs[txs.length - 1] : null;
+            return { deploys: deploysOf(txs), last: last ? { lt: last.lt.toString(), hash: last.hash().toString('base64') } : null, count: txs.length };
+        },
+        async offerState(address) {
+            return read('offer state', () => Offer.fromAddress(address).getState(client.provider(address)));
         },
         async tokenName(nft) {
             const r = await run(nft, 'get_telemint_token_name');

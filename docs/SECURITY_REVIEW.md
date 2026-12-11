@@ -342,3 +342,13 @@ alerts off, taps Stop alerts, sends /stop or blocks the bot. Listings (public bl
 Accepted: a listing can sell between its check and the summary, so the message says "some may have sold already";
 the app checks everything again when it is opened. If more than 50 registry transactions happen within 15 minutes,
 some listings are skipped in alerts (logged); they still show on the Market.
+
+### Daily sales recap (item 42, 11 Dec 2026)
+
+Same server, same limits and the same switches (`CHAT_PAUSED`, `ALERTS`) as the listing alerts. Code: `chat-server/src/sales.ts`.
+
+| Risk | What stops it |
+|---|---|
+| Fake "sales" to make the market look busy | Only trades the registry deployed (our code, at the address code + data give), with our registry and the derived address re-checked when read. Counted only when the server saw the trade open and then closed with the item sent to the buyer (listing bought, offer accepted, deal paid); trades that closed before the server saw them open are ignored. The item must be in an allowed collection that confirms it. Someone can still buy their own item from a second wallet: that is a real on-chain trade, and the recap counts it like the app's on-chain record does. |
+| Exposing buyers or sellers | The message holds only item names (from the item's own on-chain name), prices and a total. No wallet, no Telegram name. |
+| Spam / free plan | Off by default, confirmation first, deleted when the bot is blocked, Stop button and `/stop`. Open trades are re-read about once an hour, at most 8 a run, inside the 45-request budget. |

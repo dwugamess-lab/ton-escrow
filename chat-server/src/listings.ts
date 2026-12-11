@@ -11,47 +11,30 @@
 //   - the name comes from the item's own on-chain name (Telegram's get_telemint_token_name), never metadata.
 //
 // Like the chat, this can never move GRAM or items: no wallet, no keys, read-only blockchain access.
-import { Address, contractAddress, fromNano, toNano } from '@ton/core';
+import { Address, contractAddress, toNano } from '@ton/core';
 import { Sale } from '../../build/Marketplace/Marketplace_Sale';
 import { ChainReads, ChainUnavailable, SALE_CODE_HASH } from './chain';
 
-// ---------- kinds of items ----------
-// Same addresses as app/src/telegramItems.ts (a test checks they match). Every other allowed
-// collection is a Telegram gift collection (docs/GIFT_COLLECTIONS.md).
-export const TG_USERNAMES = 'EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi';
-export const TG_NUMBERS = 'EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N';
-export const KIND = { username: 1, number: 2, gift: 4 } as const;
-export type KindName = keyof typeof KIND;
-export const ALL_KINDS = KIND.username | KIND.number | KIND.gift;
+// ---------- kinds of items (shared with the sales recap: items.ts) ----------
+import { KIND, KIND_WORD, kindOf, telemintLabel, gram } from './items';
+import { checkTrades, lookBack, noteTrade, sendRecaps, tradeKind } from './sales';
+export { TG_USERNAMES, TG_NUMBERS, KIND, ALL_KINDS, kindOf, telemintLabel } from './items';
+export type { KindName } from './items';
+import type { KindName } from './items';
 export const EVERY_HOURS = [4, 8, 12, 24] as const;
-const KIND_WORD: Record<number, string> = { 1: 'A Telegram username', 2: 'An anonymous number', 4: 'A Telegram gift' };
-
-export function kindOf(collection: Address): number {
-    if (collection.equals(Address.parse(TG_USERNAMES))) return KIND.username;
-    if (collection.equals(Address.parse(TG_NUMBERS))) return KIND.number;
-    return KIND.gift;
-}
-
-/** Same rule as the app (app/src/telegramItems.ts, telemintLabel; a test checks they agree):
- *  "88801234567" -> "+88801234567", "durov" -> "@durov", "plushpepe-1081" -> "Plushpepe #1081".
- *  Anything else -> null, so no odd text from a contract can reach a message. */
-export function telemintLabel(token: string): string | null {
-    const t = token.trim().toLowerCase();
-    if (/^\d{4,20}$/.test(t)) return '+' + t;
-    const gift = t.match(/^([a-z0-9]+)-(\d{1,9})$/);
-    if (gift) return `${gift[1].charAt(0).toUpperCase() + gift[1].slice(1)} #${gift[2]}`;
-    if (/^[a-z0-9_]{1,64}$/.test(t)) return '@' + t;
-    return null;
-}
 
 // ---------- what the blockchain reads must offer ----------
 /** A contract the registry deployed: the code and data it was deployed with. */
-export interface Deploy { lt: string; now: number; address: Address; codeHash: string; init: { code: import('@ton/core').Cell; data: import('@ton/core').Cell } }
+export interface Deploy { lt: string; hash?: string; now: number; address: Address; codeHash: string; init: { code: import('@ton/core').Cell; data: import('@ton/core').Cell } }
 export interface ListingReads {
     /** Contracts deployed by the registry in its newest transactions (one toncenter request). */
     registryDeploys(registry: Address): Promise<Deploy[]>;
     /** Telegram's own name of an item, or null. */
     tokenName(nft: Address): Promise<string | null>;
+    /** Sales recap (item 42): an offer contract's state, or null. */
+    offerState(address: Address): Promise<import('../../build/Marketplace/Marketplace_Offer').OfferState | null>;
+    /** Sales recap: one page (50) of the registry's transactions older than `before`, for the one-time look back. */
+    registryPage(registry: Address, before: { lt: string; hash: string }): Promise<{ deploys: Deploy[]; last: { lt: string; hash: string } | null; count: number }>;
 }
 
 // ---------- the settings a person chooses ----------
@@ -86,7 +69,6 @@ export interface DigestItem { address: string; label: string | null; kind: numbe
 export const MAX_LINES = 10;
 export const MAX_ITEM_BUTTONS = 4;
 
-const gram = (nano: number | bigint) => `${fromNano(BigInt(nano))} GRAM`;
 
 /** The summary's text. Plain text (no formatting codes), only names checked on-chain and numbers. */
 export function digestText(items: DigestItem[], total: number, everyH: number): string {
@@ -146,9 +128,9 @@ export interface RunDeps {
     sending: boolean;            // false while alerts or chat are switched off: listings are still noted
     budget: Budget;
 }
-export interface RunResult { found: number; listed: number; dropped: number; sent: number; quiet: number; removed: number; outside: number }
+export interface RunResult { found: number; listed: number; dropped: number; sent: number; quiet: number; removed: number; sold: number; recaps: number; outside: number }
 
-async function meta(db: RunDeps['db'], key: string): Promise<string | null> {
+export async function meta(db: RunDeps['db'], key: string): Promise<string | null> {
     return (await db.prepare('SELECT value FROM meta WHERE key = ?').bind(key).first<{ value: string }>())?.value ?? null;
 }
 export async function setMeta(db: RunDeps['db'], key: string, value: string) {
@@ -166,9 +148,15 @@ async function scan(d: RunDeps, t: number): Promise<number> {
     for (const x of deploys) {
         const lt = BigInt(x.lt);
         if (lt > top) top = lt;
-        if (last === null || lt <= BigInt(last)) continue;
-        // Only our Sale code, at the address that code + data really give (the RPC can't slip in another).
-        if (x.codeHash !== SALE_CODE_HASH || !contractAddress(0, x.init).equals(x.address)) continue;
+        if (last !== null && lt <= BigInt(last)) continue;
+        // The address must be what the code + data really give (the RPC can't slip in another).
+        if (!contractAddress(0, x.init).equals(x.address)) continue;
+        // Every Twinseal trade (listing, offer, private deal) is noted for the daily sales recap. On the
+        // first run they are older trades (counted only once seen open) and no listing alert goes out.
+        const kind = await tradeKind(x.codeHash);
+        if (kind) stmts.push(noteTrade(d.db, x.address, kind, x.now, t, last !== null));
+        if (last === null) continue;
+        if (x.codeHash !== SALE_CODE_HASH) continue;
         stmts.push(d.db.prepare('INSERT OR IGNORE INTO listings (address, seen_at, state, checks, next_check) VALUES (?1, ?2, \'wait\', 0, ?3)')
             .bind(x.address.toRawString(), x.now, t));
         found++;
@@ -176,6 +164,11 @@ async function scan(d: RunDeps, t: number): Promise<number> {
     if (last !== null && deploys.length >= 50 && deploys.every((x) => BigInt(x.lt) > BigInt(last))) console.log('listing alerts: more than one page of registry activity since the last run; some listings may be missed');
     if (stmts.length) await d.db.batch(stmts);
     if (top.toString() !== last) await setMeta(d.db, 'scan_lt', top.toString()); // first run: where to start
+    if (last === null && deploys.length) {
+        // First run: the sales recap looks back once through older history for trades still open (sales.ts).
+        const oldest = deploys.reduce((a, b) => (BigInt(a.lt) < BigInt(b.lt) ? a : b));
+        if (oldest.hash) await setMeta(d.db, 'back_cursor', `${oldest.lt}:${oldest.hash}`);
+    }
 
     return found;
 }
@@ -269,16 +262,19 @@ async function send(d: RunDeps, t: number): Promise<{ sent: number; quiet: numbe
 
 export async function runListingAlerts(d: RunDeps, t = Math.floor(Date.now() / 1000)): Promise<RunResult> {
     const start = d.budget.left;
-    let found = 0, listed = 0, dropped = 0;
+    let found = 0, listed = 0, dropped = 0, sold = 0;
     try {
         found = await scan(d, t);
         ({ listed, dropped } = await verify(d, t));
+        await lookBack(d, t);
+        sold = await checkTrades(d, t);
     } catch (e: any) {
         if (!(e instanceof ChainUnavailable)) throw e;
         console.log('listing alerts: blockchain not readable now; trying again next run');
     }
     const s = await send(d, t);
-    return { found, listed, dropped, ...s, outside: start - d.budget.left };
+    const r = await sendRecaps(d, t);
+    return { found, listed, dropped, ...s, sold, recaps: r.sent, outside: start - d.budget.left };
 }
 
 /** Daily: forget listings after a week (alerts only ever look at the last day). */
