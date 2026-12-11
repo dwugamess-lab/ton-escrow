@@ -33,12 +33,14 @@ export const nameOf = (names: Map<string, string>, nft: Address) => names.get(nf
 /** The item's tile: a Telegram gift's real picture when we have one (vetted gift
  *  collections only, see nftImage), else a letter. Falls back to the letter if the
  *  picture fails to load. */
-export function Monogram({ name, size = 40, nft }: { name: string; size?: number; nft?: Address | string | null }) {
+export function Monogram({ name, size = 40, nft, picSize }: { name: string; size?: number; nft?: Address | string | null; picSize?: number }) {
     const img = nftImage(nft);
     const [broken, setBroken] = useState<string | null>(null);
     if (img && broken !== img) {
-        return <img className="mono pic" src={img} alt="" width={size} height={size} loading="lazy" decoding="async" referrerPolicy="no-referrer"
-            style={{ width: size, height: size }} onError={() => setBroken(img)} />;
+        // Pictures get more room than letters (picSize), but never wider than the screen allows.
+        const px = picSize ?? size;
+        return <img className={'mono pic' + (px >= 160 ? ' hero' : '')} src={img} alt="" width={px} height={px} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+            style={{ width: px, height: px }} onError={() => setBroken(img)} />;
     }
     const ch = name.startsWith('@') ? '@' : name.startsWith('+') ? '+' : name === 'Unnamed item' ? '?' : (name[0] ?? '?').toUpperCase();
     const cls = ch === '+' ? 'mono num' : 'mono';
@@ -103,7 +105,7 @@ export function ConfirmSheet({ m, onBack, onGo }: { m: TxMessage; onBack: () => 
                 <h2 className="h2">{m.plain ? 'Confirm' : 'Check before you sign'}</h2>
                 {m.item && (
                     <div className={'card itemcard' + (m.itemRole?.tag === 'Your item' ? ' warnring' : '')}>
-                        <Monogram name={m.item.name} size={52} nft={m.item.address} />
+                        <Monogram name={m.item.name} size={52} picSize={96} nft={m.item.address} />
                         <div><div className="itemname">{m.item.name}</div><div className={'small ' + (unverified ? 'warnc' : 'ok')}>{unverified ? 'Unverified collection' : `✓ Twinseal-verified · ${m.item.collection}`}</div></div>
                     </div>
                 )}
