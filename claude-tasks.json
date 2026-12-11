@@ -264,19 +264,19 @@
       "note": "Dec 11 (SGT): GiftWalletNote in app/src/ui/common.tsx, used in Sell step 1 (HAS_GIFTS) and Market (Gifts chip). tsc and mainnet build pass; npm test 216/216 (no logic change)."
     },
     {
-      "id": 37,
+      "id": 39,
       "task": "New-listing alerts, chat server part (owner idea, approved 11 Dec 2026): the chat server (Cloudflare Worker twinseal-chat, free plan) notices new Twinseal listings from the registry's own deploy messages and sends each subscriber a short summary from @TwinsealBot in their own chat with the bot. Off by default; every 4, 8, 12 or 24 hours; filters Usernames / Numbers / Gifts and an optional max price; NO message when nothing new matches; every message has an 'Open Market' button and a one-tap 'Stop alerts' button (also /stop). A listing is only shown if it is genuine (our Sale code, our registry, the address the registry derives), active (the item is in it), in an allowed collection, and the collection confirms the item; names come from the item's own on-chain name, never from metadata. Safety: alerts only for people the bot may message (a confirmation is sent when they turn alerts on; if Telegram refuses, nothing is saved), alerts switch off by themselves if the person blocks the bot, the bot's webhook only accepts calls carrying its secret, rate limits on every change, each cron run stays under the free plan's 50 outside requests, the kill switch (CHAT_PAUSED) and ALERTS=0 stop them. No smart contract change",
       "test": "New tests in tests/ (fail before, pass after) cover: fake, closed, not-yet-active, wrong-registry and wrong-collection listings never appear; filters, max price and timing; no message when nothing is new; Stop button and /stop; webhook without the secret refused; turning on refused when the bot can't message the person; Telegram 'blocked' turns alerts off; one cron run makes at most 45 outside requests. npm test passes; chat server dry-run build passes; docs/SECURITY_REVIEW.md and chat-server/README.md updated",
       "done": false
     },
     {
-      "id": 38,
+      "id": 40,
       "task": "New-listing alerts, app part: an 'Alerts' switch on the Market screen opens a small sheet: on/off (off by default), how often (every 4, 8 or 12 hours, or once a day; once a day pre-selected), which kinds (Usernames, Numbers, Gifts) and an optional max price in GRAM. Turning on asks Telegram to let @TwinsealBot message the person. Plain messages for every error (e.g. 'Open @TwinsealBot and press Start, then try again'). Terms & Privacy say what is stored (Telegram user id and these choices, deleted when alerts are turned off) and that alerts are never financial advice",
       "test": "cd app && npm run build passes; npm test passes; checked on a phone-sized window (sheet opens, saves, shows errors); Terms text updated",
       "done": false
     },
     {
-      "id": 39,
+      "id": 41,
       "task": "New-listing alerts, owner check on mainnet: after the merge Cloudflare rebuilds the chat server by itself (new tables are created automatically). Owner turns alerts on from Telegram, gets the confirmation message, then gets a summary after a new listing (a real one, or a cheap test listing) and presses 'Stop alerts'",
       "test": "Owner receives the confirmation and one summary with the right item and price; Stop alerts turns them off (the app shows Off)",
       "owner": true,
