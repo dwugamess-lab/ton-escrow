@@ -403,7 +403,8 @@
       "id": 56,
       "task": "E2EE chat, crypto core (no user-visible change): app/src/e2ee/ wraps libsodium.js only (crypto_sign, crypto_box_seal, crypto_aead_xchacha20poly1305_ietf, crypto_generichash, crypto_pwhash, randombytes; no hpke-js, no hand-written crypto). Key derivation with keyed BLAKE2b over the full label (version|network|origin|purpose). Envelope v1 exactly as in docs/E2EE_CHAT_DESIGN.md part 5: padding buckets, inner signature over plaintext + context, sealed content key for both account keys, outer signature over the whole envelope. CSP adds only 'wasm-unsafe-eval'",
       "test": "New tests in tests/ cover: round trip, every tampered field rejected (header, text, seal, both signatures), wrong recipient, a message signed for one chat or recipient rejected in another, different labels give different keys, padding sizes; npm test passes; app build passes; bundle size noted",
-      "done": false
+      "done": true,
+      "note": "12 Dec 2026: app/src/e2ee/core.ts (libsodium-wrappers-sumo 0.8.4 pinned, loaded only by dynamic import; sumo build because the standard one has no crypto_pwhash for item 65). Keyed-BLAKE2b key labels, envelope v1 (header, seals to each account key, XChaCha20-Poly1305 with header+seals+nonce as additional data, inner + outer Ed25519 signatures, zero padding 256/1024/4096/8192; 8192 added because 2,000 characters can be 8,000 UTF-8 bytes), verifyRevealed for reports. tests/E2eeCore.spec.ts: 20 tests (every single-byte change rejected, wrong recipient, cross-chat/network/wallet replay, re-signed outer, labels, padding, 3,000-run fuzz). npm test 309 pass; app build passes. Bundle: lazy chunk, libsodium ~188 KB gzip, not loaded unless E2EE is on. CSP now adds only 'wasm-unsafe-eval'."
     },
     {
       "id": 57,
