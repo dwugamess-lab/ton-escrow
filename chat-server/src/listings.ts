@@ -18,6 +18,7 @@ import { ChainReads, ChainUnavailable, SALE_CODE_HASH } from './chain';
 // ---------- kinds of items (shared with the sales recap: items.ts) ----------
 import { KIND, KIND_WORD, kindOf, telemintLabel, gram } from './items';
 import { checkTrades, lookBack, noteTrade, sendRecaps, tradeKind } from './sales';
+import { statsRun } from './stats';
 export { TG_USERNAMES, TG_NUMBERS, KIND, ALL_KINDS, kindOf, telemintLabel } from './items';
 export type { KindName } from './items';
 import type { KindName } from './items';
@@ -33,8 +34,9 @@ export interface ListingReads {
     tokenName(nft: Address): Promise<string | null>;
     /** Sales recap (item 42): an offer contract's state, or null. */
     offerState(address: Address): Promise<import('../../build/Marketplace/Marketplace_Offer').OfferState | null>;
-    /** Sales recap: one page (50) of the registry's transactions older than `before`, for the one-time look back. */
-    registryPage(registry: Address, before: { lt: string; hash: string }): Promise<{ deploys: Deploy[]; last: { lt: string; hash: string } | null; count: number }>;
+    /** One page (50) of the registry's transactions from `before` back (null = the newest), for the sales
+     *  recap's one-time look back and the public trade count. */
+    registryPage(registry: Address, before: { lt: string; hash: string } | null): Promise<{ deploys: Deploy[]; last: { lt: string; hash: string } | null; count: number }>;
 }
 
 // ---------- the settings a person chooses ----------
@@ -127,6 +129,8 @@ export interface RunDeps {
     testnet: boolean;
     sending: boolean;            // false while alerts or chat are switched off: listings are still noted
     budget: Budget;
+    /** The owner's own test wallets (secret TEST_WALLETS): their trades are left out of the public count. */
+    testWallets?: Address[];
 }
 export interface RunResult { found: number; listed: number; dropped: number; sent: number; quiet: number; removed: number; sold: number; recaps: number; outside: number }
 
@@ -268,6 +272,7 @@ export async function runListingAlerts(d: RunDeps, t = Math.floor(Date.now() / 1
         ({ listed, dropped } = await verify(d, t));
         await lookBack(d, t);
         sold = await checkTrades(d, t);
+        await statsRun(d, t);
     } catch (e: any) {
         if (!(e instanceof ChainUnavailable)) throw e;
         console.log('listing alerts: blockchain not readable now; trying again next run');

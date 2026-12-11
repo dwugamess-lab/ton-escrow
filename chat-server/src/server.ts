@@ -10,6 +10,7 @@ import {
     ListingReads, RUN_BUDGET, STOP_DATA, confirmText, kindNames, listingCleanup, parseChoice, runListingAlerts, setMeta, RunResult,
 } from './listings';
 import { RECAP_CONFIRM, RECAP_STOP, tradesCleanup } from './sales';
+import { parseTestWallets, statsSummary } from './stats';
 import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
@@ -52,6 +53,7 @@ export interface Env {
     REPORTS_TO?: string;        // secret, optional: the owner's Telegram user id. The bot tells them when a chat is reported (never the chat text).
     PUBLIC_URL?: string;        // this server's own address, e.g. https://twinseal-chat.dwu-gamess.workers.dev: where Telegram sends button taps (/tg/webhook)
     MAX_LISTING_ALERT_USERS?: string; // most people who can have new-listing alerts on at once (default 2000; what the free plan can send)
+    TEST_WALLETS?: string;      // secret, optional: comma list of the owner's own test wallets. Their trades are left out of the public trade count (GET /api/stats).
 }
 
 /** What a Worker hands to fetch(): lets work (like an alert) finish after the reply is sent. */
@@ -616,6 +618,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 tg: async (method, payload) => (await tg(method, payload)).status,
                 chainBook: async (n) => { if (await allow(env, 'chain', chainLimit(env), 60, t, n)) { booked += n; return true; } return false; },
                 bot: env.BOT_USERNAME || 'TwinsealBot', testnet: testnet(env), sending: alertsAvailable(env), budget,
+                testWallets: parseTestWallets(env.TEST_WALLETS),
             }, t);
         } finally {
             await giveBack(env, [['chain', 60]], t, booked - used);
@@ -1015,6 +1018,12 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         try {
             let m: RegExpExecArray | null;
             if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env) });
+            if (p === '/api/stats' && M === 'GET') {
+                // Public totals for the website's trade counter (item 44): numbers only, no names, no wallets.
+                const res = json(env, req, await statsSummary(env.DB));
+                res.headers.set('Cache-Control', 'public, max-age=600');
+                return res;
+            }
             if (p === '/api/me' && M === 'GET') return json(env, req, await me(req, env));
             if (p === '/api/proof/payload' && M === 'GET') return json(env, req, await proofPayload(req, env));
             if (p === '/api/wallet/link' && M === 'POST') return json(env, req, await linkWallet(req, env, ctx));
