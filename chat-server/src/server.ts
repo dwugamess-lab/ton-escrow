@@ -15,7 +15,7 @@ import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
 import { visitsDaily, visitsNow, ownerId } from './visits';
-import { keyRoutes } from './keys';
+import { keyRoutes, checkLockedSend, checkAck, e2eeOn } from './keys';
 
 export interface D1Stmt {
     bind(...args: unknown[]): D1Stmt;
@@ -91,6 +91,10 @@ export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Prom
         env.DB.prepare(`DELETE FROM messages WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM reads WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM alerts WHERE chat_id IN (${old})`).bind(cutoff),
+        env.DB.prepare(`DELETE FROM locked_chats WHERE chat_id IN (${old})`).bind(cutoff),
+        env.DB.prepare(`DELETE FROM locked_counters WHERE chat_id IN (${old})`).bind(cutoff),
+        env.DB.prepare(`DELETE FROM locked_acks WHERE chat_id IN (${old})`).bind(cutoff),
+        env.DB.prepare(`DELETE FROM locked_waiting WHERE chat_id IN (${old})`).bind(cutoff),
         env.DB.prepare(`DELETE FROM chats WHERE id IN (${old})`).bind(cutoff),
         env.DB.prepare('DELETE FROM proof_payloads WHERE expires_at < ?').bind(t),
         env.DB.prepare('DELETE FROM limits WHERE at < ?').bind(t - 2 * DAY),
@@ -829,7 +833,10 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         for (const c of results) {
             let preview: string | null = '';
             if (since && c.last_at < since) preview = null; // unchanged: the app keeps the preview it has
-            else if (c.last_ct && c.last_iv) {
+            else if (c.last_iv === 'e2ee') {
+                preview = 'Locked message'; // the server can't read it; the app shows the real text once opened
+                if (c.last_from === w) preview = 'You: ' + preview;
+            } else if (c.last_ct && c.last_iv) {
                 try { preview = [...(await decryptText(c.last_ct, c.last_iv, env.MSG_KEY))].slice(0, 80).join(''); } catch { preview = '…'; }
                 if (c.last_from === w) preview = 'You: ' + preview;
             }
@@ -851,6 +858,11 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const { results } = await env.DB.prepare('SELECT * FROM messages WHERE chat_id = ? AND seq > ? ORDER BY seq ASC LIMIT 500').bind(id, after).all<any>();
         const messages = [];
         for (const m of results) {
+            if (m.iv === 'e2ee') {
+                // Locked: the app opens and checks it on the phone (item 60).
+                messages.push({ id: m.id, seq: m.seq, mine: m.from_wallet === w, envelope: m.ciphertext, at: m.created_at, locked: true });
+                continue;
+            }
             let text: string;
             try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { text = '[could not decrypt]'; }
             messages.push({ id: m.id, seq: m.seq, mine: m.from_wallet === w, text, at: m.created_at, ...messageFlags(text) });
@@ -873,7 +885,56 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             theyReadUpTo: theirRead?.last_seq ?? 0,
             blockedByMe: await isBlocked(env, w, other(c, w)),
             paused: env.CHAT_PAUSED === '1',
+            ...(e2eeOn(env) ? await lockedExtras(env, c, w) : {}),
         });
+    }
+
+    /** Locked chat extras for one chat view: signed read receipts, and who is waiting for keys. */
+    async function lockedExtras(env: Env, c: ChatRow, w: string) {
+        const o = other(c, w);
+        const [locked, acks, waiting] = await Promise.all([
+            env.DB.prepare('SELECT 1 AS x FROM locked_chats WHERE chat_id = ?').bind(c.id).first(),
+            env.DB.prepare('SELECT wallet, ack, sig, at FROM locked_acks WHERE chat_id = ?').bind(c.id).all<{ wallet: string; ack: string; sig: string; at: number }>(),
+            env.DB.prepare('SELECT wallet, at FROM locked_waiting WHERE chat_id = ?').bind(c.id).all<{ wallet: string; at: number }>(),
+        ]);
+        return {
+            lockedChat: !!locked,
+            me: w,           // raw addresses: locked messages name the two wallets this way
+            otherRaw: o,
+            acks: acks.results.map((a) => ({ mine: a.wallet === w, ack: a.ack, sig: a.sig, at: a.at })),
+            theyWaitForMe: waiting.results.some((x) => x.wallet === o),
+            iWait: waiting.results.some((x) => x.wallet === w),
+        };
+    }
+
+    async function lockedAck(req: Request, env: Env, id: string) {
+        if (!e2eeOn(env)) throw new HttpError(404, 'Not found');
+        const m = await auth(req, env);
+        const w = needWallet(m);
+        await chatFor(env, id, w);
+        if (!(await allow(env, `ack:${m.tg.id}`, 600, 3600))) throw new HttpError(429, 'Too many read receipts. Wait a few minutes.');
+        const { ack, sig } = await body(req);
+        const t = now();
+        let info;
+        try { info = await checkAck(env, { ack, sig, chatId: id, wallet: w, at: t }); } catch (e: any) { throw new HttpError(e?.status ?? 400, e?.message ?? 'Bad read receipt', e?.code); }
+        await env.DB.prepare(`INSERT INTO locked_acks (chat_id, device, wallet, ack, sig, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(chat_id, device) DO UPDATE SET ack = ?4, sig = ?5, at = ?6, wallet = ?3`).bind(id, info.device, w, ack, sig, t).run();
+        return { ok: true };
+    }
+
+    /** First contact: the other person has no locked-chat keys yet. They get one bot alert; the message waits on the sender's phone. */
+    async function lockedWait(req: Request, env: Env, id: string, ctx?: Ctx) {
+        if (!e2eeOn(env)) throw new HttpError(404, 'Not found');
+        paused(env);
+        const m = await auth(req, env);
+        const w = needWallet(m);
+        const c = await chatFor(env, id, w);
+        const o = other(c, w);
+        if (await blockedBy(env, o, { ...m, wallet: w })) throw new HttpError(403, 'This person does not accept messages from you');
+        if (!(await allow(env, `wait:${m.tg.id}`, 20, DAY))) throw new HttpError(429, 'Too many requests today. Try again tomorrow.');
+        const r = await env.DB.prepare('INSERT INTO locked_waiting (chat_id, wallet, at) VALUES (?, ?, ?) ON CONFLICT(chat_id, wallet) DO NOTHING').bind(id, w, now()).run();
+        if (r.meta.changes) later(ctx, alert(env, id, o));
+        return { ok: true };
     }
 
     /** sellerStillHolds, with the answer reused for a few minutes so a busy chat costs few blockchain reads. */
@@ -892,11 +953,15 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const m = await auth(req, env);
         const w = needWallet(m);
         const c = await chatFor(env, id, w);
-        const { text } = await body(req);
-        const msg = cleanText(String(text ?? ''));
-        if (!msg) throw new HttpError(400, 'Message is empty');
-        if (msg.length > MAX_LEN) throw new HttpError(400, `Message is too long (max ${MAX_LEN} characters)`);
+        const { text, envelope } = await body(req);
         const o = other(c, w);
+        const lockedChat = !!(await env.DB.prepare('SELECT 1 AS x FROM locked_chats WHERE chat_id = ?').bind(id).first());
+        const isLocked = envelope !== undefined;
+        if (isLocked && !e2eeOn(env)) throw new HttpError(400, 'Locked chat is not switched on yet');
+        if (!isLocked && lockedChat) throw new HttpError(400, 'This chat is locked. Update Twinseal to keep writing.', 'locked-only');
+        const msg = isLocked ? '' : cleanText(String(text ?? ''));
+        if (!isLocked && !msg) throw new HttpError(400, 'Message is empty');
+        if (msg.length > MAX_LEN) throw new HttpError(400, `Message is too long (max ${MAX_LEN} characters)`);
         if (await blockedBy(env, o, { ...m, wallet: w })) throw new HttpError(403, 'This person does not accept messages from you');
         if (await isBlocked(env, w, o)) throw new HttpError(403, 'You blocked this person. Unblock them to write.');
         if (w === c.seller && !(await sellerHolds(env, c, m.tg.id))) {
@@ -915,8 +980,26 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         // The daily limit also per Telegram account, so switching wallets doesn't reset it.
         if (!(await allow(env, `msg:${m.tg.id}`, perDay, DAY))) throw new HttpError(429, 'Daily message limit reached. Try again tomorrow.');
 
-        const { ciphertext, iv } = await encryptText(msg, env.MSG_KEY);
-        const bodyHash = await sha256hex(msg);
+        let ciphertext: string, iv: string, bodyHash: string;
+        let lockedInfo: { device: string; counter: number } | null = null;
+        if (isLocked) {
+            // Locked (item 60): the server can't read it. It stores the signed envelope as it came.
+            let info;
+            try {
+                info = await checkLockedSend(env, { envelope, chatId: id, from: w, to: o, at: t, lastCounter: null });
+                const prevCounter = await env.DB.prepare('SELECT counter FROM locked_counters WHERE chat_id = ? AND device = ?').bind(id, info.device).first<{ counter: number }>();
+                if (prevCounter && info.counter <= prevCounter.counter) throw Object.assign(new Error('This locked message was already sent (or is out of order)'), { status: 400, code: 'locked-replay' });
+            } catch (e: any) {
+                throw new HttpError(e?.status ?? 400, e?.message ?? 'Bad locked message', e?.code);
+            }
+            lockedInfo = info;
+            ciphertext = String(envelope);
+            iv = 'e2ee';
+            bodyHash = await sha256hex(ciphertext);
+        } else {
+            ({ ciphertext, iv } = await encryptText(msg, env.MSG_KEY));
+            bodyHash = await sha256hex(msg);
+        }
         const msgId = newId();
         for (let attempt = 0; attempt < 5; attempt++) {
             const last = await lastMessage(env, id);
@@ -947,8 +1030,16 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 await limited(); // a parallel request used up the limit
                 throw new HttpError(429, 'Slow down a little, then try again');
             }
+            if (lockedInfo) {
+                await env.DB.batch([
+                    env.DB.prepare('INSERT INTO locked_chats (chat_id, since) VALUES (?, ?) ON CONFLICT(chat_id) DO NOTHING').bind(id, t),
+                    env.DB.prepare(`INSERT INTO locked_counters (chat_id, device, counter) VALUES (?1, ?2, ?3)
+                        ON CONFLICT(chat_id, device) DO UPDATE SET counter = MAX(counter, excluded.counter)`).bind(id, lockedInfo.device, lockedInfo.counter),
+                    env.DB.prepare('DELETE FROM locked_waiting WHERE chat_id = ? AND wallet = ?').bind(id, w),
+                ]);
+            }
             later(ctx, alert(env, id, o));
-            return { id: msgId, seq, at: t, ...messageFlags(msg) };
+            return { id: msgId, seq, at: t, ...(lockedInfo ? { locked: true } : messageFlags(msg)) };
         }
         throw new HttpError(503, 'Chat is busy, please try again');
     }
@@ -1015,7 +1106,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             n++;
             if (m.seq !== n || m.prev_hash !== prev) return { ok: false, count: n - 1, problem: `Message ${n} is missing or out of place` };
             let text: string;
-            try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { return { ok: false, count: n - 1, problem: `Message ${n} was altered` }; }
+            if (m.iv === 'e2ee') text = m.ciphertext;
+            else try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { return { ok: false, count: n - 1, problem: `Message ${n} was altered` }; }
             if ((await sha256hex(text)) !== m.body_hash) return { ok: false, count: n - 1, problem: `Message ${n} was altered` };
             const h = await chainHash({ prevHash: prev, id: m.id, chatId: id, seq: m.seq, from: m.from_wallet, createdAt: m.created_at, bodyHash: m.body_hash });
             if (h !== m.hash) return { ok: false, count: n - 1, problem: `Message ${n} was altered` };
@@ -1059,6 +1151,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             if ((m = /^\/api\/chats\/([0-9a-f]{24})$/.exec(p)) && M === 'GET') return json(env, req, await getChat(req, env, m[1], url));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/messages$/.exec(p)) && M === 'POST') return json(env, req, await send(req, env, m[1], ctx));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/verify$/.exec(p)) && M === 'GET') return json(env, req, await verify(req, env, m[1], url));
+            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/ack$/.exec(p)) && M === 'POST') return json(env, req, await lockedAck(req, env, m[1]));
+            if ((m = /^\/api\/chats\/([0-9a-f]{24})\/wait$/.exec(p)) && M === 'POST') return json(env, req, await lockedWait(req, env, m[1], ctx));
             if ((m = /^\/api\/chats\/([0-9a-f]{24})\/(block|unblock|report)$/.exec(p)) && M === 'POST') return json(env, req, await action(req, env, m[1], m[2], ctx));
             return json(env, req, { error: 'Not found' }, 404);
         } catch (e: any) {

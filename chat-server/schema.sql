@@ -241,3 +241,34 @@ CREATE TABLE IF NOT EXISTS key_pending (
   tg_id    INTEGER NOT NULL,
   ready_at INTEGER NOT NULL
 );
+-- Locked chat (item 60). A locked message is stored in messages with iv = 'e2ee' and the whole signed
+-- envelope (base64url) in ciphertext: the server can't read it. A chat with one locked message takes
+-- only locked messages from then on.
+CREATE TABLE IF NOT EXISTS locked_chats (
+  chat_id TEXT PRIMARY KEY,
+  since   INTEGER NOT NULL
+);
+-- Highest counter seen per sending device in a chat, so a message can't be sent twice.
+CREATE TABLE IF NOT EXISTS locked_counters (
+  chat_id TEXT NOT NULL,
+  device  TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, device)
+) WITHOUT ROWID;
+-- Newest signed read receipt per device (the other side checks the signature itself).
+CREATE TABLE IF NOT EXISTS locked_acks (
+  chat_id TEXT NOT NULL,
+  device  TEXT NOT NULL,
+  wallet  TEXT NOT NULL,
+  ack     TEXT NOT NULL,
+  sig     TEXT NOT NULL,
+  at      INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, device)
+) WITHOUT ROWID;
+-- Someone wants to send a locked message but the other person has no locked-chat keys yet.
+CREATE TABLE IF NOT EXISTS locked_waiting (
+  chat_id TEXT NOT NULL,
+  wallet  TEXT NOT NULL,   -- who is waiting
+  at      INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, wallet)
+) WITHOUT ROWID;

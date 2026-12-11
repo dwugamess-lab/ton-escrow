@@ -1,0 +1,276 @@
+// End-to-end encrypted deal chat: one locked chat on one device (item 60, design parts 5-9).
+//
+// Sending:  fetch the other person's key log fresh and check it (peer.ts) before EVERY send; stop with a
+//           visible warning if that fails or goes back. Seal to both people's newest account keys.
+//           Each device's counter only goes up (stored on the device).
+// Receiving: open each message with one of this person's account keys, check the sender's device is in
+//           the sender's key log, flag a replayed message (same id twice) or an out-of-order one
+//           (counter not higher than before from that device).
+// Message graph: every message lists the newest messages its writer had seen, so two devices can write
+//           at once, and a message the server held back shows up as "missing" when a later message or a
+//           signed read receipt refers to it.
+// First contact: if the other person has no locked-chat keys yet, the text waits on THIS phone
+//           (encrypted in the device vault) and the server only tells them someone is waiting. When
+//           their first device appears, the waiting text is sealed and sent unchanged.
+// Suggest a price stays a typed text inside the lock ("Proposal: 12.5 GRAM, valid 24h"), parsed by
+//           chatCore.ts as before; link and address warnings are computed here on the phone.
+
+import { AccountKey, Network, OpenedMessage, e2eeReady, fromB64, openMessage, parseEnvelope, sealMessage, toB64 } from './core';
+import { ackSignedBytes } from './envelope';
+import { CryptoFns, LogState, StoredEntry, b64url, canonical, fromB64url, parseEntry } from './keylog';
+import { messageFlags } from './flags';
+import { CheckResult, Notice, PeerCheckError, PeerEnv, Pin, checkPeerLog } from './peer';
+import type { DeviceHandle } from './keystore';
+
+export type ServerLockedRow = { id: string; seq: number; mine: boolean; envelope: string; at: number };
+export type ServerAck = { mine: boolean; ack: string; sig: string; at: number };
+export type KeyLogReply = { entries: StoredEntry[]; head: string | null; seq: number };
+
+/** What the session needs from the chat server (chatCore wraps the real HTTP calls). */
+export type Transport = {
+    keyLog(wallet: string): Promise<KeyLogReply>;
+    send(chatId: string, envelope: string): Promise<{ seq: number; at: number }>;
+    ack(chatId: string, ack: string, sig: string): Promise<void>;
+    wait(chatId: string): Promise<void>;
+};
+
+/** Small encrypted store on this device (DeviceStorage / IndexedDB through the device vault). */
+export type DeviceStore = {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string): Promise<void>;
+};
+
+export type LockedMessage = {
+    seq: number;
+    mine: boolean;
+    text: string;
+    at: number;
+    hash: string;
+    device: string;
+    hasLink: boolean;
+    hasAddress: boolean;
+    flags: ('replayed' | 'out-of-order' | 'removed-device')[];
+};
+
+export type ReceiveResult = {
+    messages: LockedMessage[];
+    /** Messages that could not be opened or checked: shown as a warning row, never as text. */
+    problems: { seq: number; reason: string }[];
+    /** Hashes other messages or read receipts point to, that never arrived. */
+    missing: string[];
+};
+
+export type SessionOpts = {
+    net: Network;
+    chatId: string;
+    me: string;     // my wallet (raw)
+    peer: string;   // the other wallet (raw)
+    device: DeviceHandle;
+    myLog: () => Promise<LogState>;     // my own checked key log
+    accountKeys: AccountKey[];          // every account key generation this device can open, newest first
+    transport: Transport;
+    peerEnv: PeerEnv;
+    store: DeviceStore;
+    now?: () => number;                 // seconds
+};
+
+export class LockedChat {
+    private known = new Set<string>();     // message hashes received or sent (b64url)
+    private heads = new Set<string>();     // newest messages nobody has referred to yet
+    private referenced = new Set<string>();
+    private ids = new Set<string>();       // message ids seen (replay check)
+    private lastCounter = new Map<string, number>();
+    private peerState: LogState | null = null;
+    notices: Notice[] = [];
+
+    constructor(private o: SessionOpts) {}
+
+    private now() { return (this.o.now ?? (() => Math.floor(Date.now() / 1000)))(); }
+    private pinKey() { return `pin:${this.o.net}:${this.o.peer}`; }
+    private counterKey() { return `ctr:${this.o.chatId}:${b64url(this.o.device.signer.signPk)}`; }
+    private outboxKey() { return `outbox:${this.o.chatId}`; }
+
+    /** Fetch and check the other person's keys. Throws PeerCheckError (shown to the person) on any problem. */
+    async checkPeer(): Promise<CheckResult | null> {
+        const reply = await this.o.transport.keyLog(this.o.peer);
+        const rawPin = await this.o.store.get(this.pinKey());
+        const pin: Pin | null = rawPin ? JSON.parse(rawPin) : null;
+        if (!reply.entries.length) {
+            if (pin) throw new PeerCheckError("This person's security keys disappeared. Chat stopped for safety.", 'rollback');
+            return null; // they never set up locked chat
+        }
+        const r = await checkPeerLog(this.o.peerEnv, this.o.net, this.o.peer, reply.entries, pin, this.now());
+        await this.o.store.set(this.pinKey(), JSON.stringify(r.pin));
+        this.peerState = r.state;
+        this.notices.push(...r.notices);
+        return r;
+    }
+
+    private async nextCounter(): Promise<number> {
+        const cur = Number((await this.o.store.get(this.counterKey())) ?? '0') || 0;
+        const next = cur + 1;
+        await this.o.store.set(this.counterKey(), String(next)); // saved BEFORE use: a crash can skip a number, never repeat one
+        return next;
+    }
+
+    /** Send one text. Returns 'waiting' when the other person has no locked-chat keys yet (the text waits on this phone). */
+    async send(text: string): Promise<{ state: 'sent'; seq: number } | { state: 'waiting' }> {
+        await e2eeReady();
+        const peer = await this.checkPeer();
+        if (!peer || !peer.state.account) {
+            const box = await this.outbox();
+            box.push(text);
+            await this.saveOutbox(box);
+            await this.o.transport.wait(this.o.chatId);
+            return { state: 'waiting' };
+        }
+        return this.sealAndSend(text, peer.state);
+    }
+
+    private async sealAndSend(text: string, peer: LogState): Promise<{ state: 'sent'; seq: number }> {
+        const mine = await this.o.myLog();
+        if (!mine.account) throw new PeerCheckError('Set up locked chat on this device first.', 'invalid');
+        const myDev = mine.devices.get(b64url(this.o.device.signer.signPk));
+        if (!myDev || myDev.removed || myDev.expires <= this.now()) throw new PeerCheckError('This device is not active for locked chat. Open Devices.', 'invalid');
+        const counter = await this.nextCounter();
+        const hexToBytes = (h: string) => Uint8Array.from(h.match(/../g)!.map((x) => parseInt(x, 16)));
+        const { envelope, hash } = await sealMessage({
+            header: {
+                network: this.o.net, chatId: this.o.chatId, from: this.o.me, to: this.o.peer, counter, time: Date.now(),
+                seen: [...this.heads].slice(-8).map(fromB64url), fromHead: hexToBytes(mine.head), toHead: hexToBytes(peer.head),
+            },
+            text,
+            signer: this.o.device.signer,
+            recipients: [fromB64url(mine.account.pk), fromB64url(peer.account!.pk)],
+        });
+        const r = await this.o.transport.send(this.o.chatId, toB64(envelope));
+        this.addToGraph(b64url(hash), []);
+        return { state: 'sent', seq: r.seq };
+    }
+
+    private async outbox(): Promise<string[]> {
+        const raw = await this.o.store.get(this.outboxKey());
+        return raw ? JSON.parse(raw) : [];
+    }
+    private async saveOutbox(box: string[]) { await this.o.store.set(this.outboxKey(), JSON.stringify(box)); }
+
+    /** Texts waiting for the other person's first device. */
+    async waiting(): Promise<string[]> { return this.outbox(); }
+
+    /** If the other person now has keys, send every waiting text, in order, unchanged. Returns how many went. */
+    async flushWaiting(): Promise<number> {
+        const box = await this.outbox();
+        if (!box.length) return 0;
+        const peer = await this.checkPeer();
+        if (!peer || !peer.state.account) return 0;
+        let sent = 0;
+        while (box.length) {
+            await this.sealAndSend(box[0], peer.state);
+            box.shift();
+            sent++;
+            await this.saveOutbox(box);
+        }
+        return sent;
+    }
+
+    private addToGraph(hash: string, seen: string[]) {
+        this.known.add(hash);
+        for (const s of seen) { this.referenced.add(s); this.heads.delete(s); }
+        if (!this.referenced.has(hash)) this.heads.add(hash);
+    }
+
+    /** Open and check the locked rows the server gave (in server order). */
+    async receive(rows: ServerLockedRow[]): Promise<ReceiveResult> {
+        await e2eeReady();
+        const mine = await this.o.myLog();
+        if (!this.peerState && rows.some((r) => !r.mine)) await this.checkPeer();
+        const out: ReceiveResult = { messages: [], problems: [], missing: [] };
+        for (const row of rows) {
+            let opened: OpenedMessage | null = null;
+            let reason = 'could not be opened';
+            try {
+                const bytes = fromB64(row.envelope);
+                const p = parseEnvelope(bytes);
+                const acc = this.o.accountKeys.find((k) => p.seals.some((s) => b64url(s.accountPk) === b64url(k.pk)));
+                if (!acc) throw new Error('not sealed to any of your keys');
+                opened = openMessage(bytes, acc, { network: this.o.net, chatId: this.o.chatId, wallets: [this.o.me, this.o.peer] });
+            } catch (e: any) {
+                reason = e?.message ?? reason;
+            }
+            if (!opened) { out.problems.push({ seq: row.seq, reason }); continue; }
+            const h = opened.header;
+            const fromMe = h.from === this.o.me;
+            if (fromMe !== row.mine) { out.problems.push({ seq: row.seq, reason: 'sender does not match' }); continue; }
+            const state = fromMe ? mine : this.peerState;
+            const device = b64url(h.senderDevice);
+            const ds = state?.devices.get(device);
+            if (!ds) { out.problems.push({ seq: row.seq, reason: 'sent from a device that is not in their security keys' }); continue; }
+            const flags: LockedMessage['flags'] = [];
+            if (ds.removed) flags.push('removed-device');
+            const id = toB64(h.msgId);
+            if (this.ids.has(id)) { flags.push('replayed'); } else this.ids.add(id);
+            const last = this.lastCounter.get(device) ?? 0;
+            if (h.counter <= last) flags.push('out-of-order');
+            else this.lastCounter.set(device, h.counter);
+            const hash = b64url(opened.hash);
+            if (flags.includes('replayed')) { out.problems.push({ seq: row.seq, reason: 'this message was sent again (replayed)' }); continue; }
+            this.addToGraph(hash, h.seen.map(b64url));
+            out.messages.push({ seq: row.seq, mine: fromMe, text: opened.text, at: row.at, hash, device, ...messageFlags(opened.text), flags });
+        }
+        out.missing = [...this.referenced].filter((x) => !this.known.has(x));
+        return out;
+    }
+
+    /** A signed read receipt: "this device has seen these newest messages". */
+    async makeAck(): Promise<{ ack: string; sig: string }> {
+        const ack = canonical({ v: 1, chat: this.o.chatId, wallet: this.o.me, device: b64url(this.o.device.signer.signPk), seen: [...this.heads].slice(-8), time: this.now() });
+        const sig = await this.o.device.signer.signRaw(ackSignedBytes(ack));
+        return { ack, sig: b64url(sig) };
+    }
+
+    async sendAck(): Promise<void> {
+        const { ack, sig } = await this.makeAck();
+        await this.o.transport.ack(this.o.chatId, ack, sig);
+    }
+
+    /**
+     * Check the other side's read receipts: signed by one of their devices, and every message they say
+     * they saw must be one we know. Returns hashes they saw that never reached us (held back by the server).
+     */
+    async checkAcks(acks: ServerAck[], c: CryptoFns): Promise<{ missing: string[]; bad: number }> {
+        const missing = new Set<string>();
+        let bad = 0;
+        for (const a of acks) {
+            if (a.mine) continue;
+            let o: any;
+            try { o = JSON.parse(a.ack); } catch { bad++; continue; }
+            const d = this.peerState?.devices.get(o?.device);
+            if (!d || o.chat !== this.o.chatId || o.wallet !== this.o.peer) { bad++; continue; }
+            let ok = false;
+            try { ok = await c.ed25519Verify(fromB64url(a.sig), ackSignedBytes(a.ack), fromB64url(o.device)); } catch { ok = false; }
+            if (!ok) { bad++; continue; }
+            for (const h of o.seen as string[]) if (!this.known.has(h)) missing.add(h);
+        }
+        return { missing: [...missing], bad };
+    }
+}
+
+/**
+ * Every account key generation this device can open from a key log (the newest last generation's seal
+ * for this device, plus older ones it was sealed to), newest first.
+ */
+export async function accountKeysFor(entries: StoredEntry[], device: DeviceHandle): Promise<AccountKey[]> {
+    const me = b64url(device.signer.signPk);
+    const keys: AccountKey[] = [];
+    for (const se of entries) {
+        const e = parseEntry(se.entry);
+        if (e.type !== 'account') continue;
+        const seal = e.account!.seals.find((s) => s.device === me);
+        if (!seal) continue;
+        try {
+            const sk = await device.openSeal(fromB64url(seal.box));
+            keys.push({ pk: fromB64url(e.account!.pk), sk });
+        } catch { /* not for us */ }
+    }
+    return keys.reverse();
+}

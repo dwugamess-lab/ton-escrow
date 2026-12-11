@@ -15,6 +15,8 @@ import {
     MAX_ENTRIES,
 } from '../../app/src/e2ee/keylog';
 import { TonProof, checkTonProofShape, rawAddress, verifyTonProof, hex } from './lib';
+import { ackSignedBytes, outerSignedBytes, parseEnvelope } from '../../app/src/e2ee/envelope';
+import { b64url, canonical } from '../../app/src/e2ee/keylog';
 import type { ChainReads } from './chain';
 
 export interface KeysEnv {
@@ -237,3 +239,62 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
 }
 
 export { emptyState };
+
+// ---------- locked messages (item 60) ----------
+
+export const MAX_ENVELOPE_CHARS = 12_000; // 8,192-byte padded text + header + seals, in base64url
+export const MAX_ACK_CHARS = 1_200;
+
+/**
+ * Checks a locked message before the server stores it. The server can't read it; it checks that it is
+ * well formed, for this chat and these two wallets, signed (outer signature) by a device that is
+ * active in the sender's key log right now, sealed to both people's newest account keys, and that
+ * the device's counter went up. Returns what the server stores about it.
+ */
+export async function checkLockedSend(env: KeysEnv, a: { envelope: unknown; chatId: string; from: string; to: string; at: number; lastCounter: number | null }) {
+    const fail = (m: string, code = 'locked-bad') => Object.assign(new Error(m), { status: 400, code });
+    if (typeof a.envelope !== 'string' || a.envelope.length < 100 || a.envelope.length > MAX_ENVELOPE_CHARS) throw fail('Bad locked message');
+    let bytes: Uint8Array;
+    let p;
+    try {
+        bytes = fromB64url(a.envelope);
+        p = parseEnvelope(bytes);
+    } catch {
+        throw fail('Bad locked message');
+    }
+    const h = p.header;
+    if (h.network !== net(env)) throw fail('Locked message is for another network');
+    if (h.chatId !== a.chatId) throw fail('Locked message is for another chat');
+    if (h.from !== a.from || h.to !== a.to) throw fail('Locked message names the wrong people');
+    if (!(await C.ed25519Verify(p.outerSig, outerSignedBytes(p), h.senderDevice))) throw fail('Locked message signature is wrong');
+    const device = b64url(h.senderDevice);
+    const [mine, theirs] = await Promise.all([loadLog(env, a.from), loadLog(env, a.to)]);
+    const d = mine.state.devices.get(device);
+    if (!d || d.removed || d.expires <= a.at) throw fail('This device is not active for locked chat. Open Devices and set it up again.', 'locked-device');
+    if (!theirs.state.account) throw fail('The other person has not set up locked chat yet', 'locked-waiting');
+    if (!mine.state.account) throw fail('Set up locked chat on this device first', 'locked-device');
+    const sealedTo = new Set(p.seals.map((x) => b64url(x.accountPk)));
+    if (!sealedTo.has(theirs.state.account.pk) || !sealedTo.has(mine.state.account.pk)) {
+        throw Object.assign(new Error('Security keys changed while sending. Check the new keys, then send again.'), { status: 409, code: 'locked-keys-changed' });
+    }
+    if (a.lastCounter !== null && h.counter <= a.lastCounter) throw fail('This locked message was already sent (or is out of order)', 'locked-replay');
+    return { device, counter: h.counter, msgId: hex(h.msgId) };
+}
+
+/** A signed "read up to" note from one device: { v, chat, wallet, device, seen: [hashes], time }. */
+export async function checkAck(env: KeysEnv, a: { ack: unknown; sig: unknown; chatId: string; wallet: string; at: number }) {
+    const fail = (m: string) => Object.assign(new Error(m), { status: 400, code: 'locked-bad' });
+    if (typeof a.ack !== 'string' || a.ack.length > MAX_ACK_CHARS || typeof a.sig !== 'string') throw fail('Bad read receipt');
+    let o: any;
+    try { o = JSON.parse(a.ack); } catch { throw fail('Bad read receipt'); }
+    if (!o || canonical(o) !== a.ack || o.v !== 1 || o.chat !== a.chatId || o.wallet !== a.wallet || typeof o.device !== 'string'
+        || !Array.isArray(o.seen) || o.seen.length > 8 || o.seen.some((x: unknown) => typeof x !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(x))
+        || !Number.isSafeInteger(o.time)) throw fail('Bad read receipt');
+    const { state } = await loadLog(env, a.wallet);
+    const d = state.devices.get(o.device);
+    if (!d || d.removed || d.expires <= a.at) throw fail('This device is not active for locked chat');
+    let ok = false;
+    try { ok = await C.ed25519Verify(fromB64url(a.sig), ackSignedBytes(a.ack), fromB64url(o.device)); } catch { ok = false; }
+    if (!ok) throw fail('Read receipt signature is wrong');
+    return { device: o.device as string };
+}
