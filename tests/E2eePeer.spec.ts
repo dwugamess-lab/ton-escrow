@@ -1,0 +1,244 @@
+// Item 59 (12 Dec 2026): the other person's app checks keys itself, never trusting the chat server.
+// Wallet proofs are made here with the real v3r2 / v4r2 / v5r1 wallet contracts from @ton/ton and
+// signed exactly as TON Connect wallets sign ton_proof. (Proofs captured from real wallet apps are
+// part of the owner's phone test, item 66.)
+import { createHash } from 'node:crypto';
+import { Address, beginCell, storeStateInit } from '@ton/core';
+import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
+import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
+import { e2eeReady, deriveDeviceKeys, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
+import {
+    CERT_SECONDS, GENESIS, StoredEntry, b64url, canonical, entryHash, entrySigMessage, walletPayload, webCryptoFns,
+} from '../app/src/e2ee/keylog';
+import {
+    MAINNET_PROVIDERS, PeerCheckError, PeerEnv, Pin, chainKey, checkPeerLog, checkWalletApproval, keyFromStateInit, noticeText, safetyNumber,
+} from '../app/src/e2ee/peer';
+
+const C = webCryptoFns();
+const DOMAIN = 'twinseal.pages.dev';
+const CTX = { network: 'mainnet' as const, origin: 'https://' + DOMAIN };
+let sodium: any;
+beforeAll(async () => { sodium = await e2eeReady(); });
+
+type Wal = { kp: KeyPair; raw: string; stateInit: string; kind: string };
+function makeWallet(kind: 'v3r2' | 'v4r2' | 'v5r1', seed: string): Wal {
+    const kp = keyPairFromSeed(createHash('sha256').update(seed).digest());
+    const w = kind === 'v3r2' ? WalletContractV3R2.create({ workchain: 0, publicKey: kp.publicKey })
+        : kind === 'v4r2' ? WalletContractV4.create({ workchain: 0, publicKey: kp.publicKey })
+            : WalletContractV5R1.create({ workchain: 0, publicKey: kp.publicKey });
+    const si = beginCell().store(storeStateInit(w.init)).endCell().toBoc().toString('base64');
+    return { kp, raw: w.address.toRawString(), stateInit: si, kind };
+}
+
+function tonProof(w: Wal, payload: string, ts: number, opts: { signer?: KeyPair; domain?: string } = {}) {
+    const domain = opts.domain ?? DOMAIN;
+    const addr = Address.parseRaw(w.raw);
+    const wc = Buffer.alloc(4); wc.writeInt32BE(addr.workChain);
+    const dl = Buffer.alloc(4); dl.writeUInt32LE(Buffer.byteLength(domain));
+    const tsb = Buffer.alloc(8); tsb.writeBigUInt64LE(BigInt(ts));
+    const msg = Buffer.concat([Buffer.from('ton-proof-item-v2/'), wc, addr.hash, dl, Buffer.from(domain), tsb, Buffer.from(payload)]);
+    const full = Buffer.concat([Buffer.from([0xff, 0xff]), Buffer.from('ton-connect'), createHash('sha256').update(msg).digest()]);
+    const sig = sign(createHash('sha256').update(full).digest(), (opts.signer ?? w.kp).secretKey);
+    return { timestamp: ts, domain: { lengthBytes: Buffer.byteLength(domain), value: domain }, payload, signature: sig.toString('base64') };
+}
+
+const T0 = 1765500000;
+const pk = (k: Uint8Array) => b64url(k);
+function dev(): DeviceKeys { return deriveDeviceKeys(newDeviceSeed(), CTX); }
+
+/** Builds a key log the way the app + server would, returning StoredEntry rows. */
+class LogBuilder {
+    entries: StoredEntry[] = [];
+    constructor(public w: Wal) {}
+    get head() { return this.entries.length ? this.entries[this.entries.length - 1].hash : GENESIS; }
+    async add(d: DeviceKeys, by: DeviceKeys | 'wallet', at: number, opts: { stateInit?: boolean; name?: string; signer?: KeyPair; domain?: string } = {}) {
+        const text = canonical({ v: 1, net: 'mainnet', wallet: this.w.raw, seq: this.entries.length + 1, prev: this.head, type: 'add', time: at,
+            device: { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone', name: opts.name ?? 'Phone' }, expires: at + CERT_SECONDS });
+        return this.push(text, by, at, opts);
+    }
+    async remove(target: DeviceKeys, by: DeviceKeys | 'wallet', at: number) {
+        const text = canonical({ v: 1, net: 'mainnet', wallet: this.w.raw, seq: this.entries.length + 1, prev: this.head, type: 'remove', time: at, target: pk(target.signPk) });
+        return this.push(text, by, at);
+    }
+    async push(text: string, by: DeviceKeys | 'wallet', at: number, opts: { stateInit?: boolean; signer?: KeyPair; domain?: string } = {}) {
+        const hash = await entryHash(text, C);
+        let auth: any;
+        if (by === 'wallet') {
+            auth = { by: 'wallet', proof: tonProof(this.w, walletPayload('ab'.repeat(16), hash), at, opts) };
+            if (opts.stateInit) auth.stateInit = this.w.stateInit;
+        } else {
+            auth = { by: 'device', device: pk(by.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(text), by.signSk)) };
+        }
+        this.entries.push({ entry: text, auth, at, hash });
+        return this;
+    }
+}
+
+/** Fake public RPC: toncenter and tonapi answers for get_public_key. */
+function rpc(keys: Record<string, string>, opts: { tonapiKeys?: Record<string, string>; down?: 'toncenter' | 'tonapi' } = {}) {
+    const calls: string[] = [];
+    const f = async (url: string, init?: RequestInit) => {
+        calls.push(url);
+        if (url.startsWith(MAINNET_PROVIDERS.toncenter)) {
+            if (opts.down === 'toncenter') return new Response('busy', { status: 503 });
+            const addr = JSON.parse(String(init!.body)).address;
+            const k = keys[addr];
+            return Response.json(k ? { ok: true, result: { exit_code: 0, stack: [['num', '0x' + k.replace(/^0+/, '')]] } } : { ok: true, result: { exit_code: -13, stack: [] } });
+        }
+        if (url.startsWith(MAINNET_PROVIDERS.tonapi)) {
+            if (opts.down === 'tonapi') return new Response('busy', { status: 503 });
+            const addr = decodeURIComponent(url.split('/accounts/')[1].split('/')[0]);
+            const k = (opts.tonapiKeys ?? keys)[addr];
+            return k ? Response.json({ success: true, exit_code: 0, stack: [{ type: 'num', num: '0x' + k }], decoded: { public_key: k } }) : new Response('{}', { status: 404 });
+        }
+        throw new Error('unexpected host ' + url);
+    };
+    return { f, calls };
+}
+
+function env(fetchFn: any): PeerEnv {
+    return { crypto: C, domain: DOMAIN, fetch: fetchFn, providers: MAINNET_PROVIDERS, keyCache: new Map() };
+}
+
+describe('wallet keys from stateInit (item 59)', () => {
+    for (const kind of ['v3r2', 'v4r2', 'v5r1'] as const) {
+        it(`${kind}: address = hash(stateInit), key read from its data`, () => {
+            const w = makeWallet(kind, 'k' + kind);
+            expect(keyFromStateInit(w.raw, w.stateInit)).toBe(w.kp.publicKey.toString('hex'));
+        });
+    }
+
+    it('refuses a stateInit that makes another address, or an unknown wallet code', () => {
+        const a = makeWallet('v4r2', 'a');
+        const b = makeWallet('v4r2', 'b');
+        expect(keyFromStateInit(a.raw, b.stateInit)).toBeNull();
+        const odd = beginCell().store(storeStateInit({ code: beginCell().storeUint(1, 8).endCell(), data: beginCell().storeBuffer(Buffer.alloc(40)).endCell() })).endCell();
+        const { contractAddress, loadStateInit } = require('@ton/core');
+        const oddAddr = contractAddress(0, loadStateInit(odd.beginParse())).toRawString();
+        expect(keyFromStateInit(oddAddr, odd.toBoc().toString('base64'))).toBeNull();
+        expect(keyFromStateInit(a.raw, 'not base64!')).toBeNull();
+    });
+});
+
+describe('wallet keys from public RPC (item 59)', () => {
+    it('both providers must agree', async () => {
+        const w = makeWallet('v4r2', 'r');
+        const key = w.kp.publicKey.toString('hex');
+        expect(await chainKey(rpc({ [w.raw]: key }).f, MAINNET_PROVIDERS, w.raw)).toBe(key);
+        await expect(chainKey(rpc({ [w.raw]: key }, { tonapiKeys: { [w.raw]: 'ee'.repeat(32) } }).f, MAINNET_PROVIDERS, w.raw)).rejects.toThrow(/disagree/);
+        await expect(chainKey(rpc({ [w.raw]: key }, { down: 'tonapi' }).f, MAINNET_PROVIDERS, w.raw)).rejects.toThrow(/right now/);
+        await expect(chainKey(rpc({}).f, MAINNET_PROVIDERS, w.raw)).rejects.toThrow(/Can't read/);
+    });
+
+    it('never asks Twinseal servers', async () => {
+        const w = makeWallet('v5r1', 'n');
+        const r = rpc({ [w.raw]: w.kp.publicKey.toString('hex') });
+        const log = await new LogBuilder(w).add(dev(), 'wallet', T0);
+        await checkPeerLog(env(r.f), 'mainnet', w.raw, log.entries, null, T0);
+        expect(r.calls.length).toBe(2);
+        expect(r.calls.every((u) => /^https:\/\/(toncenter\.com|tonapi\.io)\//.test(u))).toBe(true);
+    });
+});
+
+describe('wallet approvals checked by the peer (item 59)', () => {
+    for (const kind of ['v3r2', 'v4r2', 'v5r1'] as const) {
+        it(`${kind}: genuine proof accepted offline with stateInit; forged ones refused`, async () => {
+            const w = makeWallet(kind, 'p' + kind);
+            const noNet = env(async () => { throw new Error('no network expected'); });
+            const ok = await new LogBuilder(w).add(dev(), 'wallet', T0, { stateInit: true });
+            expect(await checkWalletApproval(noNet, w.raw, ok.entries[0])).toBe(true);
+            const forged = await new LogBuilder(w).add(dev(), 'wallet', T0, { stateInit: true, signer: makeWallet(kind, 'x').kp });
+            expect(await checkWalletApproval(noNet, w.raw, forged.entries[0])).toBe(false);
+            const otherSite = await new LogBuilder(w).add(dev(), 'wallet', T0, { stateInit: true, domain: 'evil.example' });
+            expect(await checkWalletApproval(noNet, w.raw, otherSite.entries[0])).toBe(false);
+        });
+    }
+
+    it('a proof for another step, or far from when it arrived, is refused', async () => {
+        const w = makeWallet('v4r2', 'q');
+        const noNet = env(async () => { throw new Error('no network'); });
+        const log = await new LogBuilder(w).add(dev(), 'wallet', T0, { stateInit: true });
+        const moved = { ...log.entries[0], hash: 'cd'.repeat(32) };
+        expect(await checkWalletApproval(noNet, w.raw, moved)).toBe(false);
+        const late = { ...log.entries[0], at: T0 + 7200 };
+        expect(await checkWalletApproval(noNet, w.raw, late)).toBe(false);
+    });
+
+    it('a server that invents a device for someone is caught', async () => {
+        const w = makeWallet('v4r2', 'victim');
+        const r = rpc({ [w.raw]: w.kp.publicKey.toString('hex') });
+        // the "server" signs with its own key but claims it is the victim's wallet
+        const fake = await new LogBuilder(w).add(dev(), 'wallet', T0, { signer: makeWallet('v4r2', 'server').kp });
+        await expect(checkPeerLog(env(r.f), 'mainnet', w.raw, fake.entries, null, T0)).rejects.toThrow(/failed a check/);
+    });
+});
+
+describe('pinning: rollback and fork (item 59)', () => {
+    async function setup() {
+        const w = makeWallet('v4r2', 'pin');
+        const e = env(rpc({ [w.raw]: w.kp.publicKey.toString('hex') }).f);
+        const d1 = dev();
+        const b = await new LogBuilder(w).add(d1, 'wallet', T0, { stateInit: true });
+        const first = await checkPeerLog(e, 'mainnet', w.raw, b.entries, null, T0);
+        return { w, e, d1, b, first };
+    }
+
+    it('pins the newest head; a log that goes back is refused', async () => {
+        const { w, e, d1, b, first } = await setup();
+        const d2 = dev();
+        await b.add(d2, d1, T0 + 60, { name: 'Laptop' });
+        const second = await checkPeerLog(e, 'mainnet', w.raw, b.entries, first.pin, T0 + 60);
+        expect(second.pin.seq).toBe(2);
+        expect(second.notices).toEqual([{ kind: 'device-added', device: pk(d2.signPk), name: 'Laptop', deviceKind: 'phone' }]);
+        expect(noticeText(second.notices[0])).toBe('This person added a new phone ("Laptop"). Their security key changed.');
+        const err = await checkPeerLog(e, 'mainnet', w.raw, b.entries.slice(0, 1), second.pin, T0 + 120).catch((x) => x);
+        expect(err).toBeInstanceOf(PeerCheckError);
+        expect(err.code).toBe('rollback');
+    });
+
+    it('a different device-approved step at a seen number is a fork: chat stops', async () => {
+        const { w, e, d1, b, first } = await setup();
+        const branchA = new LogBuilder(w); branchA.entries = [...b.entries];
+        await branchA.add(dev(), d1, T0 + 60, { name: 'A' });
+        const pinA = (await checkPeerLog(e, 'mainnet', w.raw, branchA.entries, first.pin, T0 + 60)).pin;
+        const branchB = new LogBuilder(w); branchB.entries = [...b.entries];
+        await branchB.add(dev(), d1, T0 + 61, { name: 'B' });
+        const err = await checkPeerLog(e, 'mainnet', w.raw, branchB.entries, pinA, T0 + 61).catch((x) => x);
+        expect(err.code).toBe('fork');
+    });
+
+    it('the wallet wins a fork against a step only a device approved', async () => {
+        const { w, e, d1, b, first } = await setup();
+        // a stolen device d1 adds the thief's device
+        const thief = new LogBuilder(w); thief.entries = [...b.entries];
+        await thief.add(dev(), d1, T0 + 60, { name: 'Thief' });
+        const pinThief = (await checkPeerLog(e, 'mainnet', w.raw, thief.entries, first.pin, T0 + 60)).pin;
+        // the owner, with the wallet, takes a different step 2 (removes d1)
+        const owner = new LogBuilder(w); owner.entries = [...b.entries];
+        await owner.remove(d1, 'wallet', T0 + 70);
+        const r = await checkPeerLog(e, 'mainnet', w.raw, owner.entries, pinThief, T0 + 70);
+        expect(r.notices[0]).toEqual({ kind: 'wallet-override', seq: 2 });
+        // but a device can never overrule a wallet-approved step
+        const back = new LogBuilder(w); back.entries = [...b.entries];
+        await back.add(dev(), d1, T0 + 80, { name: 'Again' });
+        expect((await checkPeerLog(e, 'mainnet', w.raw, back.entries, r.pin, T0 + 80).catch((x) => x)).code).toBe('fork');
+    });
+
+    it('saved keys for another wallet are refused', async () => {
+        const { e, first } = await setup();
+        const other = makeWallet('v4r2', 'other');
+        const log = await new LogBuilder(other).add(dev(), 'wallet', T0, { stateInit: true });
+        await expect(checkPeerLog(e, 'mainnet', other.raw, log.entries, first.pin, T0)).rejects.toThrow(/another wallet/);
+    });
+});
+
+describe('safety number (item 59)', () => {
+    it('is the same for both people, 12 groups of 5 digits, and changes with any key', async () => {
+        const a: Pin = { v: 1, wallet: '0:' + 'a'.repeat(64), seq: 1, head: '', steps: [], devices: ['A1', 'A2'], accountGen: 1, accountPk: 'AK' };
+        const b: Pin = { v: 1, wallet: '0:' + 'b'.repeat(64), seq: 1, head: '', steps: [], devices: ['B1'], accountGen: 1, accountPk: 'BK' };
+        const n1 = await safetyNumber(C, a, b);
+        expect(n1).toMatch(/^(\d{5} ){11}\d{5}$/);
+        expect(await safetyNumber(C, b, a)).toBe(n1);
+        expect(await safetyNumber(C, { ...a, devices: ['A1'] }, b)).not.toBe(n1);
+    });
+});

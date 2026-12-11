@@ -47,7 +47,8 @@ export type TonProofLike = {
 
 export type KeyAuth =
     | { by: 'device'; device: string; sig: string }
-    | { by: 'wallet'; proof: TonProofLike };
+    /** stateInit (base64 BOC) from TON Connect, when the wallet gave it: lets other apps find the wallet key offline. */
+    | { by: 'wallet'; proof: TonProofLike; stateInit?: string };
 
 export type CryptoFns = {
     sha256(b: Uint8Array): Promise<Uint8Array>;
@@ -230,12 +231,14 @@ export function parseAuth(a: unknown): KeyAuth {
         return o;
     }
     if (o.by === 'wallet') {
-        onlyKeys(o, ['by', 'proof'], 'approval');
+        onlyKeys(o, ['by', 'proof', 'stateInit'], 'approval');
+        if (o.stateInit !== undefined && (typeof o.stateInit !== 'string' || o.stateInit.length > 4000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(o.stateInit))) throw bad('bad wallet approval');
         const p = o.proof;
         if (!p || typeof p !== 'object' || typeof p.payload !== 'string' || typeof p.signature !== 'string'
             || !p.domain || typeof p.domain.value !== 'string' || !Number.isSafeInteger(p.timestamp)) throw bad('bad wallet approval');
         splitWalletPayload(p.payload);
-        return { by: 'wallet', proof: { timestamp: p.timestamp, domain: { lengthBytes: Number(p.domain.lengthBytes) || 0, value: p.domain.value }, payload: p.payload, signature: p.signature } };
+        const proof = { timestamp: p.timestamp, domain: { lengthBytes: Number(p.domain.lengthBytes) || 0, value: p.domain.value }, payload: p.payload, signature: p.signature };
+        return o.stateInit ? { by: 'wallet', proof, stateInit: o.stateInit } : { by: 'wallet', proof };
     }
     throw bad('bad approval');
 }
