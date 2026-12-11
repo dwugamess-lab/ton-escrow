@@ -70,4 +70,4 @@ export function giftImageFromUri(uri: unknown): string | null {
     return m ? `https://nft.fragment.com/gift/${m[1]}.webp` : null;
 }
 
-export type ItemKind = 'username' | 'number' | 'gift' | 'other';
+export type ItemKind = 'username' | 'number' | 'gift' | 'domain' | 'other';

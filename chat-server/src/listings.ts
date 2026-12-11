@@ -16,9 +16,9 @@ import { Sale } from '../../build/Marketplace/Marketplace_Sale';
 import { ChainReads, ChainUnavailable, SALE_CODE_HASH } from './chain';
 
 // ---------- kinds of items (shared with the sales recap: items.ts) ----------
-import { KIND, KIND_WORD, kindOf, telemintLabel, gram } from './items';
+import { KIND, KIND_WORD, itemLabel, kindOf, gram } from './items';
 import { checkTrades, lookBack, noteTrade, sendRecaps, tradeKind } from './sales';
-export { TG_USERNAMES, TG_NUMBERS, KIND, ALL_KINDS, kindOf, telemintLabel } from './items';
+export { TG_USERNAMES, TG_NUMBERS, TON_DNS, KIND, ALL_KINDS, kindOf, telemintLabel, domainLabel } from './items';
 export type { KindName } from './items';
 import type { KindName } from './items';
 export const EVERY_HOURS = [4, 8, 12, 24] as const;
@@ -31,6 +31,8 @@ export interface ListingReads {
     registryDeploys(registry: Address): Promise<Deploy[]>;
     /** Telegram's own name of an item, or null. */
     tokenName(nft: Address): Promise<string | null>;
+    /** A .ton domain's own name (get_domain), without ".ton". */
+    domainName?(nft: Address): Promise<string | null>;
     /** Sales recap (item 42): an offer contract's state, or null. */
     offerState(address: Address): Promise<import('../../build/Marketplace/Marketplace_Offer').OfferState | null>;
     /** Sales recap: one page (50) of the registry's transactions older than `before`, for the one-time look back. */
@@ -44,7 +46,7 @@ export interface AlertChoice { every: number; kinds: number; maxPrice: bigint | 
 export function parseChoice(b: any): AlertChoice | string {
     const every = b?.every;
     if (!EVERY_HOURS.includes(every)) return 'Choose every 4, 8, 12 or 24 hours';
-    if (!Array.isArray(b?.kinds) || b.kinds.length === 0 || b.kinds.length > 3) return 'Choose at least one kind of item';
+    if (!Array.isArray(b?.kinds) || b.kinds.length === 0 || b.kinds.length > 4) return 'Choose at least one kind of item';
     let kinds = 0;
     for (const k of b.kinds) {
         if (typeof k !== 'string' || !(k in KIND)) return 'Unknown kind of item';
@@ -97,7 +99,7 @@ export const STOP_DATA = 'listing_alerts_off';
 
 export function confirmText(c: AlertChoice): string {
     const when = c.every === 24 ? 'once a day' : `every ${c.every} hours`;
-    const kinds = kindNames(c.kinds).map((k) => ({ username: 'usernames', number: 'numbers', gift: 'gifts' })[k]).join(', ');
+    const kinds = kindNames(c.kinds).map((k) => ({ username: 'usernames', number: 'numbers', gift: 'gifts', domain: '.ton domains' })[k]).join(', ');
     const price = c.maxPrice === null ? '' : `, up to ${gram(c.maxPrice)}`;
     return `New-listing alerts are on: ${kinds}${price}, ${when}.\n\n`
         + 'You only get a message when something new is listed. Tap Stop alerts below or send /stop to turn them off at any time.';
@@ -188,8 +190,8 @@ export async function checkListing(reads: ChainReads & Partial<ListingReads>, sa
     if (!info || !info.owner.equals(sale) || !info.collection || !info.collection.equals(collection)) return { ok: false, wait: false };
     const confirmed = await reads.nftAddressByIndex(collection, info.index);
     if (!confirmed || !confirmed.equals(st.cfg.nft)) return { ok: false, wait: false };
-    const token = reads.tokenName ? await reads.tokenName(st.cfg.nft) : null;
-    return { ok: true, nft: st.cfg.nft.toRawString(), kind: kindOf(collection), label: token ? telemintLabel(token) : null, price: st.price };
+    const kind = kindOf(collection);
+    return { ok: true, nft: st.cfg.nft.toRawString(), kind, label: await itemLabel(reads, st.cfg.nft, kind), price: st.price };
 }
 
 async function verify(d: RunDeps, t: number): Promise<{ listed: number; dropped: number }> {

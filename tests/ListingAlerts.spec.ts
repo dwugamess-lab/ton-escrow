@@ -12,6 +12,7 @@ import {
     Deploy, ListingReads, checkListing, parseChoice, telemintLabel, digestText, KIND, TG_USERNAMES as S_USERNAMES, TG_NUMBERS as S_NUMBERS, STOP_DATA, RUN_BUDGET,
 } from '../chat-server/src/listings';
 import { telemintLabel as appLabel, TG_USERNAMES, TG_NUMBERS } from '../app/src/telegramItems';
+import { TON_DNS } from '../app/src/tonDomains';
 import { Sale, SaleState } from '../build/Marketplace/Marketplace_Sale';
 import { Offer, OfferState } from '../build/Marketplace/Marketplace_Offer';
 import { Deal, DealState } from '../build/Marketplace/Marketplace_Deal';
@@ -58,6 +59,7 @@ const nfts = new Map<string, NftInfo>();
 const confirmed = new Set<string>();
 const sales = new Map<string, SaleState>();
 const names = new Map<string, string>();
+const domainNames = new Map<string, string>();
 const offers = new Map<string, OfferState>();
 const deals = new Map<string, DealState>();
 let history: Deploy[] = []; // older registry transactions, for the sales recap's look back
@@ -84,13 +86,14 @@ const fakeReads: ChainReads & ListingReads = {
     publicKey: async () => { reads.push('key'); return null; },
     registryDeploys: async () => { reads.push('registry'); return deploys.slice(-50).reverse(); },
     tokenName: async (a) => { reads.push('name'); return names.get(a.toRawString()) ?? null; },
+    domainName: async (a) => { reads.push('domain'); return domainNames.get(a.toRawString()) ?? null; },
 };
 
 let nextIndex = 1n;
 /** A listing deployed by the registry, as genuine as the real thing unless told otherwise. */
 async function newListing(opts: {
     collection?: Address; price?: string; token?: string; active?: boolean; closed?: boolean; registry?: Address;
-    confirm?: boolean; itemElsewhere?: boolean; fakeAddress?: boolean; seenAt?: number;
+    confirm?: boolean; itemElsewhere?: boolean; fakeAddress?: boolean; seenAt?: number; domain?: string;
 } = {}) {
     const index = nextIndex++;
     const nft = addr((Number(index) + 0x40).toString(16).padStart(2, '0'));
@@ -109,6 +112,7 @@ async function newListing(opts: {
     nfts.set(nft.toRawString(), { index, collection, owner: active && !opts.itemElsewhere ? sale : SELLER });
     if (opts.confirm ?? true) confirmed.add(nft.toRawString());
     if (opts.token) names.set(nft.toRawString(), opts.token);
+    if (opts.domain) domainNames.set(nft.toRawString(), opts.domain);
     lt += 10n;
     deploys.push({ lt: lt.toString(), hash: 'h' + lt, now: opts.seenAt ?? Math.floor(Date.now() / 1000), address: real, codeHash: SALE_CODE_HASH, init });
     return { sale, nft, real };
@@ -187,6 +191,7 @@ describe('listing alerts: names and choices', () => {
     it('accepts only the offered choices', () => {
         expect(parseChoice({ every: 4, kinds: ['gift'], maxPrice: '12.5' })).toEqual({ every: 4, kinds: KIND.gift, maxPrice: toNano('12.5') });
         expect(parseChoice({ every: 24, kinds: ['username', 'number'], maxPrice: null })).toEqual({ every: 24, kinds: 3, maxPrice: null });
+        expect(parseChoice({ every: 8, kinds: ['username', 'number', 'gift', 'domain'], maxPrice: null })).toEqual({ every: 8, kinds: 15, maxPrice: null });
         for (const bad of [
             { every: 5, kinds: ['gift'] }, { every: '4', kinds: ['gift'] }, { every: 4, kinds: [] }, { every: 4, kinds: ['art'] },
             { every: 4, kinds: 'gift' }, { every: 4, kinds: ['gift'], maxPrice: '-1' }, { every: 4, kinds: ['gift'], maxPrice: '0' },
@@ -212,6 +217,17 @@ describe('listing alerts: which listings count', () => {
         expect(await checkListing(fakeReads, sale, REGISTRY, allowed)).toMatchObject({ ok: true, kind: KIND.username, label: '@durov', price: toNano('25') });
         const g = await newListing({ collection: GIFTS, token: 'plushpepe-1081' });
         expect(await checkListing(fakeReads, g.sale, REGISTRY, allowed)).toMatchObject({ ok: true, kind: KIND.gift, label: 'Plushpepe #1081' });
+    });
+
+    it('names a .ton domain from its own on-chain name (item 48), never from a Telegram name', async () => {
+        const dns = Address.parse(TON_DNS);
+        const d = await newListing({ collection: dns, domain: 'alexbecker', token: 'durov' });
+        expect(await checkListing(fakeReads, d.sale, REGISTRY, [...allowed, dns])).toMatchObject({ ok: true, kind: KIND.domain, label: 'alexbecker.ton' });
+        const odd = await newListing({ collection: dns, domain: 'Bad Name!' });
+        expect(await checkListing(fakeReads, odd.sale, REGISTRY, [...allowed, dns])).toMatchObject({ ok: true, kind: KIND.domain, label: null });
+        // Not allowed unless the server's COLLECTIONS lists it.
+        const off = await newListing({ collection: dns, domain: 'alexbecker' });
+        expect(await checkListing(fakeReads, off.sale, REGISTRY, allowed)).toEqual({ ok: false, wait: false });
     });
 
     it('refuses copies, closed listings, other registries, other collections and unconfirmed items', async () => {

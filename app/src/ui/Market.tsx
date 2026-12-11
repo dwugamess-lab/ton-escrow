@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
-import { EXPLORER, GAS, HAS_GIFTS, knownCollectionKind, knownCollectionName } from '../config';
-import { Verification, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
+import { EXPLORER, GAS, HAS_DOMAINS, HAS_GIFTS, knownCollectionKind, knownCollectionName } from '../config';
+import { Verification, checkDomainNow, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
+import { DOMAIN_MIN_DAYS, dayText, isTonDnsCollection } from '../tonDomains';
 import { AlertsButton } from './ListingAlerts';
 import { GiftWalletNote, Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
 
-type Cat = 'all' | 'user' | 'num' | 'gift';
+type Cat = 'all' | 'user' | 'num' | 'gift' | 'dom';
 type Sort = 'new' | 'low' | 'high' | 'name';
 
 /** Verification of each live listing (fails closed: unverified = no Buy button). */
@@ -33,7 +34,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
     const [q, setQ] = useState('');
     const catOf = (i: Item): Cat => {
         const k = i.st.kind === 'sale' ? knownCollectionKind(i.st.s.cfg.collection) : null;
-        return k === 'username' ? 'user' : k === 'number' ? 'num' : k === 'gift' ? 'gift' : 'all';
+        return k === 'username' ? 'user' : k === 'number' ? 'num' : k === 'gift' ? 'gift' : k === 'domain' ? 'dom' : 'all';
     };
     const shown = useMemo(() => {
         const needle = q.trim().toLowerCase().replace(/^[@+]/, '');
@@ -57,19 +58,21 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
         <div className="stack">
             <RecordStrip rec={rec} onOpen={onRecord} />
             <label className="search big"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-                <input aria-label="Search listings" type="search" enterKeyHint="search" placeholder={HAS_GIFTS ? 'Search @name, +888, gift or address' : 'Search @name, +888 or address'} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} /></label>
+                <input aria-label="Search listings" type="search" enterKeyHint="search" placeholder={HAS_GIFTS ? (HAS_DOMAINS ? 'Search @name, +888, gift, .ton or address' : 'Search @name, +888, gift or address') : 'Search @name, +888 or address'} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} /></label>
             <div className="row">
                 <div className="chips">
                     <button className={'chip' + (cat === 'all' ? ' on' : '')} onClick={() => setCat('all')}>All {count('all')}</button>
                     {count('user') > 0 && <button className={'chip' + (cat === 'user' ? ' on' : '')} onClick={() => setCat('user')}>Usernames {count('user')}</button>}
                     {count('num') > 0 && <button className={'chip' + (cat === 'num' ? ' on' : '')} onClick={() => setCat('num')}>Numbers {count('num')}</button>}
                     {count('gift') > 0 && <button className={'chip' + (cat === 'gift' ? ' on' : '')} onClick={() => setCat('gift')}>Gifts {count('gift')}</button>}
+                    {count('dom') > 0 && <button className={'chip' + (cat === 'dom' ? ' on' : '')} onClick={() => setCat('dom')}>Domains {count('dom')}</button>}
                 </div>
                 <select className="sortsel" aria-label="Sort listings" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                     <option value="new">Newest</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option>
                 </select>
             </div>
             {cat === 'gift' && <GiftWalletNote />}
+            {cat === 'dom' && <div className="small muted2">.ton domains: buying is turned off when a domain's yearly renewal is less than {DOMAIN_MIN_DAYS} days away. Every sale renews it for a year.</div>}
             <div className="row small muted refreshrow">
                 <span className="grow">{refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
                 <AlertsButton />
@@ -113,6 +116,7 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: {
     const [offer, setOffer] = useState(false);
     const [newPrice, setNewPrice] = useState('');
     const [err, setErr] = useState('');
+    const [checking, setChecking] = useState(false);
     if (item.st.kind !== 'sale') return null;
     const s = item.st.s; const n = nameOf(names, s.cfg.nft);
     const mine = !!me && s.cfg.seller.equals(Address.parse(me));
@@ -124,11 +128,23 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: {
         : s.nftTo && !s.nftTo.equals(s.cfg.seller)
             ? { t: boughtByMe ? 'Sold to you' : 'Sold', d: boughtByMe ? `${n} has been sent to your wallet.` : `This item was bought by ${short(s.nftTo)}.` }
             : { t: 'Listing cancelled', d: `The seller cancelled this listing and ${n} went back to them.` };
-    const buy = () => send({
+    const isDomain = isTonDnsCollection(s.cfg.collection);
+    const buy = async () => {
+        setErr('');
+        if (isDomain) {
+            // Re-read the domain right before paying: refuse if its renewal is now too close.
+            setChecking(true);
+            const d = await checkDomainNow(s.cfg.nft).finally(() => setChecking(false));
+            if (!d.ok) return setErr(d.reason);
+        }
+        doBuy();
+    };
+    const doBuy = () => send({
         ...txBuy(item.c.address, s.price),
         item: { name: n, collection: v?.ok ? v.label : 'Unverified collection', address: s.cfg.nft.toString() },
         action: `Yes, buy ${n}`,
-        lines: [['Price', `${ton(s.price)} GRAM`], ['Gas (unused part refunded)', `${GAS.buyExtra} GRAM`]],
+        lines: [['Price', `${ton(s.price)} GRAM`], ['Gas (unused part refunded)', `${GAS.buyExtra} GRAM`],
+            ...(isDomain && v?.domainExpiresAt ? [['Yearly renewal', `Renewed for a year when it reaches you (was due ${dayText(v.domainExpiresAt)})`] as [string, string]] : [])],
         dest: { title: `Your ${ton(total)} GRAM goes to: the ${n} listing`, explain: `The escrow contract holding ${n} for sale. Your wallet shows this address: it must match every character.`, tag: 'Pay to' },
         itemRole: { title: `You receive: ${n}`, explain: 'The item itself (its ID on the TON network). It is sent to your wallet in the same step.', tag: 'You get' },
         done: `${n} is yours. It is on its way to your wallet.`,
@@ -152,6 +168,7 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: {
                 <div className="trow"><span className="muted">Seller</span><span>{mine ? 'You' : short(s.cfg.seller)}</span></div>
                 <SellerRecord rec={rec} seller={s.cfg.seller} />
                 {item.c.createdAt ? <div className="trow"><span className="muted">Listed</span><span>{ago(item.c.createdAt)}</span></div> : null}
+                {isDomain && v?.domainExpiresAt ? <div className="trow stackrow"><span className="muted">Yearly renewal</span><span>Due {dayText(v.domainExpiresAt)}. Buying it renews it for another year, and you can change where it points once it is yours.</span></div> : null}
                 <div className="trow stackrow"><span className="muted">How it works</span><span>The item sits in an escrow contract. You pay, it is sent to you in the same step.</span></div>
             </div>
             <div><div className="lbl">Item address (full)</div><code className="addr">{s.cfg.nft.toString()}</code></div>
@@ -166,8 +183,9 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: {
                 </div>
             ) : (
                 <div className="stack">
-                    <button className="btn" disabled={!me || !v?.ok} onClick={buy}>{!me ? 'Connect your wallet to buy' : `Buy for ${ton(s.price)} GRAM`}</button>
-                    {v && !v.ok && <div className="small warnc">Buying is turned off: Twinseal could not verify this item ({v.label}).</div>}
+                    <button className="btn" disabled={!me || !v?.ok || checking} onClick={buy}>{!me ? 'Connect your wallet to buy' : checking ? 'Checking the domain…' : `Buy for ${ton(s.price)} GRAM`}</button>
+                    {v && !v.ok && <div className="small warnc">{v.detail ? `Buying is turned off. ${v.detail}` : `Buying is turned off: Twinseal could not verify this item (${v.label}).`}</div>}
+                    {err && <div className="small warnc">{err}</div>}
                     {onMessage && <button className="ghost" disabled={!me} onClick={onMessage}>{me ? 'Message seller' : 'Connect your wallet to message the seller'}</button>}
                     {!offer ? <button className="ghost" disabled={!me} onClick={() => setOffer(true)}>Make an offer</button>
                         : <OfferForm nft={s.cfg.nft} collection={s.cfg.collection} name={n} send={send} />}
