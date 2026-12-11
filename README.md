@@ -22,7 +22,7 @@ These are the only official ones. Anything else using the name is not ours.
 | Smart contracts (registry, sale, offer, private deal) | `contracts/` (Tact 1.6.13) | Live on mainnet since Dec 5, 2026 |
 | Owner of the registry | 2-of-3 multisig `EQBDG1V9-vl19kRoapjwidMqgxMt7Bqm18tEMpjDVzjdfqhr` | Done |
 | Fee wallet | Separate wallet `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` | Done |
-| Tests | `tests/` | **106 tests pass** (`npm test`) |
+| Tests | `tests/` | **244 tests pass** (`npm test`) |
 | Security review | `docs/SECURITY_REVIEW.md` | 7 review rounds and a mainnet smoke test. Internal, **not a professional audit** |
 | Mini App | `app/` | Live at https://twinseal.pages.dev (Cloudflare Pages) |
 | Keeper bot (auto-refunds expired deals and offers) | `scripts/keeper.ts` | Built; running it on mainnet is an open owner task |
@@ -53,20 +53,23 @@ Hard caps compiled into the contracts, which no owner can exceed: fee ≤ 3%, ro
 private-deal minimum fee ≤ 1 GRAM. A trade keeps the fee it was created with, so a fee change never
 touches open trades.
 
-Only vetted collections can be bought or paid for in the app. Today that is Telegram Usernames and
-Anonymous Telegram Numbers. A collection is added only if its items cannot be edited (see the
+Only vetted collections can be bought or paid for in the app. Today that is Telegram Usernames,
+Anonymous Telegram Numbers and 95 Telegram gift collections (each checked on-chain, see `docs/GIFT_COLLECTIONS.md`). A collection is added only if its items cannot be edited (see the
 "bait-and-switch" policy in `docs/SECURITY_REVIEW.md`).
 
 ## How the security was checked
 
-- **106 automated tests**: unit, attack, recovery, exploit-history and race-ordering tests, plus a test that
-  runs Telegram's real username contract (copied from mainnet) against the listing contract.
+- **244 automated tests**: for the contracts, unit, attack, recovery, exploit-history and race-ordering tests, plus a
+  test that runs Telegram's real username contract (copied from mainnet) against the listing contract; the rest
+  cover the deal chat server, alerts and app logic.
 - **3 invariant fuzzers** (sale, offer, private deal) throw random honest, mistaken and hostile actions at each
   trade type and check six safety rules after every sequence. `npm test` runs 120 sequences per type; the
   security review ran 300 per type (900 in total); `npm run fuzz` runs 1,000 per type.
 - **Free scanners** (Misti, TSA) on every contract change: no real security findings.
 - **Seven review rounds**, the last by five AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek) that all
   agreed on the final code. Every High and Medium finding is fixed.
+- **Deal chat server**: a separate five-AI review (30 findings, all fixed with tests) and eight free scanners
+  (CodeQL, Semgrep and more) on every change. Day-by-day log: "Security updates" in `docs/SECURITY_REVIEW.md`.
 
 This is not a professional audit, and agreement among AI reviewers does not prove there are no bugs.
 Start with small amounts.
@@ -80,7 +83,7 @@ Found a security bug? Report it privately: see [docs/BUG_BOUNTY.md](docs/BUG_BOU
 ```bash
 npm install
 npm run build      # compiles the contracts into build/
-npm test           # 106 tests, including 120 fuzz sequences per trade type
+npm test           # 244 tests, including 120 fuzz sequences per trade type
 npm run fuzz       # longer fuzzing: 1,000 sequences per trade type
 ```
 

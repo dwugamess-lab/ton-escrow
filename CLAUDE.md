@@ -39,6 +39,11 @@ When a task needs one of these, stop and tell the owner the exact command to run
    newest first) to "Security updates" in `docs/SECURITY_REVIEW.md` and to the "Security updates" list in
    `site/index.html` (and the app's "Beta and safety" sheet when it applies). Facts only: never "audited" or
    "fully secure" unless true, and no details of a weakness until it is fixed.
+8. **Public facts stay current, in the same PR.** If a change makes any public fact out of date, fix it in
+   that same PR, so it is right the moment it merges: the website (`site/index.html`, including "Protects you
+   today" / "Not done yet", the FAQ and numbers), the app's safety and Terms text, `README.md` and the security
+   log. Typical facts: test count, real trade count (from the app's on-chain record, never guessed), supported
+   items and collections, limits, fees, what is or isn't done yet.
 
 ## Handing steps to the owner
 The owner does not code. When a step needs the owner (merge, deploy, secrets, wallets, settings):

@@ -183,13 +183,14 @@ details.scam summary{color:var(--amb)}
 .soon p{color:var(--mut);font-size:16px}.soon b{color:var(--ink);font-weight:600}
 /* Security updates log (newest first) */
 .log{padding:clamp(140px,16vw,220px) 0 0}
-.days{list-style:none;max-width:860px;margin:56px auto 0;padding:0}
-.days>li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:24px;padding:26px 0;border-top:1px solid var(--hair)}
-.days>li:last-child{border-bottom:1px solid var(--hair)}
+/* A scroll box about 20 lines tall (16px text, 1.6 line height); fades at the bottom to show there is more */
+.days{list-style:none;max-width:860px;margin:56px auto 0;padding:0 14px 40px 0;font-size:16px;max-height:calc(20 * 1.6em);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--hair2) transparent;-webkit-mask-image:linear-gradient(#000 calc(100% - 64px),transparent);mask-image:linear-gradient(#000 calc(100% - 64px),transparent);border-top:1px solid var(--hair)}
+.days>li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:24px;padding:26px 0;border-bottom:1px solid var(--hair)}
 .days time{font:500 14px/1.6 "Geist Mono",monospace;letter-spacing:.04em;color:var(--mint);padding-top:2px}
 .days ul{list-style:none;margin:0;padding:0;display:grid;gap:14px}
 .days ul li{color:var(--mut);font-size:16px}
 .days ul b{color:var(--ink);font-weight:600}
-.more{max-width:860px;margin:28px auto 0;text-align:center}
+.hint{max-width:860px;margin:14px auto 0;text-align:center;font:500 12.5px/1.4 "Geist Mono",monospace;letter-spacing:.06em;color:var(--dim)}
+.more{max-width:860px;margin:18px auto 0;text-align:center}
 .more a{color:var(--mint);text-decoration:none;font-weight:500}.more a:hover{text-decoration:underline}
 @media(max-width:720px){.days>li{grid-template-columns:1fr;gap:10px}}
