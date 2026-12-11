@@ -3,7 +3,8 @@
 //   - the item's current owner, or
 //   - if the item is held by a genuine Twinseal listing, the seller written in that listing.
 import { Address, Cell, TupleBuilder, contractAddress } from '@ton/core';
-import type { ContractProvider } from '@ton/core';
+import type { ContractProvider, Transaction } from '@ton/core';
+import type { Deploy, ListingReads } from './listings';
 import { Sale, SaleState } from '../../build/Marketplace/Marketplace_Sale';
 import { Deal, DealState } from '../../build/Marketplace/Marketplace_Deal';
 
@@ -127,6 +128,8 @@ export interface RunMethodClient {
     runMethod(address: Address, name: string, stack?: any[]): Promise<{ stack: any }>;
     getContractState(address: Address): Promise<{ state: string; code: Buffer | null }>;
     provider(address: Address): ContractProvider;
+    /** Only for new-listing alerts (item 39): the registry's newest transactions. */
+    getTransactions?(address: Address, opts: { limit: number; archival?: boolean }): Promise<Transaction[]>;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -166,7 +169,7 @@ export async function readWithRetry<T>(what: string, f: () => Promise<T>, waits 
  * ChainUnavailable. Before 11 Dec 2026 both were null, so a toncenter hiccup made a listed item's
  * "seller" the listing contract itself, or called a real item fake.
  */
-export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): ChainReads {
+export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): ChainReads & ListingReads {
     async function read<T>(what: string, f: () => Promise<T>): Promise<T | null> {
         try { return await readWithRetry(what, f, hooks.waits, hooks.beforeRetry); } catch (e) {
             if (isAnswer(e)) return null;
@@ -203,6 +206,24 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
         },
         async dealState(address) {
             return read('deal state', () => Deal.fromAddress(address).getState(client.provider(address)));
+        },
+        async registryDeploys(registry) {
+            const get = client.getTransactions;
+            if (!get) return [];
+            const txs = await read('registry transactions', () => get.call(client, registry, { limit: 50 }));
+            const out: Deploy[] = [];
+            for (const tx of txs ?? []) {
+                for (const m of tx.outMessages.values()) {
+                    if (m.info.type !== 'internal' || !m.init?.code || !m.init.data) continue;
+                    out.push({ lt: tx.lt.toString(), now: tx.now, address: m.info.dest, codeHash: m.init.code.hash().toString('hex'), init: { code: m.init.code, data: m.init.data } });
+                }
+            }
+            return out;
+        },
+        async tokenName(nft) {
+            const r = await run(nft, 'get_telemint_token_name');
+            if (!r) return null;
+            try { return r.stack.readString(); } catch { return null; }
         },
         async publicKey(wallet) {
             const r = await run(wallet, 'get_public_key');

@@ -319,3 +319,26 @@ The same workflow now also scans the keeper bot and admin scripts (`scripts/`, 8
 | Tact contracts | Misti 0.9 (all detectors) and TSA v0.5.3, on every contract change and every Monday | Last run 7 Dec on main: only gas and style hints from Misti, and only intended rejections from TSA (as in "Automated scanners (free)" above). No other free scanner reads Tact: CodeQL and Semgrep don't, TONScanner (research paper arXiv 2501.06459) reads only FunC and is an anonymous research download, so it was not run, and Trail of Bits' "TON vulnerability scanner" is a review checklist, not a program. Both defect lists were checked by hand instead: no randomness is used; fees multiply before dividing (`amount * bps / 10000`); payouts use `bounce: false`, so they cannot strand GRAM in a closed contract, and NFT transfers that bounce are handled (`bounced()` in Sale, Offer and Deal); an NFT's "you now own it" message is only trusted from the expected NFT (`ctx.sender == self.cfg.nft`); the FunC-only defects (true written as a positive number, a missing `impure`, a reused global name, a missing `end_parse`) cannot be written in Tact |
 
 Result for the whole repository: **no new security problems** (chat server, app, keeper bot, scripts, website; contracts unchanged since their last scans). The scanners do not replace the line-by-line review above or a professional audit. Owner step (optional, free): in the repository's Settings, Advanced Security, switch on Secret Protection (secret scanning with push protection, which stops a key from being pushed by mistake) and Dependabot alerts; both are off or unknown today.
+
+## New-listing alerts (item 39, 11 Dec 2026)
+
+The chat server (Cloudflare Worker) can now send opt-in summaries of new listings from @TwinsealBot.
+Like the chat, it has no wallet and no keys and only reads the blockchain. Code: `chat-server/src/listings.ts`;
+tests: `tests/ListingAlerts.spec.ts`.
+
+| Risk | What stops it |
+|---|---|
+| A fake or copied listing is advertised to many people | Listings come only from the registry's own deploy messages, with our Sale code at the address that code + data give. Before an item is shown: deployed, not closed, our registry, the address the registry derives, active (the item is inside), collection on `COLLECTIONS`, the item's `get_nft_data` names the listing as owner and the same collection, and the collection's `get_nft_address_by_index` confirms the item. Anything that can't be read is "try again", never "yes". |
+| Scam text or links inside an alert | Names come only from the item's own `get_telemint_token_name`, through the same strict pattern as the app (`@name`, `+number`, `Gift #n`); anything else shows as "A Telegram gift" etc. Prices are numbers. Plain text, no formatting codes, link previews off. Buttons only point to `t.me/<bot>`. |
+| Spamming people who never asked | Off by default. Only the Telegram account that asked (signed Telegram login) gets alerts, in its own chat with the bot. Turning on first sends a confirmation; if Telegram refuses (never started or blocked the bot), nothing is saved. If Telegram later says the person blocked the bot, their row is deleted. |
+| Forged "Stop alerts" or commands | `/tg/webhook` accepts only calls carrying the webhook secret (HMAC of the bot token, never stored; compared in constant time). A tap only removes the tapper's own alerts. Private chats only. Replies limited to 10 an hour per account. |
+| Taking over the bot's webhook from another service | The server sets the webhook only if the bot has none, or already points here. |
+| Using up the free plan or the shared toncenter key | Each 15-minute run makes at most 45 outside requests (free plan: 50), counted in code for every read, retry and Telegram call; reads also come out of the shared per-minute toncenter budget. At most 6 listings checked and 150 people looked at per run; the rest wait for the next run. At most 2000 people can have alerts on (`MAX_LISTING_ALERT_USERS`). 20 changes an hour per account. |
+| Kill switch | `CHAT_PAUSED = "1"` or `ALERTS = "0"`: no alerts are sent and nobody can turn them on (listings are still noted). |
+
+Stored: Telegram user id, the chosen kinds, how often, max price, and two times; deleted when the person turns
+alerts off, taps Stop alerts, sends /stop or blocks the bot. Listings (public blockchain data) are deleted after 7 days.
+
+Accepted: a listing can sell between its check and the summary, so the message says "some may have sold already";
+the app checks everything again when it is opened. If more than 50 registry transactions happen within 15 minutes,
+some listings are skipped in alerts (logged); they still show on the Market.
