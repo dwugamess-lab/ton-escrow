@@ -217,7 +217,8 @@
       "id": 30,
       "task": "Telegram gifts, app support: gift items answer Telegram's get_telemint_token_name like usernames, so (a) the 1 GRAM Telemint top-up must apply ONLY to the Telegram Usernames and Anonymous Numbers collections, never to gifts; (b) names must show as the gift's name and number (e.g. 'Plush Pepe #1081'), never '@plushpepe-1081'; (c) Sell/Deal pickers, Market, My trades, History and the deal chat show gifts correctly with plain wording. Approved by the owner 11 Dec 2026 (gifts first). No contract change",
       "test": "New tests in tests/ fail before and pass after (top-up only for the 2 Telegram collections, gift labels); npm test passes; cd app && npm run build passes; checked on a phone-sized window",
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): new app/src/telegramItems.ts (no Vite/React, tested directly). The 1 GRAM top-up now applies only to the Telegram Usernames and Numbers collections (if the collection can't be read, it falls back to the item's own name, so a username is still topped up). Evidence that gifts need none: on mainnet, gift items holding about 0.03 GRAM accepted transfers with 0.0025-0.2 GRAM attached (toncenter, 11 Dec). Gift labels: indexer name first ('Swiss Watch #25486'), else 'Swisswatch #25486', never '@...'. config.ts has a separate GIFT_COLLECTIONS list (empty until item 31) and knownCollectionKind; Market gets a 'Gifts' filter and search hint once gifts are listed; Terms and the chat server's refusal text no longer say 'usernames and numbers' only. tests/GiftItems.spec.ts (5 tests; the module did not exist before). npm test 210/210; mainnet app build passes; 375x740 check: no page errors, Terms shows the new line."
     },
     {
       "id": 31,

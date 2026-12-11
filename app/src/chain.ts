@@ -2,6 +2,7 @@ import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuild
 import { TonClient } from '@ton/ton';
 import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { indexFetch, throttledAdapter } from './throttle';
+import { TELEMINT_MIN_BALANCE, TG_NUMBERS, TG_USERNAMES, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor } from './telegramItems';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
@@ -132,12 +133,11 @@ export type OwnedNft = { address: Address; collection: Address | null; name: str
  *  item's address, and the collection's vetted status comes from our own list. */
 function nftLabel(n: any, meta: any): string {
     const uri: string = n?.content?.uri ?? '';
-    const u = uri.match(/\/username\/([a-z0-9_]{1,64})\.json$/i);
-    if (u) return '@' + u[1];
-    const num = uri.match(/\/number\/(\d{4,20})\.json$/);
-    if (num) return '+' + num[1];
+    const fromUri = typeof uri === 'string' ? labelFromUri(uri) : null;
+    if (fromUri && !fromUri.includes('#')) return fromUri;   // @username or +888 number
     const name = meta?.token_info?.[0]?.name ?? n?.content?.name;
     if (typeof name === 'string' && name.trim()) return name.trim().slice(0, 60);
+    if (fromUri) return fromUri;                              // gift: "Plushpepe #1081"
     return 'Item #' + String(n?.index ?? '?');
 }
 
@@ -205,12 +205,12 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
             }
         } catch { /* names are best effort */ }
     }
-    // Telegram usernames and numbers can also name themselves: ask the item directly.
+    // Telegram usernames, numbers and gifts can also name themselves: ask the item directly.
     for (const a of want.filter((x) => !nameCache.has(x.toRawString())).slice(0, 10)) {
         try {
             const r = await client.runMethod(a, 'get_telemint_token_name');
-            const t = r.stack.readString().trim();
-            if (t) nameCache.set(a.toRawString(), /^\d{4,20}$/.test(t) ? '+' + t : '@' + t);
+            const label = telemintLabel(r.stack.readString());
+            if (label) nameCache.set(a.toRawString(), label);
         } catch { /* not a Telegram item */ }
     }
     const out = new Map<string, string>();
@@ -336,22 +336,31 @@ export function txNftTo(nft: Address, owner: Address, to: Address, kind: 'sale' 
     };
 }
 
-/** Telegram's username/number NFTs (Telemint) refuse any transfer that would leave
- *  the item holding less than 1 GRAM (error 206, "not enough funds"). Items minted
- *  with less, or worn down by storage fees, need a top-up sent with the transfer;
- *  it stays inside the NFT and moves with it to the next owner. Detected by the
- *  Telemint-only getter, capped at 1 GRAM, and shown on the confirmation screen. */
-export const TELEMINT_MIN_BALANCE = toNano('1');
+/** Telegram's username/number NFTs refuse any transfer that would leave the item holding
+ *  less than 1 GRAM (error 206, "not enough funds"). Items minted with less, or worn down
+ *  by storage fees, need a top-up sent with the transfer; it stays inside the NFT and
+ *  moves with it to the next owner. Only for the Telegram Usernames and Anonymous Numbers
+ *  collections: gifts answer the same name getter but have no such rule (see
+ *  telegramItems.ts). Capped at 1 GRAM and shown on the confirmation screen. */
+export { TELEMINT_MIN_BALANCE };
 export async function telemintTopUp(nft: Address): Promise<bigint> {
-    try {
-        await client.runMethod(nft, 'get_telemint_token_name');
-    } catch {
-        return 0n;   // not a Telemint item: standard NFTs need no top-up
+    const info = await nftData(nft);
+    let nameItem: boolean;
+    if (info) {
+        nameItem = isUsernameOrNumberCollection(info.collection);   // gifts and other NFTs: no top-up
+    } else {
+        // Could not read the item's collection: fall back to its own Telegram name, so a
+        // username or number is still topped up (its deposit would bounce otherwise).
+        try {
+            const r = await client.runMethod(nft, 'get_telemint_token_name');
+            const label = telemintLabel(r.stack.readString());
+            nameItem = !!label && (label.startsWith('@') || label.startsWith('+'));
+        } catch {
+            return 0n;   // not a Telegram item
+        }
     }
-    const bal = await client.getBalance(nft);
-    if (bal >= TELEMINT_MIN_BALANCE + toNano('0.01')) return 0n;
-    const need = TELEMINT_MIN_BALANCE - bal + toNano('0.02');   // margin for fees between now and delivery
-    return need > TELEMINT_MIN_BALANCE ? TELEMINT_MIN_BALANCE : need;
+    if (!nameItem) return 0n;
+    return telemintTopUpFor(true, await client.getBalance(nft));
 }
 
 /** txNftTo plus any Telemint top-up the item needs. Use this for every deposit. */
@@ -519,8 +528,7 @@ export async function isDeployed(a: Address): Promise<boolean> {
 
 /** "@name" or "+888…" typed by a person -> the Telegram item's address (Telemint: index = sha256(name)).
  *  Returns null if the text is not a username/number, or the item was never minted. Mainnet collections only. */
-export const TG_USERNAMES = 'EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi';
-export const TG_NUMBERS = 'EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N';
+export { TG_USERNAMES, TG_NUMBERS };
 export function telegramNameKind(text: string): { token: string; collection: string; label: string } | null {
     const t = text.trim();
     const num = t.replace(/[\s-]/g, '').match(/^\+?(888\d{4,16})$/);

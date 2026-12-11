@@ -100,7 +100,7 @@ export async function resolveItem(reads: ChainReads, nftInput: string, opts: { r
     if (!info || !info.collection) throw new ChainCheckError('Could not find this item on the blockchain');
     const collection = info.collection;
     if (!opts.collections.some((c) => c.equals(collection))) {
-        throw new ChainCheckError('Chat is only for Telegram usernames and numbers');
+        throw new ChainCheckError('Chat is only for items Twinseal supports');
     }
     // Anyone can deploy an item that claims a collection; the collection must confirm it.
     const confirmed = await reads.nftAddressByIndex(collection, info.index);

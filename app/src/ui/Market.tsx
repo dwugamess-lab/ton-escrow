@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
-import { EXPLORER, GAS, knownCollectionName } from '../config';
+import { EXPLORER, GAS, HAS_GIFTS, knownCollectionKind, knownCollectionName } from '../config';
 import { Verification, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
 import { Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
 
-type Cat = 'all' | 'user' | 'num';
+type Cat = 'all' | 'user' | 'num' | 'gift';
 type Sort = 'new' | 'low' | 'high' | 'name';
 
 /** Verification of each live listing (fails closed: unverified = no Buy button). */
@@ -31,8 +31,8 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
     const [sort, setSort] = useState<Sort>('new');
     const [q, setQ] = useState('');
     const catOf = (i: Item): Cat => {
-        const n = i.st.kind === 'sale' ? knownCollectionName(i.st.s.cfg.collection) ?? '' : '';
-        return /Username/i.test(n) ? 'user' : /Number/i.test(n) ? 'num' : 'all';
+        const k = i.st.kind === 'sale' ? knownCollectionKind(i.st.s.cfg.collection) : null;
+        return k === 'username' ? 'user' : k === 'number' ? 'num' : k === 'gift' ? 'gift' : 'all';
     };
     const shown = useMemo(() => {
         const needle = q.trim().toLowerCase().replace(/^[@+]/, '');
@@ -56,12 +56,13 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
         <div className="stack">
             <RecordStrip rec={rec} onOpen={onRecord} />
             <label className="search big"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-                <input aria-label="Search listings" type="search" enterKeyHint="search" placeholder="Search @name, +888 or address" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} /></label>
+                <input aria-label="Search listings" type="search" enterKeyHint="search" placeholder={HAS_GIFTS ? 'Search @name, +888, gift or address' : 'Search @name, +888 or address'} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} /></label>
             <div className="row">
                 <div className="chips">
                     <button className={'chip' + (cat === 'all' ? ' on' : '')} onClick={() => setCat('all')}>All {count('all')}</button>
                     {count('user') > 0 && <button className={'chip' + (cat === 'user' ? ' on' : '')} onClick={() => setCat('user')}>Usernames {count('user')}</button>}
                     {count('num') > 0 && <button className={'chip' + (cat === 'num' ? ' on' : '')} onClick={() => setCat('num')}>Numbers {count('num')}</button>}
+                    {count('gift') > 0 && <button className={'chip' + (cat === 'gift' ? ' on' : '')} onClick={() => setCat('gift')}>Gifts {count('gift')}</button>}
                 </div>
                 <select className="sortsel" aria-label="Sort listings" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                     <option value="new">Newest</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="name">Name</option>
@@ -84,7 +85,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
                         {kind ? <>
                             <div className="small muted2">You can still make an offer. Your GRAM waits in its own escrow contract; the owner can accept, and you can withdraw any time before that.</div>
                             <button className="ghost" onClick={() => onOfferFor(q.trim())}>Make an offer on {label}</button>
-                        </> : <div className="small muted">Try a @username, a +888 number or an item address.</div>}
+                        </> : <div className="small muted">{HAS_GIFTS ? 'Try a @username, a +888 number, a gift name like "Swiss Watch #25486", or an item address.' : 'Try a @username, a +888 number or an item address.'}</div>}
                     </div>
                 );
             })()}
