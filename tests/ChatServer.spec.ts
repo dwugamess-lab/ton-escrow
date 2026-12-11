@@ -301,7 +301,7 @@ describe('chat server: who can open and read a chat', () => {
         const fakeItem = addItem('f1', seller.addr, 8n, COLLECTION, false); // claims the collection, collection disagrees
         expect((await call(BUYER, 'POST', '/api/chats', { item: fakeItem.toString() })).data.error).toMatch(/does not confirm/);
         const other = addItem('f2', seller.addr, 9n, OTHER_COLLECTION);
-        expect((await call(BUYER, 'POST', '/api/chats', { item: other.toString() })).data.error).toMatch(/usernames and numbers/);
+        expect((await call(BUYER, 'POST', '/api/chats', { item: other.toString() })).data.error).toMatch(/items Twinseal supports/);
         expect((await call(BUYER, 'POST', '/api/chats', { item: addr('f3').toString() })).data.error).toMatch(/Could not find/);
         expect((await call(BUYER, 'POST', '/api/chats', { item: 'nonsense' })).data.error).toMatch(/Not a valid/);
         expect((await call(SELLER, 'POST', '/api/chats', { item: item.toString() })).data.error).toMatch(/your own item/);

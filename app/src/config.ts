@@ -1,4 +1,5 @@
 import { Address } from '@ton/core';
+import { type ItemKind, TG_NUMBERS, TG_USERNAMES } from './telegramItems';
 
 export const NETWORK = (import.meta.env.VITE_NETWORK ?? 'testnet') as 'testnet' | 'mainnet';
 export const REGISTRY = import.meta.env.VITE_REGISTRY ? Address.parse(import.meta.env.VITE_REGISTRY) : null;
@@ -32,21 +33,40 @@ export const EXPLORER = NETWORK === 'mainnet' ? 'https://tonviewer.com' : 'https
 const KNOWN_COLLECTIONS: Record<'mainnet' | 'testnet', Record<string, string>> = {
     mainnet: {
         // verify on tonviewer before launch
-        'EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi': 'Telegram Usernames',
-        'EQAOQdwdw8kGftJCSFgOErM1mBjYPe4DBPq8-AhF6vr9si5N': 'Anonymous Telegram Numbers',
+        [TG_USERNAMES]: 'Telegram Usernames',
+        [TG_NUMBERS]: 'Anonymous Telegram Numbers',
     },
+    testnet: {},
+};
+// Telegram gift collections (one per gift type). Same policy, plus each address must be
+// checked on-chain before it is added: deployed by Telegram's gift deployer, known item
+// code, no royalty, no editor. The evidence for each one is in docs/GIFT_COLLECTIONS.md.
+// Never add a gift by its name or picture alone: anyone can copy those.
+const GIFT_COLLECTIONS: Record<'mainnet' | 'testnet', Record<string, string>> = {
+    mainnet: {},
     testnet: {},
 };
 const extraCollections: Record<string, string> = (() => {
     try { return JSON.parse((import.meta.env.VITE_KNOWN_COLLECTIONS as string | undefined) || '{}'); } catch { return {}; }
 })();
-const vetted: { address: Address; name: string }[] = Object.entries({ ...KNOWN_COLLECTIONS[NETWORK], ...extraCollections })
-    .flatMap(([a, name]) => { try { return [{ address: Address.parse(a), name }]; } catch { return []; } });
+const vetted: { address: Address; name: string; kind: ItemKind }[] = [
+    ...Object.entries(KNOWN_COLLECTIONS[NETWORK]).map(([a, name]) => ({ a, name, kind: (a === TG_USERNAMES ? 'username' : a === TG_NUMBERS ? 'number' : 'other') as ItemKind })),
+    ...Object.entries(GIFT_COLLECTIONS[NETWORK]).map(([a, name]) => ({ a, name, kind: 'gift' as ItemKind })),
+    ...Object.entries(extraCollections).map(([a, name]) => ({ a, name, kind: 'other' as ItemKind })),
+].flatMap(({ a, name, kind }) => { try { return [{ address: Address.parse(a), name, kind }]; } catch { return []; } });
 
 /** Name of a vetted collection, or null. Compared with Address.equals, so the address format does not matter. */
 export function knownCollectionName(collection: Address): string | null {
     return vetted.find((c) => c.address.equals(collection))?.name ?? null;
 }
+
+/** What kind of item a vetted collection holds, or null if it is not vetted. */
+export function knownCollectionKind(collection: Address): ItemKind | null {
+    return vetted.find((c) => c.address.equals(collection))?.kind ?? null;
+}
+
+/** True when at least one gift collection is vetted on this network (wording and filters). */
+export const HAS_GIFTS = vetted.some((c) => c.kind === 'gift');
 
 // Amounts attached to each action (TON). Contracts refund what is not used.
 export const GAS = {
