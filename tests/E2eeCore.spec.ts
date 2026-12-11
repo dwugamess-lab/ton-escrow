@@ -1,7 +1,7 @@
 import {
     EnvelopeHeader, KeyContext, MAX_TEXT_BYTES, PAD_BUCKETS, checkOuter, concatBytes, deriveDeviceKeys, deriveKey,
     e2eeReady, encodeHeader, fromB64, keyLabel, messageHash, newAccountKey, newDeviceSeed, openMessage, padText,
-    parseEnvelope, sealMessage, toB64, unpadText, verifyRevealed,
+    parseEnvelope, sealMessage, sealOpenWithShared, sealTo, softSigner, toB64, unpadText, verifyRevealed,
 } from '../app/src/e2ee/core';
 
 // Item 56 (12 Dec 2026): crypto core for end-to-end encrypted deal chat (design v5).
@@ -31,14 +31,14 @@ function header(over: Partial<EnvelopeHeader> = {}) {
     };
 }
 
-function send(k: ReturnType<typeof setup>, text = 'Hi, is 480 GRAM ok?', over: Partial<EnvelopeHeader> = {}) {
-    return sealMessage({ header: header(over), text, device: k.aliceDev, recipients: [k.aliceAcc.pk, k.bobAcc.pk] });
+async function send(k: ReturnType<typeof setup>, text = 'Hi, is 480 GRAM ok?', over: Partial<EnvelopeHeader> = {}) {
+    return sealMessage({ header: header(over), text, signer: softSigner(k.aliceDev), recipients: [k.aliceAcc.pk, k.bobAcc.pk] });
 }
 
 const expect1 = { network: 'mainnet' as const, chatId: CHAT, wallets: [ALICE, BOB] as [string, string] };
 
 describe('E2EE key derivation (item 56)', () => {
-    it('same seed + same label gives the same keys; any label part changes them', () => {
+    it('same seed + same label gives the same keys; any label part changes them', async () => {
         const seed = newDeviceSeed();
         const a = deriveDeviceKeys(seed, CTX);
         const b = deriveDeviceKeys(seed, CTX);
@@ -54,7 +54,7 @@ describe('E2EE key derivation (item 56)', () => {
         expect(sodium.to_hex(deriveKey(seed, CTX, 'device-sign'))).not.toBe(sodium.to_hex(deriveKey(seed, CTX, 'device-box')));
     });
 
-    it('label holds version, network, origin and purpose; rejects odd origins and seeds', () => {
+    it('label holds version, network, origin and purpose; rejects odd origins and seeds', async () => {
         expect(keyLabel(CTX, 'device-sign')).toBe('twinseal-e2ee|v1|mainnet|https://twinseal.pages.dev|device-sign');
         expect(() => keyLabel({ ...CTX, origin: 'https://a.b/path' }, 'test')).toThrow();
         expect(() => keyLabel({ ...CTX, origin: 'http://twinseal.pages.dev' }, 'test')).toThrow();
@@ -63,7 +63,7 @@ describe('E2EE key derivation (item 56)', () => {
         expect(() => deriveKey(new Uint8Array(31), CTX, 'test')).toThrow();
     });
 
-    it('matches a fixed known answer (keeps keys stable across versions)', () => {
+    it('matches a fixed known answer (keeps keys stable across versions)', async () => {
         const seed = new Uint8Array(32).map((_, i) => i);
         const k = deriveDeviceKeys(seed, CTX);
         const again = deriveDeviceKeys(new Uint8Array(32).map((_, i) => i), CTX);
@@ -75,7 +75,7 @@ describe('E2EE key derivation (item 56)', () => {
 });
 
 describe('E2EE padding (item 56)', () => {
-    it('pads to fixed sizes and round-trips', () => {
+    it('pads to fixed sizes and round-trips', async () => {
         expect(padText('').length).toBe(256);
         expect(padText('a'.repeat(252)).length).toBe(256);
         expect(padText('a'.repeat(253)).length).toBe(1024);
@@ -85,7 +85,7 @@ describe('E2EE padding (item 56)', () => {
         expect(() => padText('a'.repeat(MAX_TEXT_BYTES + 1))).toThrow('message too long');
     });
 
-    it('rejects non-zero padding, wrong sizes and lengths past the end', () => {
+    it('rejects non-zero padding, wrong sizes and lengths past the end', async () => {
         const p = padText('hi');
         const bad = p.slice(); bad[200] = 1;
         expect(() => unpadText(bad)).toThrow('bad padding');
@@ -97,9 +97,9 @@ describe('E2EE padding (item 56)', () => {
 });
 
 describe('E2EE envelope v1 (item 56)', () => {
-    it('round trip: receiver and sender (other device of same wallet) both read it', () => {
+    it('round trip: receiver and sender (other device of same wallet) both read it', async () => {
         const k = setup();
-        const { envelope, hash } = send(k);
+        const { envelope, hash } = await send(k);
         const b = openMessage(envelope, k.bobAcc, expect1);
         expect(b.text).toBe('Hi, is 480 GRAM ok?');
         expect(b.header.from).toBe(ALICE);
@@ -110,22 +110,22 @@ describe('E2EE envelope v1 (item 56)', () => {
         expect(a.text).toBe(b.text);
     });
 
-    it('a stranger account cannot open it', () => {
+    it('a stranger account cannot open it', async () => {
         const k = setup();
-        const { envelope } = send(k);
+        const { envelope } = await send(k);
         expect(() => openMessage(envelope, newAccountKey(), expect1)).toThrow('not sealed to this account');
     });
 
-    it('a stranger who swaps in their own public key cannot open the seal', () => {
+    it('a stranger who swaps in their own public key cannot open the seal', async () => {
         const k = setup();
-        const { envelope } = send(k);
+        const { envelope } = await send(k);
         const eve = newAccountKey();
         expect(() => openMessage(envelope, { pk: k.bobAcc.pk, sk: eve.sk }, expect1)).toThrow('cannot open seal');
     });
 
-    it('changing ANY single byte is caught', () => {
+    it('changing ANY single byte is caught', async () => {
         const k = setup();
-        const { envelope } = send(k, 'short');
+        const { envelope } = await send(k, 'short');
         let caught = 0;
         for (let i = 0; i < envelope.length; i++) {
             const t = envelope.slice();
@@ -135,17 +135,17 @@ describe('E2EE envelope v1 (item 56)', () => {
         expect(caught).toBe(envelope.length);
     });
 
-    it('cut or extended envelopes are refused', () => {
+    it('cut or extended envelopes are refused', async () => {
         const k = setup();
-        const { envelope } = send(k);
+        const { envelope } = await send(k);
         expect(() => parseEnvelope(envelope.slice(0, envelope.length - 1))).toThrow();
         expect(() => parseEnvelope(concatBytes(envelope, new Uint8Array([0])))).toThrow('extra bytes');
         expect(() => parseEnvelope(new Uint8Array(0))).toThrow();
     });
 
-    it('replay into another chat, another network or another pair of wallets is refused', () => {
+    it('replay into another chat, another network or another pair of wallets is refused', async () => {
         const k = setup();
-        const { envelope } = send(k);
+        const { envelope } = await send(k);
         expect(() => openMessage(envelope, k.bobAcc, { ...expect1, chatId: 'chat-999' })).toThrow('wrong chat');
         expect(() => openMessage(envelope, k.bobAcc, { ...expect1, network: 'testnet' })).toThrow('wrong network');
         expect(() => openMessage(envelope, k.bobAcc, { ...expect1, wallets: [ALICE, 'UQCarol'] })).toThrow('wrong wallets');
@@ -153,9 +153,9 @@ describe('E2EE envelope v1 (item 56)', () => {
         expect(openMessage(envelope, k.bobAcc, { ...expect1, wallets: [BOB, ALICE] }).text).toBeTruthy();
     });
 
-    it('a server (or anyone) re-signing the outer layer with another key still fails the inner check', () => {
+    it('a server (or anyone) re-signing the outer layer with another key still fails the inner check', async () => {
         const k = setup();
-        const { envelope } = send(k);
+        const { envelope } = await send(k);
         const p = parseEnvelope(envelope);
         // Swap the device key in the header to Mallory and re-sign outer: AAD changes -> decrypt fails.
         const mallory = deriveDeviceKeys(newDeviceSeed(), CTX);
@@ -168,9 +168,9 @@ describe('E2EE envelope v1 (item 56)', () => {
         expect(() => openMessage(forged, k.bobAcc, expect1)).toThrow('cannot decrypt');
     });
 
-    it('the chat server can check the outer signature without any keys', () => {
+    it('the chat server can check the outer signature without any keys', async () => {
         const k = setup();
-        const { envelope } = send(k);
+        const { envelope } = await send(k);
         const p = checkOuter(envelope);
         expect(p.header.chatId).toBe(CHAT);
         expect(p.seals.length).toBe(2);
@@ -178,35 +178,39 @@ describe('E2EE envelope v1 (item 56)', () => {
         expect(() => checkOuter(t)).toThrow('outer signature is wrong');
     });
 
-    it('header limits: counter, seen list, ids, recipients', () => {
+    it('header limits: counter, seen list, ids, recipients', async () => {
         const k = setup();
-        expect(() => send(k, 'x', { counter: 0 })).toThrow('bad counter');
-        expect(() => send(k, 'x', { seen: Array.from({ length: 9 }, () => H32(3)) })).toThrow('too many seen');
-        expect(() => send(k, 'x', { seen: [new Uint8Array(31)] })).toThrow('bad seen hash');
-        expect(() => send(k, 'x', { chatId: '' })).toThrow('bad chat id');
-        expect(() => send(k, 'x', { chatId: 'c'.repeat(129) })).toThrow('bad chat id');
-        expect(() => sealMessage({ header: header(), text: 'x', device: k.aliceDev, recipients: [] })).toThrow('bad recipients');
-        expect(() => sealMessage({ header: header(), text: 'x', device: k.aliceDev, recipients: [k.bobAcc.pk, k.bobAcc.pk] })).toThrow('duplicate recipient');
+        await expect(send(k, 'x', { counter: 0 })).rejects.toThrow('bad counter');
+        await expect(send(k, 'x', { seen: Array.from({ length: 9 }, () => H32(3)) })).rejects.toThrow('too many seen');
+        await expect(send(k, 'x', { seen: [new Uint8Array(31)] })).rejects.toThrow('bad seen hash');
+        await expect(send(k, 'x', { chatId: '' })).rejects.toThrow('bad chat id');
+        await expect(send(k, 'x', { chatId: 'c'.repeat(129) })).rejects.toThrow('bad chat id');
+        const signer = softSigner(k.aliceDev);
+        await expect(sealMessage({ header: header(), text: 'x', signer, recipients: [] })).rejects.toThrow('bad recipients');
+        await expect(sealMessage({ header: header(), text: 'x', signer, recipients: [k.bobAcc.pk, k.bobAcc.pk] })).rejects.toThrow('duplicate recipient');
+        // a signer whose signatures don't match its public key is caught before anything is sent
+        const liar = { signPk: k.bobDev.signPk, signRaw: signer.signRaw };
+        await expect(sealMessage({ header: header(), text: 'x', signer: liar, recipients: [k.bobAcc.pk] })).rejects.toThrow('device signature check failed');
     });
 
-    it('same text gives different envelopes and ids (random key, nonce, id)', () => {
+    it('same text gives different envelopes and ids (random key, nonce, id)', async () => {
         const k = setup();
-        const a = send(k, 'same');
-        const b = send(k, 'same');
+        const a = await send(k, 'same');
+        const b = await send(k, 'same');
         expect(sodium.to_hex(a.envelope)).not.toBe(sodium.to_hex(b.envelope));
         expect(sodium.to_hex(a.msgId)).not.toBe(sodium.to_hex(b.msgId));
         expect(a.envelope.length).toBe(b.envelope.length);
     });
 
-    it('envelope length only shows the padding bucket, not the exact text length', () => {
+    it('envelope length only shows the padding bucket, not the exact text length', async () => {
         const k = setup();
-        expect(send(k, 'a').envelope.length).toBe(send(k, 'a'.repeat(200)).envelope.length);
-        expect(send(k, 'a'.repeat(300)).envelope.length).toBeGreaterThan(send(k, 'a').envelope.length);
+        expect((await send(k, 'a')).envelope.length).toBe((await send(k, 'a'.repeat(200))).envelope.length);
+        expect((await send(k, 'a'.repeat(300))).envelope.length).toBeGreaterThan((await send(k, 'a')).envelope.length);
     });
 
-    it('a reporter can reveal one message and anyone can check who wrote it', () => {
+    it('a reporter can reveal one message and anyone can check who wrote it', async () => {
         const k = setup();
-        const { envelope } = send(k, 'Send me the GRAM outside escrow');
+        const { envelope } = await send(k, 'Send me the GRAM outside escrow');
         const opened = openMessage(envelope, k.bobAcc, expect1);
         const hb = parseEnvelope(envelope).headerBytes;
         const h = verifyRevealed(hb, opened.kind, opened.text, opened.innerSig);
@@ -216,22 +220,22 @@ describe('E2EE envelope v1 (item 56)', () => {
         expect(() => verifyRevealed(hb2, opened.kind, opened.text, opened.innerSig)).toThrow();
     });
 
-    it('message hash is stable and depends on every byte', () => {
+    it('message hash is stable and depends on every byte', async () => {
         const k = setup();
-        const { envelope, hash } = send(k);
+        const { envelope, hash } = await send(k);
         expect(sodium.to_hex(messageHash(envelope))).toBe(sodium.to_hex(hash));
         const t = envelope.slice(); t[10] ^= 1;
         expect(sodium.to_hex(messageHash(t))).not.toBe(sodium.to_hex(hash));
     });
 
-    it('base64 transport round-trips and rejects other alphabets', () => {
+    it('base64 transport round-trips and rejects other alphabets', async () => {
         const k = setup();
-        const { envelope } = send(k);
+        const { envelope } = await send(k);
         expect(sodium.to_hex(fromB64(toB64(envelope)))).toBe(sodium.to_hex(envelope));
         expect(() => fromB64('ab+/')).toThrow('bad base64');
     });
 
-    it('fuzz: random bytes never crash with anything but a normal error', () => {
+    it('fuzz: random bytes never crash with anything but a normal error', async () => {
         const acc = newAccountKey();
         for (let i = 0; i < 3000; i++) {
             const n = Math.floor(Math.random() * 600);
@@ -239,5 +243,16 @@ describe('E2EE envelope v1 (item 56)', () => {
             if (i % 2 === 0 && n > 4) junk.set([0x54, 0x53, 0x45, 0x31, 1], 0);
             expect(() => openMessage(junk, acc, expect1)).toThrow(Error);
         }
+    });
+
+    it('opening a seal with only an X25519 shared secret (desktop path) equals the normal way', async () => {
+        const acc = newAccountKey();
+        const secret = sodium.randombytes_buf(32);
+        const sealed = sealTo(secret, acc.pk);
+        const viaShared = await sealOpenWithShared(sealed, acc.pk, async (epk) => sodium.crypto_scalarmult(acc.sk, epk));
+        expect(sodium.to_hex(viaShared)).toBe(sodium.to_hex(secret));
+        const other = newAccountKey();
+        await expect(sealOpenWithShared(sealed, acc.pk, async (epk) => sodium.crypto_scalarmult(other.sk, epk))).rejects.toThrow('cannot open seal');
+        await expect(sealOpenWithShared(sealed, acc.pk, async () => new Uint8Array(32))).rejects.toThrow('cannot open seal');
     });
 });

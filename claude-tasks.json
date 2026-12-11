@@ -410,7 +410,8 @@
       "id": 57,
       "task": "E2EE chat, device keys on the device: 32-byte seed in Telegram SecureStorage on phones; on Telegram Desktop/Web a self-test of non-extractable WebCrypto Ed25519 + X25519 in IndexedDB, failing closed to \"Use Twinseal on your phone for chat\" (desktop default = owner decision 2 in docs/E2EE_CHAT_DESIGN.md). Nothing secret readable in DeviceStorage or localStorage. Storage wipe = device lost",
       "test": "Tests (mocked Telegram APIs) cover: phone path, desktop self-test pass and fail, wiped storage detected; npm test passes; app build passes",
-      "done": false
+      "done": true,
+      "note": "12 Dec 2026: app/src/e2ee/keystore.ts. Phones: 32-byte seed in Telegram SecureStorage (key e2ee_seed_<network>, read back after writing), Bot API 9.0 required (else 'Update Telegram'), Telegram restore asks first. Desktop/Web, or a phone whose SecureStorage refuses: self-test of non-extractable WebCrypto Ed25519 + X25519 + AES-GCM vault in IndexedDB (export must fail, IndexedDB round trip, results must match libsodium), else 'Use Twinseal on your phone for chat'. DeviceStorage/localStorage hold only a public marker; marker without its secret = 'wiped' (device lost), never silently replaced (startNewDevice after the person agrees). core.ts: async Signer (sealMessage now async), sealOpenWithShared for WebCrypto X25519. tests/E2eeKeystore.spec.ts: 15 tests with mocked Telegram storage + Node WebCrypto. Not wired into screens yet (item 60/61)."
     },
     {
       "id": 58,

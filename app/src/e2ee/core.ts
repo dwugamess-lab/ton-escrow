@@ -64,7 +64,7 @@ export const KIND_TEXT = 1;
 export type Network = 'mainnet' | 'testnet';
 const NETWORK_BYTE: Record<Network, number> = { mainnet: 1, testnet: 2 };
 
-export type KeyPurpose = 'device-sign' | 'device-box' | 'backup' | 'test';
+export type KeyPurpose = 'device-sign' | 'device-box' | 'vault' | 'backup' | 'test';
 
 export type KeyContext = {
     network: Network;
@@ -185,6 +185,60 @@ export function deriveDeviceKeys(seed: Uint8Array, ctx: KeyContext): DeviceKeys 
     return { signPk: sign.publicKey, signSk: sign.privateKey, boxPk: box.publicKey, boxSk: box.privateKey };
 }
 
+/**
+ * Something that signs with a device's Ed25519 key. On phones it holds the key bytes (from the seed
+ * in Telegram SecureStorage); on desktop it is a non-extractable WebCrypto key (item 57), so the
+ * signature step is async.
+ */
+export type Signer = {
+    signPk: Uint8Array;
+    signRaw(msg: Uint8Array): Promise<Uint8Array>;
+};
+
+/** A Signer backed by key bytes in memory (phones, tests). */
+export function softSigner(device: Pick<DeviceKeys, 'signPk' | 'signSk'>): Signer {
+    return {
+        signPk: device.signPk,
+        signRaw: async (msg) => so().crypto_sign_detached(msg, device.signSk),
+    };
+}
+
+export async function signWith(signer: Signer, label: string, msg: Uint8Array): Promise<Uint8Array> {
+    const sig = await signer.signRaw(concatBytes(str(label, 'label'), msg));
+    if (!verifyLabelled(label, msg, sig, signer.signPk)) throw new Error('device signature check failed');
+    return sig;
+}
+
+/**
+ * Open a crypto_box_seal box when the X25519 secret key is not available as bytes (desktop,
+ * non-extractable WebCrypto key): the caller gives the raw X25519 shared secret with the box's
+ * one-time public key. Same result as crypto_box_seal_open.
+ */
+export async function sealOpenWithShared(
+    sealed: Uint8Array, recipientPk: Uint8Array, x25519: (peerPk: Uint8Array) => Promise<Uint8Array>,
+): Promise<Uint8Array> {
+    const s = so();
+    if (sealed.length < 48 || recipientPk.length !== 32) throw new Error('cannot open seal');
+    const epk = sealed.subarray(0, 32);
+    const shared = await x25519(epk.slice());
+    if (shared.length !== 32 || s.is_zero(shared)) throw new Error('cannot open seal');
+    const k = s.crypto_core_hsalsa20(new Uint8Array(16), shared, null);
+    s.memzero(shared);
+    const nonce = s.crypto_generichash(24, concatBytes(epk, recipientPk), null);
+    try {
+        return s.crypto_box_open_easy_afternm(sealed.subarray(32), nonce, k);
+    } catch {
+        throw new Error('cannot open seal');
+    } finally {
+        s.memzero(k);
+    }
+}
+
+export function sealTo(msg: Uint8Array, pk: Uint8Array): Uint8Array {
+    checkLen(pk, 32, 'public key');
+    return so().crypto_box_seal(msg, pk);
+}
+
 export type AccountKey = { pk: Uint8Array; sk: Uint8Array };
 
 /** A fresh random account key (X25519). Shared to a wallet's own devices by later items. */
@@ -255,7 +309,7 @@ export type SealedFor = { accountPk: Uint8Array };
 export type SealInput = {
     header: Omit<EnvelopeHeader, 'msgId' | 'senderDevice'> & { msgId?: Uint8Array };
     text: string;
-    device: DeviceKeys;
+    signer: Signer;
     /** Account public keys to seal the content key to (sender's own + receiver's). */
     recipients: Uint8Array[];
 };
@@ -320,9 +374,9 @@ const LABEL_OUTER = 'twinseal-e2ee/v1/outer';
 const LABEL_MSG = 'twinseal-e2ee/v1/message';
 
 /** Build a locked message. Returns the envelope bytes and its message hash. */
-export function sealMessage(input: SealInput): { envelope: Uint8Array; hash: Uint8Array; msgId: Uint8Array } {
+export async function sealMessage(input: SealInput): Promise<{ envelope: Uint8Array; hash: Uint8Array; msgId: Uint8Array }> {
     const s = so();
-    const { device, recipients, text } = input;
+    const { signer, recipients, text } = input;
     if (recipients.length < 1 || recipients.length > MAX_SEALS) throw new Error('bad recipients');
     const seenPks = new Set<string>();
     for (const pk of recipients) {
@@ -332,12 +386,12 @@ export function sealMessage(input: SealInput): { envelope: Uint8Array; hash: Uin
         seenPks.add(k);
     }
     const msgId = input.header.msgId ?? s.randombytes_buf(16);
-    const header: EnvelopeHeader = { ...input.header, msgId, senderDevice: device.signPk };
+    const header: EnvelopeHeader = { ...input.header, msgId, senderDevice: signer.signPk };
     const headerBytes = encodeHeader(header);
 
     const padded = padText(text);
     const kind = new Uint8Array([KIND_TEXT]);
-    const innerSig = signLabelled(LABEL_INNER, concatBytes(headerBytes, kind, padded), device.signSk);
+    const innerSig = await signWith(signer, LABEL_INNER, concatBytes(headerBytes, kind, padded));
     const inner = concatBytes(kind, innerSig, padded);
 
     const contentKey = s.crypto_aead_xchacha20poly1305_ietf_keygen();
@@ -350,7 +404,7 @@ export function sealMessage(input: SealInput): { envelope: Uint8Array; hash: Uin
     s.memzero(inner);
 
     const unsigned = concatBytes(aad, u32(body.length), body);
-    const outerSig = signLabelled(LABEL_OUTER, unsigned, device.signSk);
+    const outerSig = await signWith(signer, LABEL_OUTER, unsigned);
     const envelope = concatBytes(unsigned, outerSig);
     return { envelope, hash: messageHash(envelope), msgId };
 }
