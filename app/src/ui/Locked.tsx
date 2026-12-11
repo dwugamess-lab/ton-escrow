@@ -51,7 +51,8 @@ const deviceName = () => {
     return 'This device';
 };
 
-export function useLocked(api: () => ChatClient, chat: ChatDetail | null, walletProof: (payload: string) => Promise<WalletProof>) {
+export function useLocked(api: () => ChatClient, chat: ChatDetail | null, walletProof: (payload: string) => Promise<WalletProof>,
+    sendTx?: (to: string, gram: string, payloadBoc: string) => Promise<void>) {
     const serverOn = E2EE_ON && !!chat && chat.lockedChat !== undefined && !!chat.me && !!chat.otherRaw;
     const [state, setState] = useState<LockedPhase>({ phase: serverOn ? 'loading' : 'off' });
     const [opened, setOpened] = useState<Map<number, ChatMessage>>(new Map());
@@ -259,8 +260,46 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         return out;
     }, []);
 
+    /** Lost or stolen device still in the log? List them, and remove one with the wallet (item 61). */
+    const listMyDevices = useCallback(async () => {
+        if (!chat?.me) return [];
+        const c = await import('../e2ee/client');
+        return c.activeDeviceList(api(), chat.me);
+    }, [chat?.me]);
+    const removeWithWallet = useCallback(async (target: string) => {
+        if (!chat?.me) return;
+        const c = await import('../e2ee/client');
+        await c.removeWithWallet(api(), chat.me, target, walletProof, sendTx ?? (async () => { throw new Error('Connect your wallet first'); }));
+        // A device waiting for its 24 hours was built on the old log: set this one up again (instant if none is left).
+        setState({ phase: 'setup', error: 'Device removed. Now tap "Turn on locked chat" again.' });
+    }, [chat?.me, walletProof, sendTx]);
+
     const reload = useCallback(() => start(false).catch((e) => setState({ phase: 'stopped', text: stopText(e) })), [start]);
-    return { state, active, send, show, reportItems, setup, restoreWithCode, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, reload, device: () => dev.current, me: chat?.me ?? '' };
+    return { state, active, send, show, reportItems, listMyDevices, removeWithWallet, setup, restoreWithCode, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, reload, device: () => dev.current, me: chat?.me ?? '' };
+}
+
+/** On the waiting card: a lost or stolen device can stop new devices, so the wallet can remove it (item 61). */
+function LostDevices({ v }: { v: LockedView }) {
+    const [list, setList] = useState<{ signPk: string; name: string; kind: 'phone' | 'desktop'; addedAt: number }[] | null>(null);
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    if (!list) return <div className="muted2">Lost your other device, or it was stolen? <button className="link" onClick={() => v.listMyDevices().then(setList).catch((e) => setError(chatErrorText(e)))}>Remove it with my wallet</button>{error && <div className="warnc">{error}</div>}</div>;
+    return (
+        <div className="lostdev">
+            <div className="muted2">Your wallet removes the device at once. When removal is switched on, your wallet also sends 0.01 GRAM plus a small network fee to Twinseal's removal address, which makes it stick.</div>
+            {list.length === 0 && <div className="muted2">No other devices are in your locked chat.</div>}
+            {list.map((d) => (
+                <div key={d.signPk} className="devrow">
+                    <div className="devmain"><b className="ellipsis">{d.name}</b><span className="small muted">{d.kind === 'desktop' ? 'Computer' : 'Phone'} · added {new Date(d.addedAt * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span></div>
+                    <button className="ghost small" disabled={!!busy} onClick={async () => {
+                        setBusy(d.signPk); setError('');
+                        try { await v.removeWithWallet(d.signPk); } catch (e) { setError(e instanceof Error && /closed|noproof|reject/i.test(e.message) ? 'The wallet did not approve. Nothing changed.' : chatErrorText(e)); } finally { setBusy(''); }
+                    }}>{busy === d.signPk ? 'Waiting for wallet…' : 'Remove'}</button>
+                </div>
+            ))}
+            {error && <div className="warnc">{error}</div>}
+        </div>
+    );
 }
 
 /** "Lost your phone? I have a backup code" (item 65): a small form on the setup card. */
@@ -303,6 +342,7 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
                             ? <> Ready in about {Math.max(1, Math.ceil((s.readyAt - Date.now() / 1000) / 3600))} hours.</>
                             : null}</div>
                     {s.readyAt <= Date.now() / 1000 && <div><button className="btn" onClick={v.finishPending}>Finish setting up</button></div>}
+                    <LostDevices v={v} />
                 </div>
             )}
             {s.phase === 'setup' && (

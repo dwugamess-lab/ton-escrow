@@ -433,9 +433,9 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const id = chat?.id ?? (target.kind === 'id' ? target.id : null);
     const [tc] = useTonConnectUI();
     const approve = useCallback((payload: string) => walletApproval(tc, payload, me), [tc, me]);
-    const locked = useLocked(chatApi, chat, approve);
-    const [devicesOpen, setDevicesOpen] = useState(false);
     const sendTx = useCallback((to: string, gram: string, payload: string) => walletSend(tc, me, to, gram, payload), [tc, me]);
+    const locked = useLocked(chatApi, chat, approve, sendTx);
+    const [devicesOpen, setDevicesOpen] = useState(false);
     const shown = useMemo(() => (chat ? locked.show(chat.messages) : []), [chat?.messages, locked.show]);
 
     // Open: by chat id (from the list or a link), or by item ("Message seller").

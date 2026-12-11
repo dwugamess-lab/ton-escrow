@@ -368,6 +368,10 @@ export async function checkLockedSend(env: KeysEnv, a: { envelope: unknown; chat
     if (!d || d.removed || d.expires <= a.at) throw fail('This device is not active for locked chat. Open Devices and set it up again.', 'locked-device');
     if (!theirs.state.account) throw fail('The other person has not set up locked chat yet', 'locked-waiting');
     if (!mine.state.account) throw fail('Set up locked chat on this device first', 'locked-device');
+    // A removed device could still open the current account key: wait for the new one (item 61).
+    if (mine.state.account.stale || theirs.state.account.stale) {
+        throw Object.assign(new Error('A device was removed, so a chat key is being renewed. Try again in a moment.'), { status: 409, code: 'locked-keys-changed' });
+    }
     const sealedTo = new Set(p.seals.map((x) => b64url(x.accountPk)));
     if (!sealedTo.has(theirs.state.account.pk) || !sealedTo.has(mine.state.account.pk)) {
         throw Object.assign(new Error('Security keys changed while sending. Check the new keys, then send again.'), { status: 409, code: 'locked-keys-changed' });

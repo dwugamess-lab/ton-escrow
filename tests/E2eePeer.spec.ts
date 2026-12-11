@@ -305,6 +305,23 @@ describe('devices: certificates, renewals and on-chain removal (item 61)', () =>
         await expect(replay(b4, new Map([[pk(d2.signPk), T0 + 1000]]))).rejects.toThrow(/removed on the blockchain/);
     });
 
+    it('a chat key that a removed device could still open is marked stale until a new one is made', async () => {
+        const d1 = dev(), d2 = dev();
+        const b = await new LogBuilder(w()).add(d1, 'wallet', T0);
+        await b.add(d2, d1, T0 + 60);
+        const acct = (at: number, devs: DeviceKeys[], gen: number) => b.push(canonical({ v: 1, net: 'mainnet', wallet: b.w.raw, seq: b.entries.length + 1, prev: b.head, type: 'account', time: at,
+            account: { gen, pk: pk(dev().boxPk), seals: devs.map((d) => ({ device: pk(d.signPk), box: pk(dev().boxPk).padEnd(107, 'A') })) } }), d1, at);
+        await acct(T0 + 120, [d1, d2], 1);
+        expect((await replay(b)).account!.stale).toBe(false);
+        // removed on-chain later: stale
+        expect((await replay(b, new Map([[pk(d2.signPk), T0 + 500]]))).account!.stale).toBe(true);
+        // removed in the log (by the wallet): stale, until the next account key
+        await b.remove(d2, 'wallet', T0 + 600);
+        expect((await replay(b)).account!.stale).toBe(true);
+        await acct(T0 + 700, [d1], 2);
+        expect((await replay(b)).account!.stale).toBe(false);
+    });
+
     it('the join code is 6 digits and the same on both screens, different for other keys', async () => {
         const d = dev();
         const card = { signPk: pk(d.signPk), boxPk: pk(d.boxPk) };

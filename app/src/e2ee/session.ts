@@ -146,7 +146,9 @@ export class LockedChat {
         await e2eeReady();
         const peer = await this.checkPeer();
         if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
-        if (!peer || !peer.state.account) {
+        // No keys yet, or their newest key can still be opened by a device they removed: the text waits on
+        // this phone (encrypted) until their new key is ready (item 61).
+        if (!peer || !peer.state.account || peer.state.account.stale) {
             const box = await this.outbox();
             box.push(text);
             await this.saveOutbox(box);
@@ -159,6 +161,7 @@ export class LockedChat {
     private async sealAndSend(text: string, peer: LogState): Promise<{ state: 'sent'; seq: number }> {
         const mine = await this.o.myLog();
         if (!mine.account) throw new PeerCheckError('Set up locked chat on this device first.', 'invalid');
+        if (mine.account.stale) throw new PeerCheckError('A device was removed, so your chat key is being renewed. Close and reopen this chat, then send again.', 'invalid');
         const myDev = mine.devices.get(b64url(this.o.device.signer.signPk));
         if (!myDev || myDev.removed || myDev.expires <= this.now()) throw new PeerCheckError('This device is not active for locked chat. Open Devices.', 'invalid');
         const counter = await this.nextCounter();
@@ -191,7 +194,7 @@ export class LockedChat {
         const box = await this.outbox();
         if (!box.length) return 0;
         const peer = await this.checkPeer();
-        if (!peer || !peer.state.account) return 0;
+        if (!peer || !peer.state.account || peer.state.account.stale) return 0;
         let sent = 0;
         while (box.length) {
             await this.sealAndSend(box[0], peer.state);

@@ -259,7 +259,9 @@ export type LogState = {
     seq: number;
     head: string;
     devices: Map<string, DeviceState>;
-    account: { gen: number; pk: string; seq: number } | null;
+    /** sealedTo: devices that can open this account key. stale: one of them was removed since (item 61):
+     *  nobody should seal new messages to it until a new account key is made. */
+    account: { gen: number; pk: string; seq: number; sealedTo?: string[]; stale?: boolean } | null;
 };
 
 export function emptyState(net: Net, wallet: string): LogState {
@@ -271,7 +273,7 @@ export function activeDevices(s: LogState, at: number): DeviceState[] {
 }
 
 function cloneState(s: LogState): LogState {
-    return { ...s, devices: new Map([...s.devices].map(([k, v]) => [k, { ...v, card: { ...v.card } }])), account: s.account ? { ...s.account } : null };
+    return { ...s, devices: new Map([...s.devices].map(([k, v]) => [k, { ...v, card: { ...v.card } }])), account: s.account ? { ...s.account, sealedTo: s.account.sealedTo ? [...s.account.sealedTo] : undefined } : null };
 }
 
 export type Approval =
@@ -341,6 +343,7 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
             const t = s.devices.get(e.target!);
             if (!t || t.removed) throw bad('device is not in this log');
             t.removed = true;
+            if (s.account?.sealedTo?.includes(e.target!)) s.account.stale = true;
             break;
         }
         case 'account': {
@@ -352,7 +355,7 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
             if (got.size !== a.seals.length || want.size !== got.size || [...want].some((k) => !got.has(k))) {
                 throw bad('the account key must be sealed to every active device, and only to them');
             }
-            s.account = { gen: a.gen, pk: a.pk, seq: e.seq };
+            s.account = { gen: a.gen, pk: a.pk, seq: e.seq, sealedTo: a.seals.map((x) => x.device), stale: false };
             break;
         }
     }
@@ -382,7 +385,11 @@ export async function replayLog(net: Net, wallet: string, entries: StoredEntry[]
         s = r.state;
     }
     // Removed on-chain = removed, whatever the log says.
-    if (revoked) for (const k of revoked.keys()) { const d = s.devices.get(k); if (d) d.removed = true; }
+    if (revoked) for (const k of revoked.keys()) {
+        const d = s.devices.get(k);
+        if (d) d.removed = true;
+        if (s.account?.sealedTo?.includes(k)) s.account.stale = true;
+    }
     return s;
 }
 

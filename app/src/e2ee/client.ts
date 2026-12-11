@@ -312,6 +312,30 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
     }
 }
 
+/**
+ * Lost every trusted device and a lost or stolen one is still in the log (it could keep stopping new
+ * devices)? The WALLET removes it: the on-chain transaction (when removal is switched on), then a
+ * wallet-approved remove step. Instant; a new account key follows as soon as one of your devices is active.
+ */
+export async function removeWithWallet(api: ChatClient, me: string, target: string,
+    walletProof: (payload: string) => Promise<WalletProof>, sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
+    if (REVOKE_ADDRESS) await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
+    const r = await api.keyLog(me);
+    const now = Math.floor(Date.now() / 1000);
+    const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'remove', time: now, target });
+    const { nonce } = await api.keyNonce();
+    const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
+    await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+}
+
+/** The devices in my log right now (for the "remove with wallet" list on the waiting card). */
+export async function activeDeviceList(api: ChatClient, me: string): Promise<{ signPk: string; name: string; kind: 'phone' | 'desktop'; addedAt: number }[]> {
+    const r = await api.keyLog(me);
+    if (!r.entries.length) return [];
+    const res = await checkPeerLog(peerEnv(), NETWORK, me, r.entries as StoredEntry[], null, Math.floor(Date.now() / 1000));
+    return activeDevices(res.state, Math.floor(Date.now() / 1000)).map((d) => ({ signPk: d.card.signPk, name: d.card.name, kind: d.card.kind, addedAt: d.addedAt }));
+}
+
 /** A ready locked-chat session for one chat on this device. */
 export async function openSession(api: ChatClient, chatId: string, me: string, peer: string, device: DeviceHandle): Promise<LockedChat> {
     const mine = await myCheckedLog(api, me, device);

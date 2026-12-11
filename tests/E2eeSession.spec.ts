@@ -15,7 +15,7 @@ import { ChainReads, NftInfo } from '../chat-server/src/chain';
 import {
     AccountKey, DeviceKeys, deriveDeviceKeys, e2eeReady, fromB64, newAccountKey, newDeviceSeed, parseEnvelope, softSigner, toB64,
 } from '../app/src/e2ee/core';
-import { CERT_SECONDS, GENESIS, b64url, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
+import { CERT_SECONDS, GENESIS, b64url, canonical, cancelSigMessage, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
 import { MAINNET_PROVIDERS, PeerEnv, noticeText } from '../app/src/e2ee/peer';
 import { DeviceStore, LockedChat, ServerLockedRow, Transport, accountKeysFor } from '../app/src/e2ee/session';
 import type { DeviceHandle } from '../app/src/e2ee/keystore';
@@ -594,5 +594,53 @@ describe('old messages from before end-to-end encryption (item 64)', () => {
             expect(await convertLegacy(env, now())).toBe(0);
             expect(spy).not.toHaveBeenCalled();
         } finally { spy.mockRestore(); }
+    });
+});
+
+describe('lost all devices and a thief keeps one (item 61 follow-up)', () => {
+    it('the wallet removes the stolen device at once; nobody seals to a key it can still open; the new device takes over', async () => {
+        const stolen = await alice.addDevice('A old phone');
+        const b1 = await bob.addDevice('B phone');
+        const sB = await bob.session(chatId, alice, b1);
+        expect((await sB.send('hello')).state).toBe('sent');
+        // Alice gets a new phone; the wallet adds it, but it must wait 24 h because the stolen phone is active
+        const fresh = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const l = await alice.log();
+        const add = canonical({ v: 1, net: 'mainnet', wallet: alice.w.raw, seq: l.seq + 1, prev: l.head, type: 'add', time: now(),
+            device: { signPk: pk(fresh.signPk), boxPk: pk(fresh.boxPk), kind: 'phone', name: 'A new phone' }, expires: now() + CERT_SECONDS });
+        const nonce = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        const w1 = await call(alice.tg, 'POST', '/api/keys', { entry: add, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(nonce, await entryHash(add, C))) } });
+        expect(w1.data.pending).toBe(true);
+        // the thief stops it...
+        const cancel = (dev: DeviceKeys, hash: string) => call(alice.tg, 'POST', '/api/keys/pending/cancel', { device: pk(dev.signPk), sig: pk(sodium.crypto_sign_detached(cancelSigMessage(hash), dev.signSk)) });
+        expect((await cancel(stolen, w1.data.hash)).status).toBe(200);
+        // ...so Alice removes the stolen phone with her wallet: instant
+        const l2 = await alice.log();
+        const rm = canonical({ v: 1, net: 'mainnet', wallet: alice.w.raw, seq: l2.seq + 1, prev: l2.head, type: 'remove', time: now(), target: pk(stolen.signPk) });
+        const n2 = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        const r = await call(alice.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(n2, await entryHash(rm, C))) } });
+        expect(r.status).toBe(200);
+        expect(r.data.pending).toBe(false);
+        // Alice's current chat key could still be opened by the stolen phone: it is marked stale
+        expect((await alice.state()).account!.stale).toBe(true);
+        // Bob's next message waits on his phone instead of going to that key; the server also refuses it
+        expect((await sB.send('are you there?')).state).toBe('waiting');
+        // the stolen phone can't stop anything any more
+        const add2 = canonical({ v: 1, net: 'mainnet', wallet: alice.w.raw, seq: l2.seq + 2, prev: (await alice.log()).head, type: 'add', time: now(),
+            device: { signPk: pk(fresh.signPk), boxPk: pk(fresh.boxPk), kind: 'phone', name: 'A new phone' }, expires: now() + CERT_SECONDS });
+        const n3 = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        const w2 = await call(alice.tg, 'POST', '/api/keys', { entry: add2, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(n3, await entryHash(add2, C))) } });
+        expect(w2.data.pending).toBe(false); // no active device left: no wait
+        alice.devices = [fresh];
+        await alice.rotate();
+        expect((await alice.state()).account!.stale).toBe(false);
+        expect(await sB.flushWaiting()).toBe(1);
+        // the new phone reads it; the stolen one can't open the new key
+        const sA = await alice.session(chatId, bob, fresh);
+        const got = await sA.receive(await alice.rows(chatId));
+        expect(got.messages.map((m) => m.text)).toContain('are you there?');
+        const thief = await accountKeysFor((await alice.log()).entries, softDevice(stolen, sodium));
+        const current = (await alice.state()).account!.pk;
+        expect(thief.some((k) => b64url(k.pk) === current)).toBe(false);
     });
 });
