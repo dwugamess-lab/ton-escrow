@@ -5,7 +5,9 @@
     --bg2: var(--tg-theme-secondary-bg-color, #1d2733);
     --card: var(--tg-theme-section-bg-color, #232e3c);
     --text: var(--tg-theme-text-color, #f0f3f6);
-    --muted: var(--tg-theme-hint-color, #8b9bab);
+    /* Telegram's own hint colour is often too faint to read (e.g. #999 on white is 2.5:1),
+       so it is blended 30% towards the text colour to reach at least 4.5:1. */
+    --muted: color-mix(in srgb, var(--tg-theme-hint-color, #8b9bab) 70%, var(--text));
     --muted2: #c4ced8;
     --accent: var(--tg-theme-button-color, #2f6ea5);
     --accent-text: var(--tg-theme-button-text-color, #ffffff);
@@ -18,12 +20,12 @@
     --goodbg: #1f3a2a;
     --bluebg: #1d3247;
 }
-@media (prefers-color-scheme: light) {
-    :root:not([data-theme='dark']) {
+/* Light colours follow Telegram's own theme (data-theme is set in theme.ts), not the
+   device's setting: Telegram can be dark on a device set to light, and the other way round. */
+:root[data-theme='light'] {
         --bg: var(--tg-theme-bg-color, #ffffff); --bg2: var(--tg-theme-secondary-bg-color, #f1f3f5); --card: var(--tg-theme-section-bg-color, #f4f6f8);
-        --text: var(--tg-theme-text-color, #111418); --muted: var(--tg-theme-hint-color, #5f6b78); --muted2: #3d4652; --link: var(--tg-theme-link-color, #1f6fb8);
+        --text: var(--tg-theme-text-color, #111418); --muted: color-mix(in srgb, var(--tg-theme-hint-color, #5f6b78) 70%, var(--text)); --muted2: #3d4652; --link: var(--tg-theme-link-color, #1f6fb8);
         --line: #dde3e9; --ok: #1d7a3a; --warn: #9a5b00; --warnbg: #fff4e0; --warntext: #5a3c08; --goodbg: #e6f5ea; --bluebg: #e4f0fb;
-    }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
@@ -214,7 +216,7 @@ header { justify-content: space-between; margin-bottom: 8px; }
 .stopcard { margin-top: 8px; border-radius: 16px; background: #3a1e22; border: 1px solid #b5484f; color: #f2d7d9; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
 .stoptitle { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 15px; color: #ffb3b8; }
 .stopcard .muted2 { color: #c4ced8; }
-@media (prefers-color-scheme: light) { .stopcard { background: #fdecee; border-color: #d9737a; color: #5a1a20; } .stoptitle { color: #a3242d; } .stopcard .muted2 { color: #5a3a3e; } }
+[data-theme='light'] .stopcard { background: #fdecee; border-color: #d9737a; color: #5a1a20; } [data-theme='light'] .stoptitle { color: #a3242d; } [data-theme='light'] .stopcard .muted2 { color: #5a3a3e; }
 .chainstatus { padding: 6px 2px 0; font-size: 12px; }
 .escrowbar .link { padding: 0; }
 

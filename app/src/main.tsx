@@ -6,10 +6,12 @@ import { TonConnectUIProvider } from '@tonconnect/ui-react';
 import { MANIFEST_URL } from './config';
 import App from './App';
 import './styles.css';
+import { applyTheme } from './theme';
 
 const tg = (window as any).Telegram?.WebApp;
 tg?.ready?.();
 tg?.expand?.();
+applyTheme();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
