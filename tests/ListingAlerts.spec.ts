@@ -13,6 +13,9 @@ import {
 } from '../chat-server/src/listings';
 import { telemintLabel as appLabel, TG_USERNAMES, TG_NUMBERS } from '../app/src/telegramItems';
 import { Sale, SaleState } from '../build/Marketplace/Marketplace_Sale';
+import { Offer, OfferState } from '../build/Marketplace/Marketplace_Offer';
+import { Deal, DealState } from '../build/Marketplace/Marketplace_Deal';
+import { recapText, RECAP_STOP, offerCodeHash } from '../chat-server/src/sales';
 import { cleanMaxPrice, itemFromStart } from '../app/src/chatCore';
 
 function d1(db: DatabaseSync): D1 {
@@ -55,6 +58,9 @@ const nfts = new Map<string, NftInfo>();
 const confirmed = new Set<string>();
 const sales = new Map<string, SaleState>();
 const names = new Map<string, string>();
+const offers = new Map<string, OfferState>();
+const deals = new Map<string, DealState>();
+let history: Deploy[] = []; // older registry transactions, for the sales recap's look back
 let deploys: Deploy[] = [];
 let lt = 1000n;
 const reads: string[] = [];
@@ -67,7 +73,14 @@ const fakeReads: ChainReads & ListingReads = {
     },
     codeHash: async () => { reads.push('code'); return null; },
     saleState: async (a) => { reads.push('sale'); return sales.get(a.toRawString()) ?? null; },
-    dealState: async () => { reads.push('deal'); return null; },
+    dealState: async (a) => { reads.push('deal'); return deals.get(a.toRawString()) ?? null; },
+    offerState: async (a) => { reads.push('offer'); return offers.get(a.toRawString()) ?? null; },
+    registryPage: async (_r, before) => {
+        reads.push('page');
+        const older = history.filter((x) => BigInt(x.lt) < BigInt(before.lt)).sort((a, b) => Number(BigInt(b.lt) - BigInt(a.lt))).slice(0, 50);
+        const last = older[older.length - 1];
+        return { deploys: older, last: last ? { lt: last.lt, hash: last.hash! } : null, count: older.length };
+    },
     publicKey: async () => { reads.push('key'); return null; },
     registryDeploys: async () => { reads.push('registry'); return deploys.slice(-50).reverse(); },
     tokenName: async (a) => { reads.push('name'); return names.get(a.toRawString()) ?? null; },
@@ -97,7 +110,7 @@ async function newListing(opts: {
     if (opts.confirm ?? true) confirmed.add(nft.toRawString());
     if (opts.token) names.set(nft.toRawString(), opts.token);
     lt += 10n;
-    deploys.push({ lt: lt.toString(), now: opts.seenAt ?? Math.floor(Date.now() / 1000), address: real, codeHash: SALE_CODE_HASH, init });
+    deploys.push({ lt: lt.toString(), hash: 'h' + lt, now: opts.seenAt ?? Math.floor(Date.now() / 1000), address: real, codeHash: SALE_CODE_HASH, init });
     return { sale, nft, real };
 }
 function activate(sale: Address) {
@@ -140,6 +153,7 @@ beforeEach(() => {
         PUBLIC_URL: 'https://chat.example',
     };
     deploys = [];
+    history = [];
     tgCalls.length = 0;
     reads.length = 0;
     tgStatus = () => 200;
@@ -430,5 +444,135 @@ describe('listing alerts: app helpers (item 40)', () => {
         expect(cleanMaxPrice('12,5')).toBe('12.5');
         for (const bad of ['abc', '0', '-1', '1e3', '200000', '1.0000000001']) expect(cleanMaxPrice(bad)).toBe('bad');
         for (const ok of ['50', '12.5', '0.1', '100000']) expect(typeof parseChoice({ every: 4, kinds: ['gift'], maxPrice: cleanMaxPrice(ok) })).toBe('object');
+    });
+});
+
+// ---------- daily sales recap (item 42) ----------
+const BUYER = addr('44');
+function sell(sale: Address, to: Address = BUYER) {
+    const st = sales.get(sale.toRawString())!;
+    st.closed = true; st.active = false; st.nftTo = to;
+    nfts.get(st.cfg.nft.toRawString())!.owner = to;
+}
+async function newOffer(opts: { token?: string; price?: string; collection?: Address } = {}) {
+    const index = nextIndex++;
+    const nft = addr((Number(index) + 0x40).toString(16).padStart(2, '0'));
+    const collection = opts.collection ?? USERNAMES;
+    nfts.set(nft.toRawString(), { index, collection, owner: SELLER });
+    confirmed.add(nft.toRawString());
+    if (opts.token) names.set(nft.toRawString(), opts.token);
+    const cfg = { $$type: 'OfferConfig' as const, buyer: BUYER, nft, collection, price: toNano(opts.price ?? '7'), feeBps: 0n, royaltyBps: 0n, royaltyAddr: SELLER, feeWallet: SELLER, expiry: 0n };
+    const init = await Offer.init(REGISTRY, index, cfg);
+    const a = contractAddress(0, init);
+    offers.set(a.toRawString(), { $$type: 'OfferState', registry: REGISTRY, id: index, cfg, deployed: true, closed: false, nftTo: null });
+    lt += 10n;
+    deploys.push({ lt: lt.toString(), hash: 'h' + lt, now: Math.floor(Date.now() / 1000), address: a, codeHash: await offerCodeHash(), init });
+    return a;
+}
+async function newDeal(opts: { token?: string; price?: string } = {}) {
+    const index = nextIndex++;
+    const nft = addr((Number(index) + 0x40).toString(16).padStart(2, '0'));
+    nfts.set(nft.toRawString(), { index, collection: USERNAMES, owner: SELLER });
+    confirmed.add(nft.toRawString());
+    if (opts.token) names.set(nft.toRawString(), opts.token);
+    const cfg = { $$type: 'DealConfig' as const, seller: SELLER, buyer: BUYER, nft, collection: USERNAMES, price: toNano(opts.price ?? '3'), fee: 0n, royaltyBps: 0n, royaltyAddr: SELLER, feeWallet: SELLER, expiry: 0n };
+    const init = await Deal.init(REGISTRY, index, cfg);
+    const a = contractAddress(0, init);
+    deals.set(a.toRawString(), { $$type: 'DealState', registry: REGISTRY, id: index, cfg, deployed: true, committed: false, buyerPaid: false, closed: false, nftTo: null, buyerExtra: 0n } as any);
+    lt += 10n;
+    const { DEAL_CODE_HASH } = await import('../chat-server/src/chain');
+    deploys.push({ lt: lt.toString(), hash: 'h' + lt, now: Math.floor(Date.now() / 1000), address: a, codeHash: DEAL_CODE_HASH, init });
+    return a;
+}
+const recapOn = (user: number) => call(user, 'POST', '/api/sales-recap', { on: true });
+
+describe('sales recap', () => {
+    it('counts bought listings, accepted offers and paid deals, and nothing else', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        expect((await recapOn(901)).data).toMatchObject({ recap: true, on: false });
+        expect(sendsTo(901)[0].body.text).toMatch(/^Daily sales recap is on/);
+        tgCalls.length = 0;
+        await server.alertsRun(env, t0 + 60);
+        const bought = await newListing({ token: 'soldname', price: '40' });
+        const cancelled = await newListing({ token: 'cancelled', price: '9' });
+        const fake = await newListing({ collection: NOT_ALLOWED, token: 'notallowed', price: '5' });
+        const offer = await newOffer({ token: 'offered', price: '7' });
+        const refundedOffer = await newOffer({ token: 'refunded' });
+        const deal = await newDeal({ token: 'dealt', price: '3' });
+        await server.alertsRun(env, t0 + 900); // all seen open
+        sell(bought.sale);
+        sell(cancelled.sale, SELLER);
+        sell(fake.sale);
+        const o = offers.get(offer.toRawString())!; o.closed = true; o.nftTo = BUYER;
+        const r = offers.get(refundedOffer.toRawString())!; r.closed = true;
+        const dl = deals.get(deal.toRawString())! as any; dl.closed = true; dl.nftTo = BUYER;
+        for (let i = 2; i < 12; i++) await server.alertsRun(env, t0 + i * 3600);
+        expect(db.prepare("SELECT label FROM trades WHERE state = 'sold' ORDER BY label").all()).toEqual([{ label: '@dealt' }, { label: '@offered' }, { label: '@soldname' }]);
+        tgCalls.length = 0;
+        await server.alertsRun(env, t0 + 25 * 3600);
+        const m = sendsTo(901);
+        expect(m).toHaveLength(1);
+        expect(m[0].body.text).toMatch(/^3 items sold on Twinseal in the last day, 50 GRAM in total/);
+        expect(m[0].body.text).toContain('@soldname: 40 GRAM');
+        expect(m[0].body.text).not.toMatch(/cancelled|notallowed|refunded/);
+        // never a wallet address
+        for (const w of [SELLER, BUYER]) {
+            expect(m[0].body.text).not.toContain(w.toString());
+            expect(m[0].body.text).not.toContain(w.toRawString().slice(2, 12));
+        }
+        expect(JSON.stringify(m[0].body.reply_markup)).toContain(RECAP_STOP);
+        tgCalls.length = 0;
+        await server.alertsRun(env, t0 + 50 * 3600); // nothing sold since: no message
+        expect(sendsTo(901)).toHaveLength(0);
+    });
+
+    it('does not count trades that had already closed before the server saw them open', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        // an old listing that sold long ago, and an old one still open, both from before alerts started
+        const oldSold = await newListing({ token: 'oldsold' });
+        const oldOpen = await newListing({ token: 'oldopen', price: '12' });
+        sell(oldSold.sale);
+        history = deploys; deploys = [];
+        const now = await newListing({ token: 'newone' });
+        void now;
+        await recapOn(902);
+        await server.alertsRun(env, t0); // first run: start point + look back
+        await server.alertsRun(env, t0 + 900);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM trades').get()).toEqual({ n: 3 });
+        sell(oldOpen.sale);
+        for (let i = 1; i < 6; i++) await server.alertsRun(env, t0 + i * 3600);
+        expect(db.prepare("SELECT label FROM trades WHERE state = 'sold'").all()).toEqual([{ label: '@oldopen' }]);
+    });
+
+    it('Stop daily recap and /stop turn it off; the message format is plain', async () => {
+        await recapOn(903);
+        await on(903);
+        tgCalls.length = 0;
+        await tgUpdate({ callback_query: { id: 'cb9', from: { id: 903 }, data: RECAP_STOP } });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM sales_recap').get()).toEqual({ n: 0 });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM listing_alerts').get()).toEqual({ n: 1 });
+        await recapOn(903);
+        await tgUpdate({ message: { chat: { id: 903, type: 'private' }, from: { id: 903 }, text: '/stop' } });
+        expect(db.prepare('SELECT (SELECT COUNT(*) FROM sales_recap) + (SELECT COUNT(*) FROM listing_alerts) AS n').get()).toEqual({ n: 0 });
+        const text = recapText([{ label: null, item_kind: KIND.gift, price: Number(toNano('1.5')) }], 1, Number(toNano('1.5')));
+        expect(text).toMatch(/^1 item sold on Twinseal in the last day, 1.5 GRAM:/);
+        expect(text).toContain('• A Telegram gift: 1.5 GRAM');
+    });
+
+    it('refuses the recap when the bot may not message the person', async () => {
+        tgStatus = () => 403;
+        expect((await recapOn(904)).status).toBe(409);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM sales_recap').get()).toEqual({ n: 0 });
+    });
+
+    it('stays inside 45 outside requests per run with many open trades', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        await server.alertsRun(env, t0);
+        const list = [];
+        for (let i = 0; i < 30; i++) list.push(await newListing({ token: 'many' + i }));
+        for (let i = 1; i < 6; i++) { outside = 0; await server.alertsRun(env, t0 + i * 900); expect(outside).toBeLessThanOrEqual(RUN_BUDGET); }
+        list.forEach((x) => sell(x.sale));
+        for (let i = 6; i < 30; i++) { outside = 0; await server.alertsRun(env, t0 + i * 900); expect(outside).toBeLessThanOrEqual(RUN_BUDGET); }
+        expect(db.prepare("SELECT COUNT(*) AS n FROM trades WHERE state = 'sold'").get()).toEqual({ n: 30 });
     });
 });

@@ -9,6 +9,7 @@ import { ChainReads, ChainCheckError, ChainUnavailable, ReadHooks, resolveItem, 
 import {
     ListingReads, RUN_BUDGET, STOP_DATA, confirmText, kindNames, listingCleanup, parseChoice, runListingAlerts, setMeta, RunResult,
 } from './listings';
+import { RECAP_CONFIRM, RECAP_STOP, tradesCleanup } from './sales';
 import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
@@ -89,6 +90,7 @@ export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Prom
         env.DB.prepare('DELETE FROM holds WHERE at < ?').bind(t - DAY),
         env.DB.prepare('DELETE FROM pending_links WHERE at < ?').bind(t - (num(env.WALLET_MOVE_HOURS, 24) * 3600 + MOVE_WINDOW)),
         listingCleanup(env.DB, t),
+        tradesCleanup(env.DB, t),
     ]);
     const u = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${gone})`).bind(t - DAY, cutoff).first<{ n: number }>();
     await env.DB.batch([
@@ -438,7 +440,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const base = r
             ? { on: true, every: r.every_h, kinds: kindNames(r.kinds), maxPrice: r.max_price === null ? null : fromNano(BigInt(r.max_price)) }
             : ALERT_DEFAULTS;
-        return { ...base, available: alertsAvailable(env), bot: env.BOT_USERNAME || null };
+        const recap = !!(await env.DB.prepare('SELECT 1 AS x FROM sales_recap WHERE tg_id = ?').bind(tgId).first());
+        return { ...base, recap, available: alertsAvailable(env), bot: env.BOT_USERNAME || null };
     }
 
     async function listingAlertsGet(req: Request, env: Env) {
@@ -492,6 +495,35 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         return listingAlertsView(env, id);
     }
 
+    /** Daily sales recap (item 42) on or off. Same rules as listing alerts: a confirmation first, nothing saved if the bot can't message the person. */
+    async function salesRecapSet(req: Request, env: Env) {
+        const m = await auth(req, env);
+        const b = await body(req);
+        if (typeof b?.on !== 'boolean') throw new HttpError(400, 'Bad request');
+        const id = m.tg.id;
+        const cur = await env.DB.prepare('SELECT 1 AS x FROM sales_recap WHERE tg_id = ?').bind(id).first();
+        if (!b.on) {
+            if (cur) await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(id).run();
+            return listingAlertsView(env, id);
+        }
+        if (cur) return listingAlertsView(env, id);
+        if (!(await allow(env, `la:${id}`, LIMITS.listingAlerts.n, LIMITS.listingAlerts.per))) throw new HttpError(429, 'Too many changes. Try again in an hour.');
+        if (!alertsAvailable(env)) throw new HttpError(503, 'Alerts are paused right now. Try again later.', 'alerts-paused');
+        const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM sales_recap').first<{ n: number }>();
+        if ((n?.n ?? 0) >= num(env.MAX_LISTING_ALERT_USERS, 2000)) throw new HttpError(503, 'The recap is full right now. Please try again in a few days.', 'alerts-full');
+        const r = await tgCall(env, 'sendMessage', {
+            chat_id: id, text: RECAP_CONFIRM, disable_web_page_preview: true,
+            reply_markup: { inline_keyboard: [[{ text: 'Stop daily recap', callback_data: RECAP_STOP }]] },
+        });
+        if (r.status === 403 || r.status === 400) {
+            throw new HttpError(409, `@${env.BOT_USERNAME} can't message you yet. Open @${env.BOT_USERNAME} in Telegram, press Start, then try again.`, 'bot-cant-message');
+        }
+        if (r.status !== 200) throw new HttpError(503, "Couldn't reach Telegram just now. Try again in a minute.");
+        const t = now();
+        await env.DB.prepare('INSERT OR IGNORE INTO sales_recap (tg_id, since, next_at, created_at) VALUES (?1, ?2, ?3, ?2)').bind(id, t, t + 86400).run();
+        return listingAlertsView(env, id);
+    }
+
     /**
      * Telegram calls this when someone taps "Stop alerts" or sends /start or /stop to the bot. Only calls
      * that carry the webhook secret (made from the bot token, never stored) are accepted. Telegram always
@@ -511,6 +543,9 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             if (cq.data === STOP_DATA) {
                 await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(cq.from.id).run();
                 await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id, show_alert: true, text: 'New-listing alerts are off. You can turn them on again in the app: Market → Alerts.' });
+            } else if (cq.data === RECAP_STOP) {
+                await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(cq.from.id).run();
+                await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id, show_alert: true, text: 'The daily sales recap is off. You can turn it on again in the app: Market → Alerts.' });
             } else {
                 await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id });
             }
@@ -521,10 +556,11 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const cmd = /^\/(start|stop)(?:@\w+)?(?:\s|$)/i.exec(msg.text.trim())?.[1]?.toLowerCase();
         if (!cmd || !(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
         if (cmd === 'stop') {
-            const r = await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(msg.from.id).run();
+            const a = await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(msg.from.id).run();
+            const r = await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(msg.from.id).run();
             await tgCall(env, 'sendMessage', {
                 chat_id: msg.from.id,
-                text: r.meta.changes ? 'New-listing alerts are off. You can turn them on again in the app: Market → Alerts.' : 'You have no new-listing alerts on.',
+                text: a.meta.changes || r.meta.changes ? 'All Twinseal alerts are off. You can turn them on again in the app: Market → Alerts.' : 'You have no Twinseal alerts on.',
             });
         } else {
             await tgCall(env, 'sendMessage', {
@@ -985,6 +1021,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             if (p === '/api/settings' && M === 'POST') return json(env, req, await settings(req, env));
             if (p === '/api/listing-alerts' && M === 'GET') return json(env, req, await listingAlertsGet(req, env));
             if (p === '/api/listing-alerts' && M === 'POST') return json(env, req, await listingAlertsSet(req, env));
+            if (p === '/api/sales-recap' && M === 'POST') return json(env, req, await salesRecapSet(req, env));
             if (p === '/tg/webhook' && M === 'POST') return await telegramUpdate(req, env);
             if (p === '/api/chats' && M === 'GET') return json(env, req, await listChats(req, env, url));
             if (p === '/api/chats' && M === 'POST') return json(env, req, await openChat(req, env));

@@ -32,7 +32,7 @@ function openBot(bot: string) {
  *  sends Telegram login data to the chat server only once the person opens this sheet (Privacy page). */
 const SEEN_KEY = 'twinseal_listing_alerts';
 const remembered = (): string => { try { return localStorage.getItem(SEEN_KEY) || ''; } catch { return ''; } };
-const remember = (s: ListingAlerts) => { try { if (s.on) localStorage.setItem(SEEN_KEY, s.every === 24 ? 'Daily' : `${s.every}h`); else localStorage.removeItem(SEEN_KEY); } catch { /* storage unavailable */ } };
+const remember = (s: ListingAlerts) => { try { if (s.on || s.recap) localStorage.setItem(SEEN_KEY, s.on ? (s.every === 24 ? 'Daily' : `${s.every}h`) : 'On'); else localStorage.removeItem(SEEN_KEY); } catch { /* storage unavailable */ } };
 
 /** The Market's "Alerts" button. Hidden when chat isn't set up for this build or outside Telegram. */
 export function AlertsButton() {
@@ -80,6 +80,27 @@ function AlertsSheet({ initial, onClose, onSaved }: { initial: ListingAlerts; on
     const [done, setDone] = useState('');
     const bot = initial.bot || BOT_USERNAME || 'TwinsealBot';
     const unavailable = initial.available === false && !initial.on;
+
+    const [recap, setRecap] = useState(!!initial.recap);
+    const saveRecap = async (want: boolean) => {
+        setErr(''); setDone(''); setNeedStart(false); setBusy(true);
+        try {
+            if (want && !initial.on && !(await askWriteAccess())) {
+                setNeedStart(true);
+                setErr(`The recap needs your OK for @${bot} to message you. Nothing was turned on.`);
+                return;
+            }
+            const r = await chatApi().setSalesRecap(want);
+            onSaved(r);
+            setRecap(!!r.recap);
+            haptic('success');
+            setDone(r.recap ? `Daily sales recap is on. @${bot} just sent you a confirmation.` : 'Daily sales recap is off.');
+        } catch (e) {
+            haptic('error');
+            if (e instanceof ChatError && e.code === 'bot-cant-message') setNeedStart(true);
+            setErr(chatErrorText(e));
+        } finally { setBusy(false); }
+    };
 
     const toggleKind = (k: AlertKind) => setKinds((ks) => (ks.includes(k) ? ks.filter((x) => x !== k) : [...ks, k]));
 
@@ -146,6 +167,11 @@ function AlertsSheet({ initial, onClose, onSaved }: { initial: ListingAlerts; on
                     </label>
                     <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : initial.on ? 'Save changes' : 'Turn on alerts'}</button>
                 </>}
+                <label className="row left alertrow card">
+                    <span className="grow"><b>Daily sales recap</b><span className="small muted2 block">Once a day: items sold on Twinseal, with prices. Never who bought or sold. No message on days with no sales.</span></span>
+                    <input type="checkbox" role="switch" className="switch" checked={recap} disabled={busy || (unavailable && !recap)}
+                        onChange={() => saveRecap(!recap)} aria-label="Daily sales recap" />
+                </label>
                 {err && <div className="warnc small">{err}</div>}
                 {needStart && <button className="ghost" onClick={() => openBot(bot)}>Open @{bot} and press Start</button>}
                 {done && <div className="small">{done}</div>}

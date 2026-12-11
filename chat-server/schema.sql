@@ -151,3 +151,31 @@ CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- Item 42 (11 Dec 2026): daily sales recap.
+-- Twinseal trades (listings, offers, private deals) noticed from the registry. 'sold' = seen open, then
+-- closed with the item sent to the buyer, item allowed and confirmed. Closed rows are deleted after 7 days.
+CREATE TABLE IF NOT EXISTS trades (
+  address    TEXT PRIMARY KEY,       -- the trade contract, raw form
+  kind       TEXT NOT NULL,          -- 'sale', 'offer' or 'deal'
+  seen_at    INTEGER NOT NULL,       -- when the registry deployed it
+  state      TEXT NOT NULL,          -- 'open', 'sold', 'gone' (cancelled, refunded, not counted)
+  seen_open  INTEGER NOT NULL DEFAULT 0,
+  fresh      INTEGER NOT NULL DEFAULT 0, -- noticed right after it was deployed (not by the look back)
+  next_check INTEGER NOT NULL,
+  sold_at    INTEGER,
+  label      TEXT,                   -- the item's on-chain name, e.g. "@durov"
+  item_kind  INTEGER,                -- 1 username, 2 number, 4 gift
+  price      INTEGER                 -- nanoGRAM
+);
+CREATE INDEX IF NOT EXISTS idx_trades_check ON trades(state, next_check);
+CREATE INDEX IF NOT EXISTS idx_trades_sold ON trades(state, sold_at);
+
+-- People who turned the daily sales recap on (off = no row). Only their Telegram user id and two times.
+CREATE TABLE IF NOT EXISTS sales_recap (
+  tg_id      INTEGER PRIMARY KEY,
+  since      INTEGER NOT NULL,       -- sales after this time are new for this person
+  next_at    INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sales_recap_next ON sales_recap(next_at);
