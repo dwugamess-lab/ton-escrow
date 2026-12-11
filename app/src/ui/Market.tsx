@@ -7,6 +7,7 @@ import { DOMAIN_MIN_DAYS, dayText, isTonDnsCollection } from '../tonDomains';
 import { AlertsButton } from './ListingAlerts';
 import { GiftWalletNote, Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
 
+
 type Cat = 'all' | 'user' | 'num' | 'gift' | 'dom';
 type Sort = 'new' | 'low' | 'high' | 'name';
 
@@ -101,7 +102,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
                 return (
                     <button key={i.c.address.toString()} className="card lcard" onClick={() => onOpen(i)}>
                         <Monogram name={n} picSize={64} nft={s.cfg.nft} />
-                        <span className="grow"><span className="lname">{n}</span><br /><TrustLabel v={checks[i.c.address.toString()]} />{i.c.createdAt ? <span className="small muted"> · {ago(i.c.createdAt)}</span> : null}</span>
+                        <span className="grow"><span className="lname">{n}</span><span className="lsub"><TrustLabel v={checks[i.c.address.toString()]} />{i.c.createdAt ? <span className="small muted"> · {ago(i.c.createdAt)}</span> : null}</span></span>
                         <b>{ton(s.price)} GRAM</b>
                     </button>
                 );
