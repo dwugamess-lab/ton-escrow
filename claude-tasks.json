@@ -398,6 +398,81 @@
       "test": "Site renders (desktop and phone screenshot checked), no banned words in the new text, npm test passes",
       "done": true,
       "note": "Done 11 Dec 2026: site 04 / TALK article with app6.jpg (real app build, mocked data), heading Four moves, FAQ caveat, Security updates 12 Dec entry (site + docs/SECURITY_REVIEW.md), test counts 286 / 280+. Desktop and phone screenshots checked; preview sent to owner with the PR."
+    },
+    {
+      "id": 56,
+      "task": "E2EE chat, crypto core (no user-visible change): app/src/e2ee/ wraps libsodium.js only (crypto_sign, crypto_box_seal, crypto_aead_xchacha20poly1305_ietf, crypto_generichash, crypto_pwhash, randombytes; no hpke-js, no hand-written crypto). Key derivation with keyed BLAKE2b over the full label (version|network|origin|purpose). Envelope v1 exactly as in docs/E2EE_CHAT_DESIGN.md part 5: padding buckets, inner signature over plaintext + context, sealed content key for both account keys, outer signature over the whole envelope. CSP adds only 'wasm-unsafe-eval'",
+      "test": "New tests in tests/ cover: round trip, every tampered field rejected (header, text, seal, both signatures), wrong recipient, a message signed for one chat or recipient rejected in another, different labels give different keys, padding sizes; npm test passes; app build passes; bundle size noted",
+      "done": false
+    },
+    {
+      "id": 57,
+      "task": "E2EE chat, device keys on the device: 32-byte seed in Telegram SecureStorage on phones; on Telegram Desktop/Web a self-test of non-extractable WebCrypto Ed25519 + X25519 in IndexedDB, failing closed to \"Use Twinseal on your phone for chat\" (desktop default = owner decision 2 in docs/E2EE_CHAT_DESIGN.md). Nothing secret readable in DeviceStorage or localStorage. Storage wipe = device lost",
+      "test": "Tests (mocked Telegram APIs) cover: phone path, desktop self-test pass and fail, wiped storage detected; npm test passes; app build passes",
+      "done": false
+    },
+    {
+      "id": 58,
+      "task": "E2EE chat, key log on the chat server: per-wallet linear chain (sequence number, previous hash, raw addresses), entries add/renew/remove device and account-key generation; server checks every signature and refuses forks; add-device by an existing device's signature or by the wallet (signData text when the wallet lists it at runtime, else ton_proof with 96-hex payload = single-use nonce + device-card hash), wallet-only adds wait 24 h with bot + device alerts. Chat data moves to its own D1 database (owner step) because D1 Free allows 500 MB per database",
+      "test": "New tests in tests/ChatServer*.spec.ts: valid chain accepted, bad signature / wrong previous hash / same sequence twice refused, nonce single-use, 24 h wait, wallet-signed state wins a fork; npm test passes",
+      "done": false
+    },
+    {
+      "id": 59,
+      "task": "E2EE chat, other side's app checks keys itself: verifies wallet proofs (address = hash(stateInit) for v3r2/v4r2/v5r1 with test vectors, key from stateInit, domain, payload; Telegram Wallet via get_public_key read straight from public TON RPC, toncenter + a second provider, never via Twinseal's server), verifies the key-log chain, pins the highest head and sequence per wallet, refuses rollback, shows \"security key changed\" notices and an optional safety number",
+      "test": "Tests with real captured proofs from each wallet version + forged ones; rollback and fork tests; npm test passes; app build passes",
+      "done": false
+    },
+    {
+      "id": 60,
+      "task": "E2EE chat, locked messages: send/receive envelope v1, fetch peer head before every send (stop with a visible warning if it fails or goes back), chat-list previews and link/address warnings computed on the phone, Suggest a price as a typed proposal inside the lock, signed read acks with last-seen hashes, message graph allowing two devices at once, first-contact waiting path (part 9 of docs/E2EE_CHAT_DESIGN.md). Server accepts only signed envelopes for E2EE chats and never decrypts",
+      "test": "Tests: two simulated people with two devices each exchange messages, a dropped newest message is detected through acks, a reordered or replayed message is flagged, waiting message delivered unchanged after the seller's first device appears; npm test passes; app build passes; mocked phone + desktop screenshots checked",
+      "done": false
+    },
+    {
+      "id": 61,
+      "task": "E2EE chat, devices screen and rotation: approve a new device from an existing one (same code on both screens), list devices with when/where each key was made (a new desktop key alerts other devices), account key rotates every 7 days and on device change (older generations kept under the newest), device certificates renewed every 7 days building on the latest head and judged by on-chain time; removing a device = small transaction from the person's own wallet to the revocation address (device id + new head in the comment), and peer apps scan that wallet's transactions back to the last daily root with complete pagination, two providers agreeing, else fail visibly",
+      "test": "Tests: approval flow, rotation keeps history readable, expired certificate rejected, renewal that skips a removal rejected, on-chain removal overrides later renewals, provider disagreement fails visibly; npm test passes; app build passes",
+      "done": false
+    },
+    {
+      "id": 62,
+      "task": "E2EE chat, daily key check on TON (owner: create a dedicated publisher wallet, add its secret, top up about 4 GRAM a year): once a day a sparse Merkle tree root (wallet -> latest head; inclusion and non-inclusion proofs) with sequence number and time is posted from that pinned wallet; the full map is published as a public file with an open-source checker script; every app checks its own entry and the peer's head against the newest root, keeps the highest root number, warns after 48 h without a fresh root and stops sending after 72 h",
+      "test": "Tests: proofs verify, wrong head detected by self-check, stale root warning at 48 h and block at 72 h, root rollback refused, checker script finds a planted mismatch; npm test passes",
+      "done": false,
+      "owner": true
+    },
+    {
+      "id": 63,
+      "task": "E2EE chat, verifiable scam reports: reporter confirms \"this will be shown to Twinseal\", app sends a contiguous range (default whole chat, max 200) as text + inner signatures + acks + key-log heads; server checks every signature against the sender's key log at send time, each message id exists in this chat from that sender, and the range is closed (all seen-links and per-sender counters inside it present). Reports prove authenticity of the shown messages, not completeness. Kept max 180 days. No master key",
+      "test": "Tests: genuine report accepted, edited text / forged signature / message from another chat / gap inside the range rejected; npm test passes",
+      "done": false
+    },
+    {
+      "id": 64,
+      "task": "E2EE chat, old messages and the server key: notice + export first, then the server locks old messages to both people's keys into a separate section \"Older messages, from before end-to-end encryption. Twinseal's server could read these.\" (never mixed in or shown as verified), deletes its readable copies and removes the old plaintext send path; owner destroys MSG_KEY in Cloudflare; the app and security log publish the date the last D1 backup holding them expires (destroy date + Time Travel 7 days Free / 30 days Paid). Convert vs delete = owner decision 3",
+      "test": "Tests: converted section shows and is labelled, old send path returns 410, no decrypt code path left on the server after the switch; npm test passes; app build passes",
+      "done": false,
+      "owner": true
+    },
+    {
+      "id": 65,
+      "task": "E2EE chat, optional backup code (off by default): account key encrypted with Argon2id from a code shown once, format TS-XXXX-XXXX-XXXX-XXXX-XXXX (~100 bits), stored in Telegram CloudStorage; labelled \"This is NOT your wallet recovery phrase. Twinseal will never ask for it.\" Restore = new device + wallet + code",
+      "test": "Tests: backup and restore round trip, wrong code fails, blob fits the 4,096-character CloudStorage value limit; npm test passes; app build passes",
+      "done": false
+    },
+    {
+      "id": 66,
+      "task": "E2EE chat, real-device and wallet test (owner with two phones): SecureStorage on iOS and Android, desktop self-test on Telegram Desktop and Web, storage wipe, signData/ton_proof on Telegram Wallet, Tonkeeper, MyTonWallet, Tonhub and one wallet without signData, on-chain device removal, behaviour with RPC down, a full deal chat between the owner's two accounts",
+      "test": "Every row of the test matrix in docs/E2EE_CHAT_DESIGN.md part 12 recorded as passed in the note, with screenshots",
+      "done": false,
+      "owner": true
+    },
+    {
+      "id": 67,
+      "task": "E2EE chat, public words and review (only after item 66 passes): app first-open note, safety page \"no forward secrecy\" line, website line \"End-to-end encrypted deal chat. Only you and the other person can read it. Not independently audited yet.\", FAQ, README, security log entry, X post draft for the owner's OK; 6-AI review of the finished code (findings fixed with tests). Never \"audited\" or \"fully secure\"; banned words anonymous, untraceable, fully private, first, only",
+      "test": "Website and app screenshots at phone and desktop width checked; no banned words; 6-AI review recorded in docs/SECURITY_REVIEW.md; npm test passes; app build passes",
+      "done": false
     }
   ]
 }
