@@ -30,7 +30,7 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
 - **Telegram gifts only after on-chain checks.** Each of the 95 gift collections was checked on the blockchain
   against six rules: made by Telegram's gift deployer, no owner who could change it, no royalty, items that
   nobody can edit, a known fixed item code, and Fragment's gift data. One collection was held back because it
-  broke a strict rule. See `docs/GIFT_COLLECTIONS.md`. (PR #62, #65)
+  broke a strict rule. See `docs/GIFT_COLLECTIONS.md`. (PR #62, #65, #71)
 - **Gift pictures can't be swapped for something else.** A picture is shown only for vetted gift collections,
   from a link the app builds itself on Fragment's site. A link written inside an item's own data is never
   loaded. (PR #64)
