@@ -16,6 +16,7 @@ import { nftData } from '../chain';
 const OWNER_CHECK_MS = 30_000;
 import { Monogram, nameOf, useNames } from './common';
 import { inTelegram } from '../tg';
+import { GiftOriginLine, WalletPrivacyNote, useGiftOrigin } from './Privacy';
 
 /** Chat is configured for this app build (the server address is set). */
 export const chatConfigured = () => !!CHAT_API;
@@ -49,7 +50,8 @@ export function chatApi(): ChatClient {
     return client;
 }
 
-const SEEN_KEY = 'twinseal_chat_intro_v1';
+// v2 (11 Dec 2026): adds "Your wallet is public", so everyone sees the sheet once more.
+const SEEN_KEY = 'twinseal_chat_intro_v2';
 // Set once this device has confirmed a wallet for chat. Until then the app never contacts the chat
 // server in the background, so people who don't use chat send it nothing (security review, 11 Dec 2026).
 const LINKED_KEY = 'twinseal_chat_linked_v1';
@@ -143,11 +145,12 @@ export function BeforeYouChat({ onClose, onTerms }: { onClose: () => void; onTer
             <div className="sheet">
                 <div className="grab" />
                 <h2 className="h2">Before you chat</h2>
-                <div className="small muted">Four things to know. You'll see this once. Tap (i) to read it again.</div>
+                <div className="small muted">Five things to know. You'll see this once. Tap (i) to read it again.</div>
                 {point(1, 'good', "Chat can't move money.", 'Only your wallet can, after you check and sign.')}
                 {point(2, 'good', 'Staff never appear here.', 'We never ask you to send GRAM or sign anything outside the app. Anyone who does is a scammer.')}
                 {point(3, 'warn', 'Not end-to-end encrypted.', 'Only you and the other person see this chat in the app. They see your wallet address, never your Telegram name. Our server can technically access messages.')}
                 {point(4, 'warn', 'Kept up to one year.', 'A chat with no new message for 30 days moves to Archived (still readable). It is deleted one year after its last message.')}
+                {point(5, 'warn', 'Your wallet is public.', 'Anyone can look up what it holds. A Telegram username, a +888 number, a .ton name or a gift marked "Gifted by" in it can point to you. For more privacy, chat from a separate wallet.')}
                 <button className="btn" onClick={onClose}>I understand</button>
                 <button className="link" onClick={onTerms}>Read the Privacy page</button>
             </div>
@@ -278,6 +281,7 @@ export function ChatList({ me, list, onOpen, onBack, onTerms }: { me: string; li
             {ready && list.more && (
                 <button className="link left" disabled={list.loadingOlder} onClick={list.loadOlder}>{list.loadingOlder ? 'Loading…' : 'Show older chats'}</button>
             )}
+            {ready && auth.wallet && <WalletPrivacyNote wallet={auth.wallet} />}
             {ready && <AlertsToggle />}
             {ready && auth.wallet && (
                 <div className="small muted center">Chat wallet {shortAddr(auth.wallet)} · <button className="link" disabled={auth.state === 'signing'} onClick={signIn}>Confirm again</button></div>
@@ -510,6 +514,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         if (typeof g !== 'string') return setPErr(g.error);
         if (await send(formatProposal(g, pHours))) setProposing(false);
     };
+    const giftLine = useGiftOrigin(chat ? Address.parse(chat.item) : target.kind === 'item' ? target.item : null);
     const startEscrow = () => {
         if (!chat || !offerNow || !onStartEscrow || !role || hold.state !== 'ok') return;
         onStartEscrow({ role, nft: Address.parse(chat.item), other: Address.parse(chat.other), gram: offerNow.gram });
@@ -534,6 +539,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                 </div>
             )}
             <div className="safetyline small"><ShieldIcon /> Staff never ask you to send GRAM. Chat can't move money.</div>
+            <GiftOriginLine line={giftLine} />
             {chat && hold.state === 'stopped' && (
                 <div className="stopcard" role="alert">
                     <div className="stoptitle"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8 8l8 8" /></svg>

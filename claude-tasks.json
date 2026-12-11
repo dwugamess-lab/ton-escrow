@@ -356,6 +356,48 @@
       "test": "On-chain: domain owner = buyer, editor = buyer, seller received the price; owner sees Sold in History",
       "owner": true,
       "done": false
+    },
+    {
+      "id": 50,
+      "task": "Private website visitor count (owner request 11 Dec 2026: 'I want to know how many visited this webpage'). Private for the owner, not shown on the page. The website keeps NO scripts and NO cookies: site/_worker.js (runs on Cloudflare's server) counts each home-page view and a rough number of different visitors per Singapore day, from a one-day code made from the visitor's IP address and browser name with a random salt that changes every day (the raw IP is never stored; codes and salts are deleted after the day is summed up). Obvious bots and link previews are counted apart. Stores only daily totals, in the chat server's D1 database (bound to the website as VISITS), with caps so it can never use up the free plan's daily writes. @TwinsealBot sends a daily line to the owner's Telegram (secret REPORTS_TO) and answers /visits from the owner only. If anything fails, the page is served as today. Website footer and the Terms privacy section say how visits are counted (rule 8)",
+      "test": "New tests in tests/: a view and a visitor are counted; the same person twice = 1 visitor; bots counted apart; no raw IP or user agent stored; caps stop writes; missing binding or database error = page unchanged and no delay; still no script tag; daily roll-up deletes codes and salts and keeps totals; daily message only to REPORTS_TO, once per day; /visits answers only the owner. npm test passes; chat server dry-run passes; app build passes",
+      "done": true,
+      "note": "Dec 11 (SGT): site/_worker.js countVisit (after the page is sent, via waitUntil; GET of / only; prefetches skipped; bots by user agent counted apart; Telegram-Android in-app browser counted as a person). Tables visit_days, visit_salt, visit_seen in chat-server/schema.sql (created by the normal deploy). Codes = first 32 hex of SHA-256(daily salt|IP|UA). Caps: no new visitor codes after 10,000 views a day, no writes after 30,000. chat-server/src/visits.ts: the 03:17 UTC clean-up sums up finished days, deletes codes and salts, sends the REPORTS_TO owner one line once a day; /visits for the owner (shows the sender's id if REPORTS_TO is unset, no numbers to anyone else). Footer and Terms section 5 say how visits are counted; READMEs and HANDOVER updated. 11 tests in tests/SiteVisits.spec.ts; npm test 276/276; app build and wrangler dry run pass."
+    },
+    {
+      "id": 51,
+      "task": "Private website visitor count, owner steps: (1) Cloudflare → Workers & Pages → twinseal-home → Settings → Bindings → add D1 database binding named VISITS = twinseal-chat; (2) if not set yet, add secret REPORTS_TO (owner's Telegram user id, @TwinsealBot shows it on /visits) on worker twinseal-chat; (3) merge the PR; (4) next day, check the daily line arrives",
+      "test": "Owner sends /visits to @TwinsealBot and gets numbers; the daily line arrives the next morning (about 11:17 Singapore time)",
+      "owner": true,
+      "done": false
+    },
+    {
+      "id": 52,
+      "task": "Deal chat privacy: gift \"Gifted by\" warning (owner asked 11 Dec 2026 to market chat as wallet-to-wallet; 6-AI spar agreed this fix comes first). Telegram gift NFTs can carry public original details (\"Gifted by NAME to NAME on DATE\" and both Telegram user ids) in their metadata and on their t.me/nft page. Read them from the indexer for vetted gift collections only. Before listing a gift (Sell) or creating a private deal for one, show the exact public line and ask the seller to tick that they understand; show a short note on that item in chat. Never call anything anonymous or private",
+      "test": "New tests in tests/ cover: the public line is read from original_details and from the description, a gift without it gives nothing, control and text-direction characters are removed, long names are cut; npm test passes; app build passes",
+      "done": true,
+      "note": "Done 11 Dec 2026: app/src/privacy.ts giftOriginText (description or original_details, cleaned, cut to 160), cached from indexer reads in chain.ts; Sell and private deal show the exact line with an \"I understand\" tick before continuing; chat shows the line under the safety bar. tests/ChatPrivacy.spec.ts; npm test 286 pass; app build passes."
+    },
+    {
+      "id": 53,
+      "task": "Deal chat privacy: wallet check. When the person's chat wallet is known (Chats screen), look at what the wallet holds once and, if it holds a Telegram username, a +888 number, a .ton name (official TON DNS collection EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz) or a gift with public \"Gifted by\" details, say plainly that this wallet can point to them, name what was found, and suggest chatting from a separate wallet. Dismissible; shows again if something new is found. Never say a wallet is clean or safe",
+      "test": "New tests in tests/ cover: each kind is found, nothing found gives no note, the dismiss key changes when findings change, the wording never says clean/safe/anonymous/private; npm test passes; app build passes",
+      "done": true,
+      "note": "Done 11 Dec 2026: Chats screen WalletPrivacyNote looks once per session at the chat wallet's NFTs (usernames, +888 numbers, .ton names, gifts with a Gifted-by line) and names up to 3 per kind with a separate-wallet tip; Got it hides it until findings change (exposureKey). Tests in tests/ChatPrivacy.spec.ts, incl. banned-words check."
+    },
+    {
+      "id": 54,
+      "task": "Deal chat privacy wording in the app: add \"Your wallet is public\" as a point in the once-only Before you chat sheet (shown again once to everyone), and the same caveat in the Privacy page chat section and on-device storage list. Words agreed in the 6-AI spar; banned: anonymous, private, secure, untraceable, \"without knowing who they are\", first/only",
+      "test": "App build passes; the sheet and Privacy page show the new lines; npm test passes",
+      "done": true,
+      "note": "Done 11 Dec 2026: Before you chat sheet has point 5 \"Your wallet is public.\" (key bumped to v2 so everyone sees it once); Privacy page chat section and on-device list updated. Checked in a mocked dark-theme screenshot."
+    },
+    {
+      "id": 55,
+      "task": "Website: new step \"04 / TALK\" after 03 / SWAP in How it works (owner asked 11 Dec 2026), same style, with a real dark-theme chat screenshot. Headline \"Message sellers without sharing your Telegram profile.\", lines agreed in the 6-AI spar (they see only your wallet address; agree a price then start escrow from the same chat; your wallet is public, use a separate wallet for more privacy). Heading becomes four moves. FAQ \"Who can read my deal chat?\" gets the same caveat. Security log entry (doc + website) for items 50-52. Show the owner a preview before merge",
+      "test": "Site renders (desktop and phone screenshot checked), no banned words in the new text, npm test passes",
+      "done": true,
+      "note": "Done 11 Dec 2026: site 04 / TALK article with app6.jpg (real app build, mocked data), heading Four moves, FAQ caveat, Security updates 12 Dec entry (site + docs/SECURITY_REVIEW.md), test counts 286 / 280+. Desktop and phone screenshots checked; preview sent to owner with the PR."
     }
   ]
 }

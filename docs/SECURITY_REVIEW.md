@@ -21,6 +21,14 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   the date can't be read. This is checked when the item opens and again right before your wallet opens. Every
   sale renews a domain for a year, and who can edit it always moves with it (checked on the blockchain). See
   `docs/TON_DOMAINS.md`. (PR #74)
+- **Privacy warnings in deal chat.** In a chat the other person sees only your wallet address, but a wallet is
+  public. Telegram gifts can carry public "original details" ("Gifted by NAME to NAME", with both Telegram user
+  ids) in their metadata and on their t.me/nft page, and a Telegram username, +888 number or .ton name in a wallet
+  can be tied to its owner. Before someone lists a gift that shows such a line (or puts it in a private deal), the
+  app now shows the exact line and asks them to confirm; a chat about that gift shows it too. The Chats screen
+  looks once at what the chat wallet holds and, if it finds one of these, says so and suggests a separate wallet.
+  The "Before you chat" sheet gained "Your wallet is public", shown once more to everyone. Read-only, app only:
+  no contract or chat server change. (PR #76)
 
 ### 11 Dec 2026
 - **Deal chat server reviewed line by line.** Five AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek) argued

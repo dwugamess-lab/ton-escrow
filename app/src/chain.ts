@@ -4,6 +4,7 @@ import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionKind,
 import { indexFetch, throttledAdapter } from './throttle';
 import { DomainCheck, DomainStatus, domainLabel, domainTradeCheck, isTonDnsCollection } from './tonDomains';
 import { TELEMINT_MIN_BALANCE, TG_NUMBERS, TG_USERNAMES, giftImageFromUri, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor } from './telegramItems';
+import { giftOriginText } from './privacy';
 import {
     Marketplace, storeCreateSale, storeCreateOffer, storeCreateDeal, CollectionCfg,
 } from './contracts/Marketplace_Marketplace';
@@ -127,7 +128,7 @@ export async function nftData(nft: Address): Promise<NftInfo | null> {
 // ---------- the connected wallet's NFTs (for the Sell / Deal pickers) ----------
 /** group: one per collection. key is the collection address (or 'none'); label is our
  *  vetted name, else the collection's own name marked unverified (metadata is untrusted). */
-export type OwnedNft = { address: Address; collection: Address | null; name: string; collectionName: string | null; group: { key: string; label: string; vetted: boolean } };
+export type OwnedNft = { address: Address; collection: Address | null; name: string; collectionName: string | null; group: { key: string; label: string; vetted: boolean }; giftOrigin: string | null };
 
 /** A display name for an item. Names in metadata are written by whoever made the
  *  collection, so they are shown only as a label: what is traded is always the
@@ -161,6 +162,33 @@ function rememberImage(n: any): void {
         if (img) imageCache.set(Address.parse(n.address).toRawString(), img);
     } catch { /* pictures are best effort */ }
 }
+/** The public "Gifted by … to …" line of vetted Telegram gifts (item 52), by raw item address.
+ *  null = the indexer showed no such line; missing = not looked up yet. */
+const originCache = new Map<string, string | null>();
+function rememberOrigin(n: any, meta: any): string | null {
+    try {
+        if (!n?.collection_address || knownCollectionKind(Address.parse(n.collection_address)) !== 'gift') return null;
+        const line = giftOriginText(meta?.token_info?.[0]);
+        originCache.set(Address.parse(n.address).toRawString(), line);
+        return line;
+    } catch { return null; }
+}
+/** The public "Gifted by" line of a vetted gift, null if it shows none, undefined if not looked up yet. */
+export function cachedGiftOrigin(nft: Address): string | null | undefined {
+    return originCache.get(nft.toRawString());
+}
+/** Looks the item up if needed (best effort: undefined when the indexer can't be reached). */
+export async function giftOrigin(nft: Address): Promise<string | null | undefined> {
+    if (!originCache.has(nft.toRawString())) {
+        try {
+            const j = await indexFetch(`${INDEX_API}/nft/items?address=${encodeURIComponent(nft.toRawString())}&limit=1`);
+            for (const n of j.nft_items ?? []) { rememberImage(n); rememberOrigin(n, j.metadata?.[n.address]); }
+            if (!originCache.has(nft.toRawString())) originCache.set(nft.toRawString(), null);
+        } catch { return undefined; }
+    }
+    return originCache.get(nft.toRawString());
+}
+
 /** The picture for an item, if it is a vetted Telegram gift whose name was loaded. */
 export function nftImage(nft: Address | string | null | undefined): string | null {
     if (!nft) return null;
@@ -182,10 +210,11 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
                 const collectionName = collection ? knownCollectionName(collection) : null;
                 const name = nftLabel(n, j.metadata?.[n.address]);
                 rememberImage(n);
+                const giftOrigin = rememberOrigin(n, j.metadata?.[n.address]);
                 const own = collection ? j.metadata?.[n.collection_address]?.token_info?.[0]?.name : null;
                 const ownName = typeof own === 'string' && own.trim() ? own.trim().slice(0, 40) : (collection ? 'Collection ' + collection.toString().slice(-6) : 'No collection');
                 const group = { key: collection ? collection.toRawString() : 'none', label: collectionName ?? ownName, vetted: !!collectionName };
-                out.push({ address, collection, name, collectionName, group });
+                out.push({ address, collection, name, collectionName, group, giftOrigin });
             } catch { /* skip malformed entries */ }
         }
         if (items.length < 100) break;
@@ -228,7 +257,7 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
         try {
             const j = await indexFetch(`${INDEX_API}/nft/items?${q}&limit=50`);
             for (const n of j.nft_items ?? []) {
-                try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); rememberImage(n); } catch { /* skip */ }
+                try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); rememberImage(n); rememberOrigin(n, j.metadata?.[n.address]); } catch { /* skip */ }
             }
         } catch { /* names are best effort */ }
     }
