@@ -132,4 +132,82 @@ export const GIFT_COLLECTIONS_MAINNET: { address: string; name: string }[] = [
     { address: 'EQDeX0F1GDugNjtxkFRihu9ZyFFumBv2jYF5Al1thx2ADDQs', name: "Mighty Arms" },
     // Timeless Books: Getgems 30-day rank 66, floor 7.3 GRAM (11 Dec 2026)
     { address: 'EQC212djrq0gglQXi8MSFX1bcw4LHw3Es62lKvt1lZzzsYuF', name: "Timeless Books" },
+    // Heroic Helmets: Getgems 30-day rank 67, floor 223.3 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAlROpjm1k1mW30r61qRx3lYHsZkTKXVSiaHEIhOlnYA4oy', name: "Heroic Helmets" },
+    // Ginger Cookies: Getgems 30-day rank 68, floor 8 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQBCe75G0AhjqC64B7H_BHP0wgfONX_x98rszmsEwndDVAjG', name: "Ginger Cookies" },
+    // Crystal Balls: Getgems 30-day rank 69, floor 22 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAtgbhSHOqTxjuRLLOAab6T66FPcQWTNd_DT3VgCG1-tHJw', name: "Crystal Balls" },
+    // Happy Brownies: Getgems 30-day rank 70, floor 7.2 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQB1ATaKGNYk6T5R2cA18BOF-KB_idaKKigwYI2jtjWuLg8n', name: "Happy Brownies" },
+    // Xmas Stockings: Getgems 30-day rank 71, floor 6.9 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQDz_VecErEBTLOTiR1tq0VS3lZuHHqhYmhZbthcrbFk7ztK', name: "Xmas Stockings" },
+    // Fine Pens: Getgems 30-day rank 72, floor 12.4 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQBCwFnalN0aGzoJgVihtMLTeXuKO_tHIxq7bddNlnH2JoVB', name: "Fine Pens" },
+    // Desk Calendars: Getgems 30-day rank 73, floor 7.6 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQBMcfMAZlMUr1W3X8kdEw3fJMUAaWH4-XcmE5R5RfFIY0E2', name: "Desk Calendars" },
+    // Jelly Bunnies: Getgems 30-day rank 74, floor 14 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAwzubeoJwnqmmBuTPpnUSurRzWPB8ERzcfzx55Z2YjE0jx', name: "Jelly Bunnies" },
+    // Whip Cupcakes: Getgems 30-day rank 75, floor 6.9 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAo_snApDDqF6GKV0xe_T5oe28r842gJtgmkgPMhX0-dRkh', name: "Whip Cupcakes" },
+    // Electric Skulls: Getgems 30-day rank 76, floor 41.5 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAOYYJib8K6-91TjeOYRbWEtbtRJHXKoWltnULwdaqd7mR5', name: "Electric Skulls" },
+    // Sakura Flowers: Getgems 30-day rank 77, floor 14.9 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQCDBbQYbv3n91TwywBRD9YrJNuNVmbD3Sprpq6hWIDHVu4p', name: "Sakura Flowers" },
+    // Moon Pendants: Getgems 30-day rank 78, floor 9.7 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQC7oPa-gJDZ6JRwW0WW4WH_Vjn7ioKmfDdFItD7nYFGdbuU', name: "Moon Pendants" },
+    // Love Potions: Getgems 30-day rank 79, floor 24.8 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQD7yDu2WCgd9Uzx1dF_DQkWK7IZJJ4Mp9M9g1rGUUiQE43m', name: "Love Potions" },
+    // Restless Jars: Getgems 30-day rank 81, floor 7.7 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQDycOgkLwcfPDokh8q-2DIUzVhPetdFuZmwrFYFP6i1nZ_u', name: "Restless Jars" },
+    // Artisan Bricks: Getgems 30-day rank 82, floor 95 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQA2RI7XvIs9wJQKrxkTb7YtpeUuaD-p0eT5uBe4bkcGT2bd', name: "Artisan Bricks" },
+    // Bunny Muffins: Getgems 30-day rank 83, floor 13.9 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQA3-i1IUFjWyDhaIoCGdYUB4nt2IYaT3T-95CHPrSvV3AfX', name: "Bunny Muffins" },
+    // Jester Hats: Getgems 30-day rank 84, floor 6.8 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQCBK_JBASAA5XVz1D17Pn--kQaMWm0b9wReVtsEdRO4Tgy9', name: "Jester Hats" },
+    // B-Day Candles: Getgems 30-day rank 85, floor 7.3 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQCwEFfUbbR-22fn3VgxUpBil7bwBQqEHm7wgQYbWY9c08YJ', name: "B-Day Candles" },
+    // Party Sparklers: Getgems 30-day rank 86, floor 7.6 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQCa1I09fE9UoTV6awM6QC9-fkv51hoii24w1tJoFfigG_ax', name: "Party Sparklers" },
+    // Gem Signets: Getgems 30-day rank 87, floor 83 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAqtF5tZIgNZal80ChzdPMvZCN8OEbJCVJPn_0xNPghQJPW', name: "Gem Signets" },
+    // Hanging Stars: Getgems 30-day rank 88, floor 13 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQB8zLzEOFQK3qTyMYgPD8BuzmNwblnouqaB80PW-s2E7nct', name: "Hanging Stars" },
+    // Lunar Snakes: Getgems 30-day rank 89, floor 7 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQC2lsUy1SKxJEJBwj5ZCfVnLPvAqDqy5c26Xg8xS_pDTXGk', name: "Lunar Snakes" },
+    // Candy Canes: Getgems 30-day rank 90, floor 7 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQDLM65t0shS7gZAg0lMltGHYhsU94PzsMJHhYibmRV7kdUs', name: "Candy Canes" },
+    // Spy Agarics: Getgems 30-day rank 91, floor 9.9 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQD6mH9bwbn6S3M_tCRWOvqAIW8M34kRwbI01niGLRPeDPsl', name: "Spy Agarics" },
+    // Berry Boxes: Getgems 30-day rank 92, floor 14.5 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQB4x3sT1DVdODzay3H-4VJIdOooS5-kTgyKcYMZWogPOsiq', name: "Berry Boxes" },
+    // Mini Oscars: Getgems 30-day rank 93, floor 98.9 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQCZxxFMS-y1hcGADL6EPB7usNstQqD9u-yBaYpXVVMr75NF', name: "Mini Oscars" },
+    // Homemade Cakes: Getgems 30-day rank 94, floor 7.8 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQCefrjhCD2_7HRIr2lmwt9ZaqeG_tdseBvADC66833kBS3y', name: "Homemade Cakes" },
+    // Top Hats: Getgems 30-day rank 95, floor 14.9 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQADvJxMxCHA7fRlYjoceBORf7RwKs0rzjVaKepQACMnZzG7', name: "Top Hats" },
+    // Winter Wreaths: Getgems 30-day rank 96, floor 8.3 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQC8WVW9DSN4PPfFlCW2AHJkXxBUHBFsvnhXiYqSTpD7tXsp', name: "Winter Wreaths" },
+    // Fresh Socks: Getgems 30-day rank 97, floor 7.5 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAUffQWl09_yhXDTp8oN13Px8ygPm0xcyNGhHOiONV-x3om', name: "Fresh Socks" },
+    // Tama Gadgets: Getgems 30-day rank 99, floor 7 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQA_kx2WOydXWzYUYO1DP80aHl4yhlLGYhxjPAtRPNjMgfYM', name: "Tama Gadgets" },
+    // Genie Lamps: Getgems 30-day rank 100, floor 49.9 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQCt2C3yCRNX267B3l6h1QsU6agm4ZgTAb7NpVGiFKlBXOAA', name: "Genie Lamps" },
+    // Snow Globes: Getgems 30-day rank 101, floor 11 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAPNu648fe_uqUoeH6V_-fIDJYea_5Xu2rXn6iZFil49bMY', name: "Snow Globes" },
+    // Bow Ties: Getgems 30-day rank 102, floor 8.4 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQDpxJ6VAwUA-tX6w8ACnoAJLrP3hKWmieBl71uv1_qKRD3x', name: "Bow Ties" },
+    // Surge Boards: Getgems 30-day rank 103, floor 10.3 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQDLda715GocP1sYDkCecPhO7eFNsNvARD4pumbGSan96wvZ', name: "Surge Boards" },
+    // Magic Potions: Getgems 30-day rank 104, floor 82.6 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQAtFU9GrGfix4UG9DOivN58QxvgBJUaAZ_pdZBZCmbhKo4P', name: "Magic Potions" },
+    // Pet Snakes: Getgems 30-day rank 105, floor 7 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQBBLRFtC_3PLxNpWX5nfchwapk7eWcG3dzKoxbV6cWzqROo', name: "Pet Snakes" },
+    // Star Notepads: Getgems 30-day rank 106, floor 7.7 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQBAXR68f1UgRhToFR_bXY1zPJy5O6sm2St0CRTo92BTxGiH', name: "Star Notepads" },
+    // Valentine Boxes: Getgems 30-day rank 107, floor 19.8 GRAM (11 Dec 2026, batch 3)
+    { address: 'EQDjBdu3zS-JT94OwIup4KVNaQjxDzGcIPRJ24Ha0Y8jLw83', name: "Valentine Boxes" },
 ];

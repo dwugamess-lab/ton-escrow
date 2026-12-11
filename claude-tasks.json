@@ -316,7 +316,8 @@
       "id": 44,
       "task": "Telegram gifts, batch 3 (owner approved 11 Dec 2026: 'add the top 100 gifts'): add the rest of the top 100 Telegram gift collections on Getgems (by 30-day volume) that are not yet listed, with the same 6 on-chain checks as items 31 and 37 (known v1/v2 item code, no owner, no royalty, no editor, first transaction from the gift deployer, real on-chain items). A collection that fails any check or has a new item code is held back and reported, not added. Mirage Lamps stays out (owner decision 11 Dec). Floor price must be under the 500 GRAM beta cap (rule 6 in docs/GIFT_COLLECTIONS.md); collections skipped for their floor are listed in the report",
       "test": "Every new address has its check recorded in docs/GIFT_COLLECTIONS.md; tests/GiftCollections.spec.ts passes; npm test passes; app build passes",
-      "done": false
+      "done": true,
+      "note": "Dec 11 (SGT): 39 collections added (Getgems 30-day ranks 67-107; with ranks 1-66 that is the top 100 gift collections). All 39 passed the 6 checks: gift deployer first, no owner, no royalty, 2 sample items with Fragment gift metadata, no editor, known v1/v2 code; all floors under 500 GRAM. Not gifts, skipped: CloudSIM, CRYPTEL Numbers, DOGS Origins. App list and chat-server COLLECTIONS now hold 95 gift collections; the COLLECTIONS setting is ~4.8 KB, near Cloudflare's 5 KB limit (noted in docs/GIFT_COLLECTIONS.md). npm test 244/244; app build and chat-server dry run pass."
     },
     {
       "id": 45,

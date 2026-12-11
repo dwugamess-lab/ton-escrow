@@ -27,7 +27,7 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   "this item doesn't exist". (PR #51)
 - **Honest chat keeping time.** The "Before you chat" note now states the real rule: quiet chats are archived
   after 30 days and deleted one year after the last message. (PR #52)
-- **Telegram gifts only after on-chain checks.** Each of the 56 gift collections was checked on the blockchain
+- **Telegram gifts only after on-chain checks.** Each of the 95 gift collections was checked on the blockchain
   against six rules: made by Telegram's gift deployer, no owner who could change it, no royalty, items that
   nobody can edit, a known fixed item code, and Fragment's gift data. One collection was held back because it
   broke a strict rule. See `docs/GIFT_COLLECTIONS.md`. (PR #62, #65)
