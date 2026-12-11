@@ -54,7 +54,7 @@ private-deal minimum fee ≤ 1 GRAM. A trade keeps the fee it was created with, 
 touches open trades.
 
 Only vetted collections can be bought or paid for in the app. Today that is Telegram Usernames,
-Anonymous Telegram Numbers and 56 Telegram gift collections (each checked on-chain, see `docs/GIFT_COLLECTIONS.md`). A collection is added only if its items cannot be edited (see the
+Anonymous Telegram Numbers and 95 Telegram gift collections (each checked on-chain, see `docs/GIFT_COLLECTIONS.md`). A collection is added only if its items cannot be edited (see the
 "bait-and-switch" policy in `docs/SECURITY_REVIEW.md`).
 
 ## How the security was checked

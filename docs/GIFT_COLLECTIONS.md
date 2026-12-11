@@ -112,7 +112,67 @@ code as batch 1 (hash starting `iEEMIg+C`).
 | Mighty Arms | `EQDeX0F1GDugNjtxkFRihu9ZyFFumBv2jYF5Al1thx2ADDQs` | 65 | 157.8 | 2025-09-19 | v2 | `mightyarm.json` |
 | Timeless Books | `EQC212djrq0gglQXi8MSFX1bcw4LHw3Es62lKvt1lZzzsYuF` | 66 | 7.3 | 2026-04-11 | v2 | `timelessbook.json` |
 
+## Batch 3 (checked 11 Dec 2026, toncenter v3)
+The owner asked for the top 100 gift collections. Ranks 1 to 66 held 61 gift collections (56 on
+the list, plus Plush Pepes, Resistance Dogs, Heart Lockets and Intelligence Cups, skipped for their
+floor, and Mirage Lamps, held back). So batch 3 is the next 39 gift collections, Getgems 30-day
+ranks 67 to 107. Not gifts, so not included: CloudSIM (80), CRYPTEL Numbers (98), DOGS Origins
+(114). Getgems lists Homemade Cakes under a name link (`tonkinside-in-telegram`), so its address
+was taken from its Getgems page and then checked on-chain like the others.
+
+For all 39 below: deployed by the gift deployer (point 1), no owner (2), no royalty (3), and 2
+sample items each (the 8th and 9th item the indexer lists) had Fragment gift metadata, no editor
+and a known code (4, 5). Floors are Getgems' on 11 Dec 2026, all under 500 GRAM (6). Same
+collection code as batches 1 and 2 (hash starting `iEEMIg+C`). None failed a check.
+
+| Collection | Address | Getgems 30-day rank | Floor (GRAM) | Deployed (UTC) | Item code | Collection metadata |
+|---|---|---|---|---|---|---|
+| Heroic Helmets | `EQAlROpjm1k1mW30r61qRx3lYHsZkTKXVSiaHEIhOlnYA4oy` | 67 | 223.3 | 2025-06-06 | v2 | `heroichelmet.json` |
+| Ginger Cookies | `EQBCe75G0AhjqC64B7H_BHP0wgfONX_x98rszmsEwndDVAjG` | 68 | 8 | 2025-02-17 | v2 | `gingercookie.json` |
+| Crystal Balls | `EQAtgbhSHOqTxjuRLLOAab6T66FPcQWTNd_DT3VgCG1-tHJw` | 69 | 22 | 2025-02-17 | v2 | `crystalball.json` |
+| Happy Brownies | `EQB1ATaKGNYk6T5R2cA18BOF-KB_idaKKigwYI2jtjWuLg8n` | 70 | 7.2 | 2025-10-28 | v2 | `happybrownie.json` |
+| Xmas Stockings | `EQDz_VecErEBTLOTiR1tq0VS3lZuHHqhYmhZbthcrbFk7ztK` | 71 | 6.9 | 2025-05-23 | v2 | `xmasstocking.json` |
+| Fine Pens | `EQBCwFnalN0aGzoJgVihtMLTeXuKO_tHIxq7bddNlnH2JoVB` | 72 | 12.4 | 2026-08-24 | v2 | `finepen.json` |
+| Desk Calendars | `EQBMcfMAZlMUr1W3X8kdEw3fJMUAaWH4-XcmE5R5RfFIY0E2` | 73 | 7.6 | 2025-02-17 | v2 | `deskcalendar.json` |
+| Jelly Bunnies | `EQAwzubeoJwnqmmBuTPpnUSurRzWPB8ERzcfzx55Z2YjE0jx` | 74 | 14 | 2025-01-23 | v1 | `jellybunny.json` |
+| Whip Cupcakes | `EQAo_snApDDqF6GKV0xe_T5oe28r842gJtgmkgPMhX0-dRkh` | 75 | 6.9 | 2025-07-23 | v2 | `whipcupcake.json` |
+| Electric Skulls | `EQAOYYJib8K6-91TjeOYRbWEtbtRJHXKoWltnULwdaqd7mR5` | 76 | 41.5 | 2025-03-26 | v2 | `electricskull.json` |
+| Sakura Flowers | `EQCDBbQYbv3n91TwywBRD9YrJNuNVmbD3Sprpq6hWIDHVu4p` | 77 | 14.9 | 2025-03-05 | v2 | `sakuraflower.json` |
+| Moon Pendants | `EQC7oPa-gJDZ6JRwW0WW4WH_Vjn7ioKmfDdFItD7nYFGdbuU` | 78 | 9.7 | 2025-08-29 | v2 | `moonpendant.json` |
+| Love Potions | `EQD7yDu2WCgd9Uzx1dF_DQkWK7IZJJ4Mp9M9g1rGUUiQE43m` | 79 | 24.8 | 2025-03-05 | v2 | `lovepotion.json` |
+| Restless Jars | `EQDycOgkLwcfPDokh8q-2DIUzVhPetdFuZmwrFYFP6i1nZ_u` | 81 | 7.7 | 2025-06-06 | v2 | `restlessjar.json` |
+| Artisan Bricks | `EQA2RI7XvIs9wJQKrxkTb7YtpeUuaD-p0eT5uBe4bkcGT2bd` | 82 | 95 | 2025-09-19 | v2 | `artisanbrick.json` |
+| Bunny Muffins | `EQA3-i1IUFjWyDhaIoCGdYUB4nt2IYaT3T-95CHPrSvV3AfX` | 83 | 13.9 | 2025-02-17 | v2 | `bunnymuffin.json` |
+| Jester Hats | `EQCBK_JBASAA5XVz1D17Pn--kQaMWm0b9wReVtsEdRO4Tgy9` | 84 | 6.8 | 2025-02-17 | v2 | `jesterhat.json` |
+| B-Day Candles | `EQCwEFfUbbR-22fn3VgxUpBil7bwBQqEHm7wgQYbWY9c08YJ` | 85 | 7.3 | 2025-02-17 | v2 | `bdaycandle.json` |
+| Party Sparklers | `EQCa1I09fE9UoTV6awM6QC9-fkv51hoii24w1tJoFfigG_ax` | 86 | 7.6 | 2025-02-17 | v2 | `partysparkler.json` |
+| Gem Signets | `EQAqtF5tZIgNZal80ChzdPMvZCN8OEbJCVJPn_0xNPghQJPW` | 87 | 83 | 2025-06-06 | v2 | `gemsignet.json` |
+| Hanging Stars | `EQB8zLzEOFQK3qTyMYgPD8BuzmNwblnouqaB80PW-s2E7nct` | 88 | 13 | 2025-02-17 | v2 | `hangingstar.json` |
+| Lunar Snakes | `EQC2lsUy1SKxJEJBwj5ZCfVnLPvAqDqy5c26Xg8xS_pDTXGk` | 89 | 7 | 2025-02-17 | v2 | `lunarsnake.json` |
+| Candy Canes | `EQDLM65t0shS7gZAg0lMltGHYhsU94PzsMJHhYibmRV7kdUs` | 90 | 7 | 2025-03-26 | v2 | `candycane.json` |
+| Spy Agarics | `EQD6mH9bwbn6S3M_tCRWOvqAIW8M34kRwbI01niGLRPeDPsl` | 91 | 9.9 | 2025-01-23 | v1 | `spyagaric.json` |
+| Berry Boxes | `EQB4x3sT1DVdODzay3H-4VJIdOooS5-kTgyKcYMZWogPOsiq` | 92 | 14.5 | 2025-01-23 | v1 | `berrybox.json` |
+| Mini Oscars | `EQCZxxFMS-y1hcGADL6EPB7usNstQqD9u-yBaYpXVVMr75NF` | 93 | 98.9 | 2025-02-17 | v2 | `minioscar.json` |
+| Homemade Cakes | `EQCefrjhCD2_7HRIr2lmwt9ZaqeG_tdseBvADC66833kBS3y` | 94 | 7.8 | 2025-01-23 | v1 | `homemadecake.json` |
+| Top Hats | `EQADvJxMxCHA7fRlYjoceBORf7RwKs0rzjVaKepQACMnZzG7` | 95 | 14.9 | 2025-03-05 | v2 | `tophat.json` |
+| Winter Wreaths | `EQC8WVW9DSN4PPfFlCW2AHJkXxBUHBFsvnhXiYqSTpD7tXsp` | 96 | 8.3 | 2025-03-26 | v2 | `winterwreath.json` |
+| Fresh Socks | `EQAUffQWl09_yhXDTp8oN13Px8ygPm0xcyNGhHOiONV-x3om` | 97 | 7.5 | 2025-09-23 | v2 | `freshsocks.json` |
+| Tama Gadgets | `EQA_kx2WOydXWzYUYO1DP80aHl4yhlLGYhxjPAtRPNjMgfYM` | 99 | 7 | 2025-03-26 | v2 | `tamagadget.json` |
+| Genie Lamps | `EQCt2C3yCRNX267B3l6h1QsU6agm4ZgTAb7NpVGiFKlBXOAA` | 100 | 49.9 | 2025-02-17 | v2 | `genielamp.json` |
+| Snow Globes | `EQAPNu648fe_uqUoeH6V_-fIDJYea_5Xu2rXn6iZFil49bMY` | 101 | 11 | 2025-03-26 | v2 | `snowglobe.json` |
+| Bow Ties | `EQDpxJ6VAwUA-tX6w8ACnoAJLrP3hKWmieBl71uv1_qKRD3x` | 102 | 8.4 | 2025-06-06 | v2 | `bowtie.json` |
+| Surge Boards | `EQDLda715GocP1sYDkCecPhO7eFNsNvARD4pumbGSan96wvZ` | 103 | 10.3 | 2026-07-12 | v2 | `surgeboard.json` |
+| Magic Potions | `EQAtFU9GrGfix4UG9DOivN58QxvgBJUaAZ_pdZBZCmbhKo4P` | 104 | 82.6 | 2025-01-23 | v1 | `magicpotion.json` |
+| Pet Snakes | `EQBBLRFtC_3PLxNpWX5nfchwapk7eWcG3dzKoxbV6cWzqROo` | 105 | 7 | 2025-05-23 | v2 | `petsnake.json` |
+| Star Notepads | `EQBAXR68f1UgRhToFR_bXY1zPJy5O6sm2St0CRTo92BTxGiH` | 106 | 7.7 | 2025-02-17 | v2 | `starnotepad.json` |
+| Valentine Boxes | `EQDjBdu3zS-JT94OwIup4KVNaQjxDzGcIPRJ24Ha0Y8jLw83` | 107 | 19.8 | 2025-07-24 | v2 | `valentinebox.json` |
+
 ## Later batches
 Add the next collections by 30-day volume in the same way: check all 6 points, add a row
 here, add the address to `app/src/giftCollections.ts` and `chat-server/wrangler.toml`, run
 `npm test`, and open a pull request for the owner.
+
+**Size limit to watch:** Cloudflare caps one text setting (like `COLLECTIONS` in
+`chat-server/wrangler.toml`) at about 5 KB. After batch 3 it is about 4.8 KB (97 addresses), so the
+next batch must first move the chat server's list into code (for example, read it from
+`app/src/giftCollections.ts` at build time) instead of making the setting longer.
