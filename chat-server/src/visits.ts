@@ -46,6 +46,19 @@ export async function visitsRollup(db: D1, t: number): Promise<number> {
     return days.length;
 }
 
+
+/** .ton checks run on the website (its /check page): a count per Singapore day and a lifetime total in
+ *  `meta` ('checks:YYYY-MM-DD', 'checks:total'). Only numbers, never which names or who. */
+async function checks(db: D1, key: string): Promise<number> {
+    const row = await db.prepare('SELECT value FROM meta WHERE key = ?1').bind(key).first<{ value: string }>();
+    const v = Number(row?.value ?? 0);
+    return Number.isSafeInteger(v) && v >= 0 ? v : 0;
+}
+async function checksLine(db: D1, day: string, label: string): Promise<string> {
+    const [d, total] = [await checks(db, 'checks:' + day), await checks(db, 'checks:total')];
+    return `.ton checks (/check) ${label}: ${n(d)}. All time: ${n(total)}.`;
+}
+
 type Row = { day: string; views: number; bots: number; visitors: number | null };
 
 async function rows(db: D1, from: string, to: string) {
@@ -71,6 +84,7 @@ export async function visitsReport(db: D1, t: number): Promise<string | null> {
         `Since ${dayLabel(first.d)}: ${plural(sum(all, 'views'), 'view', 'views')}.`,
     ];
     if (y?.bots) lines.push(`Not counted: ${plural(y.bots, 'visit', 'visits')} by bots and link previews.`);
+    lines.push(await checksLine(db, yesterday, dayLabel(yesterday)));
     lines.push('', 'Rough numbers: people on the same Wi-Fi count as one, one person on two devices as two. Send /visits for today so far.');
     return lines.join('\n');
 }
@@ -88,6 +102,7 @@ export async function visitsNow(db: D1, t: number): Promise<string> {
     const lines = [`Website visits today so far (${dayLabel(today)}, Singapore time): ${plural(d?.views ?? 0, 'page view', 'page views')} by about ${plural(seen?.c ?? 0, 'person', 'people')}.`];
     if (d?.bots) lines.push(`Bots and link previews, not counted: ${n(d.bots)}.`);
     if (y) lines.push(`Yesterday: ${plural(y.views, 'view', 'views')}${y.visitors !== null ? `, about ${plural(y.visitors, 'person', 'people')}` : ''}.`);
+    lines.push(await checksLine(db, today, 'today so far'));
     return lines.join('\n');
 }
 

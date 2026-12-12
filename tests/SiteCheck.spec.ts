@@ -3,14 +3,15 @@
 // fake toncenter whose answers have the same shape as real mainnet answers (checked 12 Dec 2026).
 import { readFileSync } from 'node:fs';
 import { beginCell } from '@ton/core';
+import { DatabaseSync } from 'node:sqlite';
 
 const SITE = __dirname + '/../site/';
 const src = readFileSync(SITE + '_worker.js', 'utf8');
 const html = readFileSync(SITE + 'index.html', 'utf8');
 const mod: any = { exports: {} };
-new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR };')(mod);
+new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine };')(mod);
 const worker = mod.exports;
-const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR } = worker.__t;
+const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine } = worker.__t;
 
 const ITEM = '0:F1E336111A112CABA4666B33CB311DF529E3B1BCBDE9FE7715F2E171346729DE';
 const ITEM_F = 'EQDx4zYRGhEsq6RmazPLMR31KeOxvL3p_ncV8uFxNGcp3m59';
@@ -194,4 +195,45 @@ describe('free .ton lookup (/check)', () => {
         expect(Object.keys(r).sort()).toEqual(['auctionEnd', 'bid', 'expiresAt', 'inAuction', 'item', 'moreTransfers', 'name', 'nowSec', 'owner', 'ownerIsWallet', 'seller', 'status', 'transfers'].sort());
         expect(r.expiresAt).toBe(LAST_FILL + DNS_ONE_YEAR);
     });
+
+    it('counts answered checks per day (numbers only), skips bots and odd input, and shows the total from 100', async () => {
+        const db = new DatabaseSync(':memory:');
+        db.exec(readFileSync(__dirname + '/../chat-server/schema.sql', 'utf8'));
+        const d1 = { prepare: (sql: string) => { const st = (args: any[]) => ({
+            bind: (...a: any[]) => st(a),
+            first: async () => (db.prepare(sql).get(...args) as any) ?? null,
+            run: async () => db.prepare(sql).run(...args),
+        }); return st([]); } };
+        const waits: Promise<unknown>[] = [];
+        const envDb = { ...env, VISITS: d1 };
+        const realFetch = global.fetch;
+        (global as any).fetch = fakeFetch;
+        const go = async (q: string, ua = 'Mozilla/5.0 (iPhone)') => {
+            const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check' + q, { headers: { 'User-Agent': ua } }), envDb, { waitUntil: (p: Promise<unknown>) => waits.push(p) });
+            const text = await res.text();
+            await Promise.all(waits.splice(0));
+            return text;
+        };
+        try {
+            await go('?d=sexcontact.ton');
+            await go('?d=sexcontact.ton');
+            await go('?d=sexcontact.ton', 'TelegramBot (like TwitterBot)');   // link preview: not counted
+            await go('?d=%3Cnope%3E');                                         // not a name: not counted
+            await go('');                                                      // empty form: not counted
+            fail = 500;
+            await go('?d=sexcontact.ton');                                     // service down: not counted
+            fail = null;
+            const rows = db.prepare("SELECT key, value FROM meta WHERE key LIKE 'checks:%' ORDER BY key").all() as any[];
+            expect(rows).toHaveLength(2);
+            expect(rows.find((r) => r.key === 'checks:total').value).toBe('2');
+            expect(rows.find((r) => r.key !== 'checks:total').key).toMatch(/^checks:\d{4}-\d{2}-\d{2}$/);
+            // Nothing about the name is stored anywhere.
+            expect(JSON.stringify(db.prepare('SELECT * FROM meta').all())).not.toContain('sexcontact');
+            // Hidden below 100, shown from 100 (the total is re-read at most every 10 minutes).
+            expect(checksLine(99)).toBe('');
+            expect(checksLine(1234)).toContain('<b>1,234</b> checks run so far');
+            expect(await countCheck(new Request('https://x/check'), {})).toBe('off');
+        } finally { global.fetch = realFetch; }
+    });
 });
+
