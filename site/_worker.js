@@ -177,8 +177,6 @@ const TONCENTER = 'https://toncenter.com/api/v3';
 const CHECK_CACHE_SECONDS = 300;
 const MAX_TRANSFERS = 10;
 const NANO = 1_000_000_000n;
-// The check page has a form, so it may send that form to this site (and nowhere else).
-const CHECK_HEADERS = { ...SECURITY_HEADERS, 'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy'].replace("form-action 'self'", "form-action 'self'") };
 
 /** What the visitor typed -> a .ton name, an NFT address, or "bad". Empty -> null (show the empty form). */
 function parseQuery(raw) {
