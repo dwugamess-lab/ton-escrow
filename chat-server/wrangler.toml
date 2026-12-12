@@ -22,7 +22,9 @@ database_id = "8ee796d3-74b5-47b2-be7b-82ea30b19d41"
 [vars]
 TON_NETWORK = "mainnet"
 FRONTEND_DOMAIN = "twinseal.pages.dev"
-FRONTEND_ORIGINS = "https://twinseal.pages.dev"
+# Second origin = the test copy of the app (Cloudflare preview of Claude's branch) used for the owner's
+# locked-chat phone test, item 66. Locked chat there works only for E2EE_TESTERS. Remove after item 66.
+FRONTEND_ORIGINS = "https://twinseal.pages.dev,https://claude-project-thread-ezhh6a.twinseal.pages.dev"
 # From config/registry.mainnet.json and config/collections.mainnet.json, plus the Telegram gift
 # collections in app/src/giftCollections.ts (docs/GIFT_COLLECTIONS.md; tests check they match),
 # plus the official TON DNS collection for .ton domains (docs/TON_DOMAINS.md):
@@ -36,6 +38,8 @@ CHAT_ANY_ITEM = "0"
 # Locked (end-to-end encrypted) chat, items 56-67: stays "0" until the owner's real-phone test passes (item 66).
 # Switching it on is a reviewed change to this file, never a dashboard edit.
 E2EE = "0"
+# Item 66 test: secret E2EE_TESTERS (comma list of Telegram user ids, set in the dashboard) turns locked chat
+# on for those accounts only. Delete it after the test.
 MAX_NEW_CHATS_PER_DAY = "20"
 MAX_MESSAGES_PER_MINUTE = "15"
 MAX_MESSAGES_PER_DAY = "500"
