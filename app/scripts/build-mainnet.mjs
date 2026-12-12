@@ -14,6 +14,9 @@ const env = {
     VITE_REGISTRY: cfg.registry,
     VITE_OWNER: cfg.owner,
     VITE_FEE_WALLET: cfg.feeWallet,
+    // Wallets sign proofs for the manifest's domain (APP_URL), so locked chat checks that domain (item 66 fix:
+    // the test copy used its own address and refused a good wallet approval).
+    VITE_APP_DOMAIN: new URL(appUrl).hostname,
     VITE_BOT_USERNAME: process.env.VITE_BOT_USERNAME || 'TwinsealBot',
     VITE_KNOWN_COLLECTIONS: '', // mainnet: only the list built into config.ts
 };

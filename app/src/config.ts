@@ -25,6 +25,9 @@ export const CHAIN_ID = NETWORK === 'mainnet' ? '-239' : '-3';
 export const TONCENTER_KEY = import.meta.env.VITE_TONCENTER_KEY as string | undefined;
 export const MANIFEST_URL =
     (import.meta.env.VITE_MANIFEST_URL as string | undefined) ?? `${window.location.origin}${window.location.pathname}tonconnect-manifest.json`;
+// The domain wallets put in their sign-in proofs (ton_proof). Wallets take it from the TON Connect manifest's
+// url (APP_URL in the mainnet build), not from the page's own address: on a test copy the two differ.
+export const APP_DOMAIN = ((import.meta.env.VITE_APP_DOMAIN as string | undefined) || window.location.hostname).trim();
 export const ENDPOINT =
     NETWORK === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
 /** toncenter's indexer (v3): used only to list the NFTs a connected wallet owns. */
