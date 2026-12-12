@@ -243,3 +243,7 @@ details.scam summary{color:var(--amb)}
 @media(max-width:720px){.ckf div{border-radius:20px;flex-direction:column;padding:8px}.ckf input{height:48px;padding:0 12px}.ckf .btn{width:100%}.ckr{grid-template-columns:1fr;gap:4px}.cktx li{grid-template-columns:1fr auto;gap:2px 10px}.cktx li span{grid-column:1 / -1;grid-row:2}.ckmsg,.ckcard,.cknot{padding:20px 18px}.ck{padding-top:110px}}
 .days ul li a{color:var(--mint);text-decoration:none}.days ul li a:hover{text-decoration:underline}
 details p a{color:var(--mint);text-decoration:none}details p a:hover{text-decoration:underline}
+/* Checks counter (12 Dec 2026): written in by _worker.js, only once 100 checks have been run */
+.ckcount{display:flex;justify-content:center;align-items:center;gap:10px;max-width:760px;margin:16px auto 0;font-size:15px;color:var(--mut)}
+.ckcount i{width:8px;height:8px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 4px rgba(62,224,176,.16)}
+.ckcount b{font:500 15px/1 "Geist Mono",monospace;color:var(--ink)}

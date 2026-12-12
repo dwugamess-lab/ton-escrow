@@ -187,6 +187,10 @@ describe('chat server: daily sum-up and the owner\'s line', () => {
         expect(text).toContain('Since Thu 10 Dec: 5 views.');
         expect(text).not.toMatch(/10\.0\.0|iPhone/);
         expect(await visitsReport(d1(db), S('2026-12-10T05:00:00Z'))).toBeNull(); // nothing finished yet
+        expect(text).toContain('.ton checks (/check) Fri 11 Dec: 0. All time: 0.');
+        db.exec("INSERT INTO meta (key, value) VALUES ('checks:2026-12-11', '7'), ('checks:2026-12-12', '2'), ('checks:total', '9')");
+        expect((await visitsReport(d1(db), t))!).toContain('.ton checks (/check) Fri 11 Dec: 7. All time: 9.');
+        expect(await visitsNow(d1(db), t)).toContain('.ton checks (/check) today so far: 2. All time: 9.');
     });
 
     it('sends the daily line only to REPORTS_TO, once per day, and tries again if Telegram failed', async () => {

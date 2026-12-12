@@ -415,7 +415,7 @@ function resultCard(r, origin) {
     </article>`;
 }
 
-function checkPage(q, r, origin, typed = '') {
+function checkPage(q, r, origin, typed = '', countLine = '') {
     const title = r && r.status === 'official' ? `${r.name}: facts from the blockchain · Twinseal` : 'Check a .ton domain · Twinseal';
     const desc = r && r.status === 'official'
         ? `Is ${r.name} an official .ton domain, who holds it, its transfers and its renewal date. Free lookup, facts from the TON blockchain.`
@@ -454,8 +454,9 @@ function checkPage(q, r, origin, typed = '') {
   <div class="w">
     <div class="shead"><span class="kick">Free tool</span><h1 class="ckh">Check a .ton domain.</h1><p class="lede">Before you buy, see what the blockchain says: is it the real thing, who holds it, its past transfers and when it must be renewed. Free, no sign-up.</p></div>
     ${checkForm(q && q.kind === 'name' ? q.name : q && q.kind === 'address' ? q.address : typed)}
+    ${countLine}
     ${r ? resultCard(r, origin) : ''}
-    <p class="ckfine ckpriv">This page runs no scripts and sets no cookies. We don't log what you check. Usernames and gifts come later.</p>
+    <p class="ckfine ckpriv">This page runs no scripts and sets no cookies. We don't log what you check, only how many checks are run each day. Usernames and gifts come later.</p>
     <div class="ckcta"><p>Trading a .ton domain? Twinseal swaps it for GRAM in one contract, so neither side has to send first.</p><a class="btn b2 sm" href="https://t.me/TwinsealBot">Open @TwinsealBot</a></div>
   </div>
 </main>
@@ -466,25 +467,82 @@ function checkPage(q, r, origin, typed = '') {
 </html>`;
 }
 
+
+// ---- How many checks are run (owner request 12 Dec 2026) -------------------------------------------
+// Only a number per Singapore day and a lifetime total, kept in the chat server's `meta` table (the same
+// database as the visitor count, bound as VISITS). Never which name or address was checked, never who.
+// Bots and link previews are not counted. The owner sees the numbers in @TwinsealBot (/visits and the
+// daily line). The page shows the lifetime total only once it reaches SHOW_CHECKS_FROM.
+const SHOW_CHECKS_FROM = 100;
+const CHECKS_CAP = 20000;          // per day: after this, checks are no longer counted that day (free plan writes)
+let checksStoppedDay = '';
+let checksTotalCache = { at: 0, n: null };
+
+/** Adds one answered check to today's count and the total. Never throws. */
+async function countCheck(request, env, ms = Date.now()) {
+    try {
+        const db = env && env.VISITS;
+        if (!db || typeof db.prepare !== 'function') return 'off';
+        const purpose = (request.headers.get('Sec-Purpose') || request.headers.get('Purpose') || '').toLowerCase();
+        if (purpose.includes('prefetch') || purpose.includes('prerender')) return 'prefetch';
+        const ua = (request.headers.get('User-Agent') || '').slice(0, 400);
+        if (!ua || BOT_UA.test(ua)) return 'bot';
+        const day = sgDay(ms);
+        if (checksStoppedDay === day) return 'capped';
+        const add = 'INSERT INTO meta (key, value) VALUES (?1, \'1\') ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) RETURNING value';
+        const row = await db.prepare(add).bind('checks:' + day).first();
+        if (row && Number(row.value) >= CHECKS_CAP) checksStoppedDay = day;
+        await db.prepare(add).bind('checks:total').first();
+        return 'counted';
+    } catch {
+        return 'error';
+    }
+}
+
+/** The lifetime number of checks, read at most every 10 minutes per worker copy. null if unknown. */
+async function checksTotal(env, ms = Date.now()) {
+    if (ms - checksTotalCache.at < CACHE_SECONDS * 1000) return checksTotalCache.n;
+    let n = null;
+    try {
+        const db = env && env.VISITS;
+        if (db && typeof db.prepare === 'function') {
+            const row = await db.prepare('SELECT value FROM meta WHERE key = ?1').bind('checks:total').first();
+            const v = row && Number(row.value);
+            n = Number.isSafeInteger(v) && v >= 0 ? v : 0;
+        }
+    } catch { n = null; }
+    checksTotalCache = { at: ms, n };
+    return n;
+}
+
+/** "1,234 checks run so far" line, only from SHOW_CHECKS_FROM. Empty otherwise. */
+function checksLine(n) {
+    if (!Number.isSafeInteger(n) || n < SHOW_CHECKS_FROM) return '';
+    return `<p class="ckcount"><i aria-hidden="true"></i><b>${group(String(n))}</b> checks run so far</p>`;
+}
+
 /** GET /check?d=... : the empty form, or the answer for d. Cached by Cloudflare for 5 minutes. */
 async function handleCheck(request, env, ctx, fetchImpl = fetch) {
     const url = new URL(request.url);
     const q = parseQuery(url.searchParams.get('d'));
+    const later = (p) => { if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p); };
     // One cache entry per name or address, whatever else is in the link.
     const norm = q && q.kind === 'name' ? q.name : q && q.kind === 'address' ? q.address : '';
     const cache = typeof caches !== 'undefined' ? caches.default : null;
     const key = new Request(url.origin + '/check' + (norm ? '?d=' + encodeURIComponent(norm) : ''));
     if (q && q.kind !== 'bad' && cache) {
         const hit = await cache.match(key).catch(() => undefined);
-        if (hit) return hit;
+        if (hit) { if (request.method === 'GET') later(countCheck(request, env)); return hit; }
     }
     const r = q ? await lookup(q, env, fetchImpl) : null;
-    const res = new Response(checkPage(q, r, url.origin, (url.searchParams.get('d') || '').slice(0, 200)), { headers: {
+    const answered = !!r && r.status !== 'error' && r.status !== 'bad';
+    const res = new Response(checkPage(q, r, url.origin, (url.searchParams.get('d') || '').slice(0, 200), checksLine(await checksTotal(env))), { headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': r && r.status !== 'error' && r.status !== 'bad' ? `public, max-age=${CHECK_CACHE_SECONDS}` : 'no-store',
+        'Cache-Control': answered ? `public, max-age=${CHECK_CACHE_SECONDS}` : 'no-store',
     } });
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
-    if (r && r.status !== 'error' && r.status !== 'bad' && cache && ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(cache.put(key, res.clone()).catch(() => {}));
+    if (answered && request.method === 'GET') later(countCheck(request, env));
+    if (answered && cache) later(cache.put(key, res.clone()).catch(() => {}));
     return res;
 }
 
@@ -497,8 +555,12 @@ export default {
         if (!isHome || request.method !== 'GET' || !res.ok || !(res.headers.get('Content-Type') || '').includes('text/html')) return secure(res);
         if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(countVisit(request, env));
         const stats = await getStats(env, ctx);
-        if (!stats || stats.completed <= SHOW_ABOVE) return secure(res);
-        const html = withCounter(await res.text(), stats);
+        const checks = checksLine(await checksTotal(env));
+        const showStats = !!stats && stats.completed > SHOW_ABOVE;
+        if (!showStats && !checks) return secure(res);
+        let html = await res.text();
+        if (showStats) html = withCounter(html, stats);
+        if (checks) html = html.replace('<!--check-counter-->', checks);
         const out = new Response(html, res);
         out.headers.delete('Content-Length');
         out.headers.delete('ETag');
