@@ -7,7 +7,7 @@
 <meta name="description" content="Swap Telegram usernames for GRAM with a stranger. One contract per trade moves both sides at once, or neither. 0% fee during the beta.">
 <meta name="theme-color" content="#000000">
 <!-- No scripts at all: this page cannot run code, even if someone tries to inject some. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta property="og:title" content="Twinseal: nobody in the middle">
 <meta property="og:description" content="Swap Telegram usernames for GRAM with a stranger. One contract per trade moves both sides at once, or neither. 0% fee during the beta.">
@@ -23,7 +23,7 @@
 <header class="nav">
   <div class="w">
     <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M15 14h26v15h-11v42h11v15H18a3 3 0 0 1-3-3z"/><path d="M85 14H59v15h11v42H59v15h23a3 3 0 0 0 3-3z"/><rect x="40" y="40" width="20" height="20" rx="2" transform="rotate(45 50 50)"/></svg>Twinseal</a>
-    <nav class="links" aria-label="Sections"><a href="#story">How it works</a><a href="#tour">Tour</a><a href="#fees">Fees</a><a href="#truth">Safety</a><a href="#updates">Updates</a><a href="#faq">FAQ</a></nav>
+    <nav class="links" aria-label="Sections"><a href="#story">How it works</a><a href="#check">Check a .ton</a><a href="#tour">Tour</a><a href="#fees">Fees</a><a href="#truth">Safety</a><a href="#updates">Updates</a><a href="#faq">FAQ</a></nav>
     <a class="btn b2 sm" href="https://t.me/TwinsealBot">Open in Telegram</a>
   </div>
 </header>
@@ -82,6 +82,17 @@
   </div>
 </section>
 
+<section class="cks" id="check">
+  <div class="w">
+    <div class="shead"><span class="kick">Free tool</span><h2 class="mt22">Check a .ton domain.</h2><p class="lede">Before you buy, see what the blockchain says: is it the real thing, who holds it, its past transfers and when it must be renewed. Free, no sign-up.</p></div>
+    <form class="ckf" action="/check" method="get" role="search">
+      <label for="d">A .ton name or an NFT address</label>
+      <div><input id="d" name="d" type="text" placeholder="foundation.ton" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200" required><button class="btn b1" type="submit">Check</button></div>
+    </form>
+    <p class="ckfine">Facts only. It does not prove that a seller, a buyer or a deal is safe. Usernames and gifts come later.</p>
+  </div>
+</section>
+
 <section class="spot" id="tour">
   <div class="w">
     <div class="shead"><span class="kick">The tour</span><h2 class="mt22">19 seconds, start to finish.</h2></div>
@@ -132,6 +143,9 @@
   <div class="w">
     <div class="shead"><span class="kick">Security updates</span><h2 class="mt22">Safer, day by day.</h2><p class="lede">Every change that makes Twinseal safer, newest first. Facts only: Twinseal is not professionally audited yet.</p></div>
     <ol class="days" tabindex="0" aria-label="Security updates, newest first. Scroll for older days.">
+      <li><time datetime="2026-12-12">12 Dec 2026</time><ul>
+        <li><b>Free .ton check against fakes.</b> <a href="/check">Type a .ton name</a> to see on-chain facts: is it from the official collection, who holds it, past transfers and the renewal date. Look-alike NFTs are labelled. It never says a deal is safe.</li>
+      </ul></li>
       <li><time datetime="2026-12-11">11 Dec 2026</time><ul>
         <li><b>.ton domains with a renewal check.</b> Only the official TON DNS collection. Buying is turned off when a domain's yearly renewal is less than 60 days away, checked again right before you pay.</li>
         <li><b>Privacy warnings in deal chat.</b> Before you sell a gift whose public page says who gave it, the app shows that line and asks you to confirm. Chats also tells you if your wallet holds something that can point to you.</li>
@@ -174,6 +188,7 @@
       <details><summary>What can I trade?</summary><p>Telegram usernames, anonymous +888 numbers, 95 collections of Telegram gifts (gifts must be minted to your TON wallet first) and .ton domains (buying is turned off when a domain's yearly renewal is less than 60 days away; every sale renews it for a year). More collections later, but only if their items can't be changed after you buy them.</p></details>
       <details><summary>Why the 500 GRAM limit?</summary><p>Twinseal is new and not professionally audited. The limit keeps any mistake small. It goes up only after an audit.</p></details>
       <details><summary>What if Twinseal disappears?</summary><p>Each trade lives in its own contract on the blockchain, not on our servers. Cancelling and refunding are messages from your wallet straight to that contract, though without our app this needs some technical help.</p></details>
+      <details><summary>How do I know a .ton domain is real?</summary><p>Use our free <a href="/check">.ton check</a>: type the name and it shows, straight from the blockchain, whether the item is in the official TON DNS collection, who holds it, its past transfers and when it must be renewed. Anyone can make a look-alike NFT called "something.ton", and the check labels those. It does not prove that the seller or the deal is safe.</p></details>
       <details><summary>I found a bug. What do I do?</summary><p>Please don't post it publicly. Use the private form on the <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">bug bounty</a> page. Reward amounts are not set yet; valid reports are credited.</p></details>
       <details><summary>Who can read my deal chat?</summary><p>Only you and the other side of the trade see it in the app. They see your wallet address, never your Telegram name, @username or photo. But your wallet is public: a Telegram username, +888 number, .ton name or "Gifted by" gift in it can point to you, so use a separate wallet for more privacy. Chat is not end-to-end encrypted, so our server could technically read it. Never share recovery words or send GRAM outside a Twinseal trade.</p></details>
       <details class="scam"><summary>Someone says they're Twinseal support.</summary><p>That's a scammer. We never message first, Twinseal staff never appear in your deal chat, and we never ask for recovery words. Only @TwinsealBot is ours.</p></details>
@@ -196,7 +211,7 @@
       <a class="logo" href="#top"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M15 14h26v15h-11v42h11v15H18a3 3 0 0 1-3-3z"/><path d="M85 14H59v15h11v42H59v15h23a3 3 0 0 0 3-3z"/><rect x="40" y="40" width="20" height="20" rx="2" transform="rotate(45 50 50)"/></svg>Twinseal</a>
       <p class="fnote">Only @TwinsealBot is ours. We never message you first. This website has no trackers, no cookies and no scripts. We count visits on our own server and keep only daily totals.</p>
     </div>
-    <div><h4>Verify</h4><ul><li><a href="https://github.com/dwugamess-lab/ton-escrow">Code on GitHub</a></li><li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md">Security summary</a></li><li><a href="#updates">Security updates</a></li><li><a href="https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3">Registry on Tonviewer</a></li><li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">Bug bounty</a></li></ul></div>
+    <div><h4>Verify</h4><ul><li><a href="https://github.com/dwugamess-lab/ton-escrow">Code on GitHub</a></li><li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md">Security summary</a></li><li><a href="#updates">Security updates</a></li><li><a href="/check">Check a .ton domain</a></li><li><a href="https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3">Registry on Tonviewer</a></li><li><a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">Bug bounty</a></li></ul></div>
     <div><h4>Twinseal</h4><ul><li><a href="https://t.me/TwinsealBot">@TwinsealBot</a></li><li><a href="https://twinseal.pages.dev">The app</a></li><li><a href="https://x.com/TwinsealApp">X @TwinsealApp</a></li><li><a href="https://twinseal.pages.dev/?page=terms">Terms &amp; Privacy</a></li></ul></div>
   </div>
 </footer>

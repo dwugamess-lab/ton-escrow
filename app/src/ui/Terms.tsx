@@ -6,7 +6,7 @@
 import { BETA_CAP_TEXT, BOT_USERNAME, NETWORK, APP_NAME, CHAT_API } from '../config';
 
 const CHAT = !!CHAT_API;
-const UPDATED = CHAT ? '11 December 2026' : '8 December 2026';
+const UPDATED = CHAT ? '12 December 2026' : '8 December 2026';
 /** Keep in step with ARCHIVE_DAYS and RETENTION_DAYS in chat-server/wrangler.toml. */
 const CHAT_ARCHIVE_DAYS = 30;
 const CHAT_KEEP_DAYS = 365;
@@ -110,7 +110,7 @@ export function TermsPage({ onBack }: { onBack: () => void }) {
                     <p className="small muted2">Chat can never move GRAM or items, and nothing said in chat changes a trade. Prices and trades only count once they are on the blockchain and you sign in your wallet.</p>
                 </>}
                 <p><b>On your own device</b>, the app keeps {CHAT ? 'a few' : 'two'} small settings in your browser storage: that you have seen the beta notice, and how you like the item list shown{CHAT ? ', and, if you use chat, that you have seen the chat notice and confirmed a wallet for chat on this device, whether you closed the wallet privacy note, and whether you turned on new-listing alerts' : ''}. Clearing the app's data removes them.</p>
-                <p id="t-website"><b>Our website</b> (twinseal-home.pages.dev) has no scripts, no cookies and no trackers. To know roughly how many people visit, our server at Cloudflare adds each visit to the home page to a daily total. To count different visitors, it makes a one-day code from your IP address and browser name mixed with a random value that changes every day. Your IP address and browser name are not stored, and the codes are deleted the next day. We keep only the daily totals, and only we see them.</p>
+                <p id="t-website"><b>Our website</b> (twinseal-home.pages.dev) has no scripts, no cookies and no trackers. To know roughly how many people visit, our server at Cloudflare adds each visit to the home page to a daily total. To count different visitors, it makes a one-day code from your IP address and browser name mixed with a random value that changes every day. Your IP address and browser name are not stored, and the codes are deleted the next day. We keep only the daily totals, and only we see them. The website's free .ton check (twinseal-home.pages.dev/check) sends the name or address you type from our server to toncenter.com to read the blockchain, not from your device. We don't log what anyone checks; Cloudflare keeps each answer page for 5 minutes so a repeat check is fast.</p>
                 <p><b>On the blockchain</b>, which is public and permanent: your wallet address, the items you trade, the prices and the times. Anyone can see these, and nobody can delete them. {CHAT ? 'Apart from the deal chat (only if you use it, see above), we do not link wallet addresses to Telegram accounts.' : 'We do not link wallet addresses to Telegram accounts.'}</p>
                 <p><b>Services the app talks to</b>, each with its own privacy policy:</p>
                 <ul className="tlist">

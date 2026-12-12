@@ -1,0 +1,197 @@
+// Free .ton lookup on the website (/check, 12 Dec 2026). site/_worker.js builds the answer page on
+// Cloudflare's server from toncenter's public API, so the page still runs no scripts. These tests use a
+// fake toncenter whose answers have the same shape as real mainnet answers (checked 12 Dec 2026).
+import { readFileSync } from 'node:fs';
+import { beginCell } from '@ton/core';
+
+const SITE = __dirname + '/../site/';
+const src = readFileSync(SITE + '_worker.js', 'utf8');
+const html = readFileSync(SITE + 'index.html', 'utf8');
+const mod: any = { exports: {} };
+new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR };')(mod);
+const worker = mod.exports;
+const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR } = worker.__t;
+
+const ITEM = '0:F1E336111A112CABA4666B33CB311DF529E3B1BCBDE9FE7715F2E171346729DE';
+const ITEM_F = 'EQDx4zYRGhEsq6RmazPLMR31KeOxvL3p_ncV8uFxNGcp3m59';
+const OWNER = '0:632AAB6158113A18472A6FF7A94D116B4359E24BA67567530733047E9A701846';
+const OWNER_F = 'UQBjKqthWBE6GEcqb_epTRFrQ1niS6Z1Z1MHMwR-mnAYRoYr';
+const OLD = '0:E3B784E74846DC548A13DD8145D5FD5E4F008947D4A7CDB64329EB6F66241D8E';
+const FAKE_COLL = '0:1111111111111111111111111111111111111111111111111111111111111111';
+const NOW = 1797000000;                      // 11 Dec 2026
+const LAST_FILL = 1782372661;                // 25 Jun 2026 (real value of the example item)
+
+type Item = Record<string, any> | null;
+let item: Item;
+let lastFill: string;
+let auction: any[];
+let fail: number | null;
+let calls: string[];
+let tooMany: number;
+function dnsItem(domain = 'sexcontact.ton'): Item {
+    return {
+        address: ITEM, init: true, index: '1', collection_address: TON_DNS_RAW, owner_address: OWNER,
+        content: { domain }, code_hash: 'i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=', on_sale: false, real_owner: OWNER,
+    };
+}
+const book = {
+    [OWNER]: { user_friendly: OWNER_F, interfaces: ['wallet_v4r2'] },
+    [ITEM]: { user_friendly: ITEM_F, interfaces: ['dns', 'nft_item'] },
+    [TON_DNS_RAW]: { user_friendly: 'EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz', interfaces: ['dns', 'nft_collection'] },
+};
+const transfers = [
+    { transaction_hash: 'HANNW9lEVp96tw0wwI0UbUuOcdMUsVhWR87fKt8usgs=', transaction_now: 1702148664, transaction_aborted: false, old_owner: OLD, new_owner: OWNER },
+    { transaction_hash: 'D1lIcOlOQtThycHMsN86A9zE0d9/BBtucTwIIvDKjxE=', transaction_now: 1691056114, transaction_aborted: true, old_owner: OWNER, new_owner: OLD },
+];
+beforeEach(() => {
+    item = dnsItem(); lastFill = '0x' + LAST_FILL.toString(16);
+    auction = [{ type: 'list', value: [] }, { type: 'num', value: '0x0' }, { type: 'num', value: '0x0' }];
+    fail = null; calls = []; tooMany = 0;
+});
+const fakeFetch = async (url: string, init: any = {}) => {
+    calls.push(url.replace('https://toncenter.com/api/v3', '') + (init.body ? ' ' + JSON.parse(init.body).method : ''));
+    if (tooMany > 0) { tooMany--; return new Response('{}', { status: 429 }); }
+    if (fail) return new Response('{}', { status: fail });
+    const u = new URL(url);
+    if (u.pathname.endsWith('/nft/items')) return Response.json({ nft_items: item ? [item] : [], address_book: book, metadata: {} });
+    if (u.pathname.endsWith('/nft/transfers')) return Response.json({ nft_transfers: transfers, address_book: { [OLD]: { user_friendly: 'UQDjt4TnSEbcVIoT3YFF1f1eTwCJR9SnzbZDKetvZiQdjnOv' }, ...book } });
+    if (u.pathname.endsWith('/runGetMethod')) {
+        const m = JSON.parse(init.body).method;
+        if (m === 'get_last_fill_up_time') return Response.json({ exit_code: 0, stack: [{ type: 'num', value: lastFill }] });
+        if (m === 'get_auction_info') return Response.json({ exit_code: 0, stack: auction });
+    }
+    return new Response('nope', { status: 404 });
+};
+const env = { TONCENTER_API_KEY: 'test-key', ASSETS: { fetch: async () => new Response(html, { headers: { 'Content-Type': 'text/html' } }) } };
+const page = async (q: string) => {
+    const realFetch = global.fetch;
+    (global as any).fetch = fakeFetch;
+    try {
+        const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check' + q), env, { waitUntil() {} });
+        return { res, text: await res.text() };
+    } finally { global.fetch = realFetch; }
+};
+
+describe('free .ton lookup (/check)', () => {
+    it('finds the official item by the same index the TON DNS collection uses', async () => {
+        for (const label of ['sexcontact', 'alexbecker', 'a-b-c', 'x'.repeat(126)]) {
+            const h = beginCell().storeBuffer(Buffer.from(label)).endCell().hash();
+            expect(await domainIndex(label)).toBe(BigInt('0x' + h.toString('hex')).toString());
+        }
+        // Real mainnet pair, checked 12 Dec 2026.
+        expect(await domainIndex('sexcontact')).toBe('243888483260932203507286670066710751810584302796194698527687689304245627');
+    });
+
+    it('reads names, pasted links and addresses, and refuses anything else', () => {
+        expect(parseQuery('  AlexBecker.TON ')).toMatchObject({ kind: 'name', name: 'alexbecker.ton', label: 'alexbecker' });
+        expect(parseQuery('alexbecker')).toMatchObject({ name: 'alexbecker.ton' });
+        expect(parseQuery('https://tonviewer.com/alexbecker.ton')).toMatchObject({ name: 'alexbecker.ton' });
+        expect(parseQuery('https://dns.ton.org/#alexbecker')).toMatchObject({ name: 'alexbecker.ton' });
+        expect(parseQuery(ITEM_F)).toMatchObject({ kind: 'address', address: ITEM_F });
+        expect(parseQuery(ITEM.toLowerCase())).toMatchObject({ kind: 'address', address: ITEM });
+        for (const bad of ['<script>', 'a b', '-ab', 'ab-', 'foo.bar.ton', 'x'.repeat(127), 'é.ton', 'x'.repeat(201)]) expect(parseQuery(bad)).toEqual({ kind: 'bad' });
+        expect(parseQuery('')).toBeNull();
+        expect(parseQuery(null)).toBeNull();
+    });
+
+    it('shows the facts card for an official domain, with the limits line and a Share on X link', async () => {
+        const { res, text } = await page('?d=sexcontact.ton');
+        expect(res.status).toBe(200);
+        expect(calls[0]).toContain('collection_address=EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz&index=243888483260932203507286670066710751810584302796194698527687689304245627');
+        expect(text).toContain('<h3>sexcontact.ton</h3>');
+        expect(text).toContain('<span class="ok">Yes.</span>');
+        expect(text).toContain(`href="https://tonviewer.com/${OWNER_F}"`);
+        expect(text).toContain('Wallet <a');
+        expect(text).toContain(`Due by 26 Jun 2027, in ${Math.floor((LAST_FILL + DNS_ONE_YEAR - Math.floor(Date.now() / 1000)) / 86400)} days`);
+        expect(text).toContain('9 Dec 2023');                    // the transfer
+        expect(text).toContain('https://tonviewer.com/transaction/1c034d5bd944569f7ab70d30c08d146d4b8e71d314b1585647cedf2adf2eb20b');
+        expect(text).not.toContain('5 Aug 2023');                // the aborted one is left out
+        expect(text).toContain('What this check does not prove');
+        expect(text).toContain('does not prove that a seller, a buyer or a deal is safe');
+        const share = text.match(/href="(https:\/\/x\.com\/intent\/post\?[^"]+)"/)![1].replace(/&amp;/g, '&');
+        const sp = new URL(share).searchParams;
+        expect(sp.get('text')).toBe('I checked sexcontact.ton on the blockchain with the free @TwinsealApp lookup: official .ton domain, renewal due 26 Jun 2027.');
+        expect(sp.get('url')).toBe('https://twinseal-home.pages.dev/check?d=sexcontact.ton');
+        expect(text).not.toMatch(/\bsafe to buy\b|\bworth\b|\bestimated? price\b|\bverdict\b/i);
+        expect(text).not.toMatch(/<script/i);
+        expect(text).toContain('og:title" content="sexcontact.ton: facts from the blockchain');
+        expect(res.headers.get('Cache-Control')).toBe('public, max-age=300');
+        for (const [k, v] of Object.entries(SECURITY_HEADERS as Record<string, string>)) expect(res.headers.get(k)).toBe(v);
+        expect(res.headers.get('Content-Security-Policy')).toContain("default-src 'none'");
+        expect(res.headers.get('Content-Security-Policy')).toContain("form-action 'self'");
+    });
+
+    it('warns plainly about renewals that are overdue or close, and about auctions', async () => {
+        lastFill = '0x' + (Math.floor(Date.now() / 1000) - DNS_ONE_YEAR - 5 * 86400).toString(16);
+        expect((await page('?d=sexcontact')).text).toContain('Overdue since');
+        lastFill = '0x' + (Math.floor(Date.now() / 1000) - DNS_ONE_YEAR + 20 * 86400).toString(16);
+        expect((await page('?d=sexcontact')).text).toMatch(/class="ckr warn"><dt>Renewal<\/dt><dd>Due by .*, in (19|20) days/);
+        item = { ...dnsItem(), owner_address: null };
+        auction = [{ type: 'slice', value: 'x' }, { type: 'num', value: '0x' + (12n * 10n ** 9n + 5n * 10n ** 8n).toString(16) }, { type: 'num', value: '0x' + (NOW + 86400).toString(16) }];
+        expect((await page('?d=sexcontact')).text).toContain('In a TON DNS auction: highest bid 12.5 GRAM, ends 12 Dec 2026.');
+    });
+
+    it('names the seller when a sale contract holds the domain', async () => {
+        item = { ...dnsItem(), owner_address: OLD, on_sale: true, real_owner: OWNER };
+        const { text } = await page('?d=sexcontact.ton');
+        expect(text).toContain('A sale contract');
+        expect(text).toContain(`It was put there by <a class="mono" href="https://tonviewer.com/${OWNER_F}"`);
+    });
+
+    it('says clearly when a pasted NFT is not from the official collection', async () => {
+        item = { ...dnsItem('sexcontact.ton'), collection_address: FAKE_COLL };
+        const { text } = await page('?d=' + ITEM_F);
+        expect(text).toContain('Not an official .ton domain.');
+        expect(text).toContain('Anyone can make an NFT that looks like a .ton name.');
+        expect(text).not.toContain('<span class="ok">Yes.</span>');
+        item = { ...dnsItem(), code_hash: 'other' };
+        expect((await page('?d=' + ITEM_F)).text).toContain('Treat it as unconfirmed');
+    });
+
+    it('handles unclaimed names, odd input and a down service without guessing', async () => {
+        item = null;
+        let r = await page('?d=freename');
+        expect(r.text).toContain("freename.ton isn't in the official .ton collection.");
+        r = await page('?d=' + ITEM_F);
+        expect(r.text).toContain('No NFT found at this address.');
+        calls = [];
+        r = await page('?d=%3Cscript%3Ealert(1)%3C%2Fscript%3E');
+        expect(r.text).toContain("That doesn't look like a .ton name.");
+        expect(r.text).not.toContain('<script>');
+        expect(r.text).toContain('value="&lt;script&gt;');           // the form shows what was typed, escaped
+        expect(calls).toHaveLength(0);
+        item = dnsItem();
+        fail = 500;
+        r = await page('?d=sexcontact.ton');
+        expect(r.text).toContain("We couldn't reach the blockchain service.");
+        expect(r.res.headers.get('Cache-Control')).toBe('no-store');
+        fail = null;
+        item = dnsItem('other.ton');                                    // indexer answer for a different name
+        expect((await page('?d=sexcontact.ton')).text).toContain("We couldn't reach the blockchain service.");
+        r = await page('');
+        expect(r.text).toContain('Check a .ton domain.');
+        expect(r.text).not.toContain('ckcard');
+    });
+
+    it('waits and tries again when toncenter says "too many requests"', async () => {
+        tooMany = 1;
+        expect((await page('?d=sexcontact.ton')).text).toContain('<span class="ok">Yes.</span>');
+    }, 15000);
+
+    it('the home page has the form, sending only to /check, and still no scripts', () => {
+        expect(html).toContain('<form class="ckf" action="/check" method="get"');
+        expect(html).toContain('id="check"');
+        expect(html).toContain("form-action 'self'");
+        expect(html).not.toMatch(/<script/i);
+        expect(readFileSync(SITE + '_routes.json', 'utf8')).toContain('"/check"');
+    });
+
+    it('lookup() returns facts only: no price or verdict fields', async () => {
+        const realFetch = global.fetch;
+        const r = await lookup(parseQuery('sexcontact.ton'), { TONCENTER_API_KEY: 'k' }, fakeFetch, NOW);
+        global.fetch = realFetch;
+        expect(r.status).toBe('official');
+        expect(Object.keys(r).sort()).toEqual(['auctionEnd', 'bid', 'expiresAt', 'inAuction', 'item', 'moreTransfers', 'name', 'nowSec', 'owner', 'ownerIsWallet', 'seller', 'status', 'transfers'].sort());
+        expect(r.expiresAt).toBe(LAST_FILL + DNS_ONE_YEAR);
+    });
+});

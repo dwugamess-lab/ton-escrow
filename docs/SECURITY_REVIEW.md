@@ -14,6 +14,16 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 12 Dec 2026
+- **Free .ton check on the website.** At twinseal-home.pages.dev/check anyone can type a .ton name, or paste an NFT
+  address, and see facts read from the blockchain: whether the item is in the official TON DNS collection (with the
+  official item code), who holds it now, its latest transfers and when its yearly renewal is due. A look-alike NFT
+  from another collection is labelled "Not an official .ton domain". Every answer says what the check does not
+  prove (that a person, a deal or a price is safe or fair); there are no price guesses or "safe" labels. The page
+  is built on the server, so the website still runs no scripts; its security header now lets forms be sent only to
+  the website itself (`form-action 'self'`, was `'none'`). Nothing about who checks what is logged.
+  Tests: `tests/SiteCheck.spec.ts`.
+
 ### 11 Dec 2026
 - **.ton domains, with a renewal check.** Only the official TON DNS collection (no owner, no royalty) is accepted.
   A domain must be renewed once a year or it can be auctioned away, so buying or paying is turned off when its
@@ -412,7 +422,7 @@ The same workflow now also scans the keeper bot and admin scripts (`scripts/`, 8
 | Part | Scanners | Result |
 |---|---|---|
 | Keeper bot and admin scripts | CodeQL, Semgrep (11 packs), ESLint security rules, njsscan | **0 security findings.** ESLint: 6 "file name is not fixed" warnings, all false alarms (the keeper's state file comes from the workflow's own setting; the others are fixed names or a folder given by the person running the script). The recovery words are only turned into a key; no log line prints them |
-| Website | CodeQL (it reads the page), Semgrep | **0 findings.** Its headers allow no scripts at all (`default-src 'none'`), no framing and no type guessing |
+| Website | CodeQL (it reads the page), Semgrep | **0 findings.** Its headers allow no scripts at all (`default-src 'none'`), no framing and no type guessing. Since 12 Dec 2026 forms may be sent only to the website itself (`form-action 'self'`), for the .ton check |
 | Mini App page | Read by hand | Scripts may only come from the app itself and telegram.org (`script-src 'self' https://telegram.org` in `app/index.html`), so outside scripts cannot run. Extra headers would add little; framing must stay allowed because Telegram shows the app in a frame |
 | Tact contracts | Misti 0.9 (all detectors) and TSA v0.5.3, on every contract change and every Monday | Last run 7 Dec on main: only gas and style hints from Misti, and only intended rejections from TSA (as in "Automated scanners (free)" above). No other free scanner reads Tact: CodeQL and Semgrep don't, TONScanner (research paper arXiv 2501.06459) reads only FunC and is an anonymous research download, so it was not run, and Trail of Bits' "TON vulnerability scanner" is a review checklist, not a program. Both defect lists were checked by hand instead: no randomness is used; fees multiply before dividing (`amount * bps / 10000`); payouts use `bounce: false`, so they cannot strand GRAM in a closed contract, and NFT transfers that bounce are handled (`bounced()` in Sale, Offer and Deal); an NFT's "you now own it" message is only trusted from the expected NFT (`ctx.sender == self.cfg.nft`); the FunC-only defects (true written as a positive number, a missing `impure`, a reused global name, a missing `end_parse`) cannot be written in Tact |
 

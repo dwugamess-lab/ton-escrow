@@ -30,7 +30,7 @@ const BOT_UA = /bot|crawl|spider|slurp|preview|scrape|curl|wget|python|httpx|axi
 // Same headers as site/_headers (a test checks they match): Cloudflare does not apply _headers to
 // responses made by this file, so it sets them itself.
 const SECURITY_HEADERS = {
-    'Content-Security-Policy': "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -151,10 +151,348 @@ function secure(res) {
     return out;
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Free .ton lookup (/check, owner request 12 Dec 2026, idea 1 of the "bold" growth spar).
+//
+// Someone types a .ton name (or pastes an NFT address) and gets a facts card from the blockchain:
+// is it from the official TON DNS collection, who holds it now, its latest transfers, and when its
+// yearly renewal falls due. Still no script in the browser: the form is a plain GET form, and this file
+// builds the answer page on Cloudflare's server. No price guesses and no "safe" verdicts, ever.
+// We keep nothing about who checks what: no log, no cookie. Cloudflare caches the page for 5 minutes.
+//
+// Facts (docs/TON_DOMAINS.md and app/src/tonDomains.ts, checked on mainnet 11-12 Dec 2026):
+//   - the official collection is EQC3dNle...0Bz; its items share one code hash;
+//   - a domain's item index is the hash of a cell holding the name without ".ton" (= SHA-256 of the
+//     2 cell descriptor bytes [0, 2 x length] followed by the name's bytes), so the official item for a
+//     name is found by asking for that index inside that collection;
+//   - renewal is due 366 days after get_last_fill_up_time; every transfer renews it.
+// Data comes from toncenter's public API (v3). An optional TONCENTER_API_KEY secret on the Cloudflare
+// Pages project makes it faster; without it the calls are spaced out to stay under the free limit.
+
+const TON_DNS_RAW = '0:B774D95EB20543F186C06B371AB88AD704F7E256130CAF96189368A7D0CB6CCF';
+const TON_DNS_FRIENDLY = 'EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz';
+const TON_DNS_ITEM_CODE_HASH = 'i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=';
+const DNS_ONE_YEAR = 31_622_400;
+const TONCENTER = 'https://toncenter.com/api/v3';
+const CHECK_CACHE_SECONDS = 300;
+const MAX_TRANSFERS = 10;
+const NANO = 1_000_000_000n;
+// The check page has a form, so it may send that form to this site (and nowhere else).
+const CHECK_HEADERS = { ...SECURITY_HEADERS, 'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy'].replace("form-action 'self'", "form-action 'self'") };
+
+/** What the visitor typed -> a .ton name, an NFT address, or "bad". Empty -> null (show the empty form). */
+function parseQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    let t = raw.trim();
+    if (!t) return null;
+    if (t.length > 200) return { kind: 'bad' };
+    // Raw address "0:<64 hex>" or a user-friendly one (48 base64url characters).
+    if (/^0:[0-9a-fA-F]{64}$/.test(t)) return { kind: 'address', address: t.toUpperCase() };
+    if (/^[A-Za-z0-9_-]{48}$/.test(t) || /^[A-Za-z0-9+/]{48}$/.test(t)) {
+        // 48 letters could also be a long name: if no NFT is found there, it is tried as a name.
+        const alt = /^[a-z0-9-]{48}$/.test(t) ? parseQuery(t + '.ton') : null;
+        return { kind: 'address', address: t, alt: alt && alt.kind === 'name' ? alt : null };
+    }
+    // Pasted links: tonviewer.com/foo.ton, dns.ton.org/#foo, getgems pages ending in the name...
+    t = t.toLowerCase().replace(/^https?:\/\//, '').replace(/[?#].*$/, (m) => (m.startsWith('#') ? m.slice(1) : ''));
+    t = t.replace(/^.*[\/#]/, '').replace(/^@/, '');
+    const label = t.replace(/\.ton$/, '');
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,124}[a-z0-9])?$/.test(label)) return { kind: 'bad' };
+    return { kind: 'name', label, name: label + '.ton' };
+}
+
+/** The index of the official item for a name: the hash of the cell holding the name (no ".ton"). */
+async function domainIndex(label) {
+    const bytes = new TextEncoder().encode(label);
+    const cell = new Uint8Array(bytes.length + 2);
+    cell[0] = 0;                 // no references, level 0
+    cell[1] = bytes.length * 2;  // whole bytes only
+    cell.set(bytes, 2);
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-256', cell));
+    return BigInt('0x' + [...d].map((b) => b.toString(16).padStart(2, '0')).join('')).toString();
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** One toncenter call: JSON or throws. Retries twice when the free limit says "too many requests". */
+function makeClient(env, fetchImpl = fetch) {
+    const key = env && typeof env.TONCENTER_API_KEY === 'string' && env.TONCENTER_API_KEY ? env.TONCENTER_API_KEY : '';
+    const base = (env && env.TONCENTER_V3) || TONCENTER;
+    let last = 0;
+    const gap = key ? 120 : 1100;    // ~8 calls a second with a key, 1 a second without
+    return async function call(path, body) {
+        for (let attempt = 0; ; attempt++) {
+            const wait = last + gap - Date.now();
+            if (wait > 0) await sleep(wait);
+            last = Date.now();
+            const headers = { Accept: 'application/json' };
+            if (key) headers['X-API-Key'] = key;
+            if (body) headers['Content-Type'] = 'application/json';
+            const res = await fetchImpl(base + path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(6000) });
+            if (res.status === 429 && attempt < 2) { await sleep(1200 * (attempt + 1)); continue; }
+            if (!res.ok) throw new Error('toncenter ' + res.status);
+            const text = await res.text();
+            if (text.length > 400_000) throw new Error('answer too big');
+            return JSON.parse(text);
+        }
+    };
+}
+
+const FRIENDLY = /^[A-Za-z0-9_-]{48}$/;
+const rawOf = (a) => (typeof a === 'string' && /^0:[0-9a-fA-F]{64}$/.test(a) ? a.toUpperCase() : null);
+/** A raw address -> its user-friendly form from toncenter's address book (checked), else the raw form. */
+function friendly(raw, book) {
+    if (!raw) return null;
+    const f = book && book[raw] && book[raw].user_friendly;
+    return typeof f === 'string' && FRIENDLY.test(f) ? f : raw;
+}
+const isWallet = (raw, book) => !!(book && book[raw] && Array.isArray(book[raw].interfaces) && book[raw].interfaces.some((i) => typeof i === 'string' && i.startsWith('wallet')));
+const num = (item) => (item && item.type === 'num' && typeof item.value === 'string' && /^-?0x[0-9a-fA-F]+$/.test(item.value) ? BigInt(item.value) : null);
+function b64ToHex(b64) {
+    if (typeof b64 !== 'string' || !/^[A-Za-z0-9+/_-]{43}=?$/.test(b64)) return null;
+    const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+    return [...bin].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+}
+const domainOf = (n) => {
+    const d = n && n.content && typeof n.content.domain === 'string' ? n.content.domain.toLowerCase() : '';
+    const p = parseQuery(d);
+    return p && p.kind === 'name' ? p.name : null;
+};
+
+/**
+ * Looks a name or address up. Returns one of:
+ *   { status: 'bad' }                                      not a name we can read
+ *   { status: 'none', name }                               the official collection has no item for it
+ *   { status: 'notnft', address }                          no NFT at that address
+ *   { status: 'other', address, collection, collectionName, claimed }   an NFT, but NOT from TON DNS
+ *   { status: 'official', ...facts }                       the real thing
+ *   { status: 'error' }                                    toncenter failed: nothing is known
+ */
+async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000)) {
+    if (!q || q.kind === 'bad') return { status: 'bad' };
+    const call = makeClient(env, fetchImpl);
+    try {
+        let j;
+        if (q.kind === 'name') {
+            j = await call(`/nft/items?collection_address=${TON_DNS_FRIENDLY}&index=${await domainIndex(q.label)}&limit=1`);
+        } else {
+            j = await call(`/nft/items?address=${encodeURIComponent(q.address)}&limit=1`);
+        }
+        const items = j && Array.isArray(j.nft_items) ? j.nft_items : null;
+        if (!items) throw new Error('odd answer');
+        const n = items[0];
+        if (!n && q.kind === 'address' && q.alt) return lookup(q.alt, env, fetchImpl, nowSec);
+        if (!n) return q.kind === 'name' ? { status: 'none', name: q.name } : { status: 'notnft', address: q.address };
+        const book = j.address_book || {};
+        const item = rawOf(n.address);
+        const collection = rawOf(n.collection_address);
+        if (!item) throw new Error('odd item');
+        const name = domainOf(n);
+        if (collection !== TON_DNS_RAW || n.code_hash !== TON_DNS_ITEM_CODE_HASH) {
+            const meta = j.metadata && collection && j.metadata[collection];
+            const cn = meta && Array.isArray(meta.token_info) && meta.token_info[0] && typeof meta.token_info[0].name === 'string' ? meta.token_info[0].name : '';
+            return { status: 'other', address: friendly(item, book), collection: collection ? friendly(collection, book) : null,
+                collectionName: cn.replace(/[^\p{L}\p{N} .,'&()+-]/gu, '').trim().slice(0, 60) || null,
+                sameCollection: collection === TON_DNS_RAW };
+        }
+        if (q.kind === 'name' && name !== q.name) throw new Error('name mismatch');
+        const owner = rawOf(n.owner_address);
+        const realOwner = rawOf(n.real_owner);
+        const lf = await call('/runGetMethod', { address: item, method: 'get_last_fill_up_time', stack: [] });
+        const lastFill = lf && lf.exit_code === 0 && Array.isArray(lf.stack) ? num(lf.stack[0]) : null;
+        const au = await call('/runGetMethod', { address: item, method: 'get_auction_info', stack: [] });
+        const bid = au && au.exit_code === 0 && Array.isArray(au.stack) ? num(au.stack[1]) : null;
+        const end = au && au.exit_code === 0 && Array.isArray(au.stack) ? num(au.stack[2]) : null;
+        const tr = await call(`/nft/transfers?item_address=${encodeURIComponent(item)}&sort=desc&limit=${MAX_TRANSFERS + 1}`);
+        const tbook = (tr && tr.address_book) || {};
+        const all = tr && Array.isArray(tr.nft_transfers) ? tr.nft_transfers : [];
+        const transfers = all.slice(0, MAX_TRANSFERS).filter((t) => t && !t.transaction_aborted && Number.isSafeInteger(t.transaction_now)).map((t) => ({
+            time: t.transaction_now,
+            from: friendly(rawOf(t.old_owner), tbook),
+            to: friendly(rawOf(t.new_owner), tbook),
+            tx: b64ToHex(t.transaction_hash),
+        }));
+        const lastFillUp = lastFill !== null && lastFill > 0n && lastFill < 1n << 40n ? Number(lastFill) : null;
+        const inAuction = (bid !== null && bid > 0n) || (end !== null && end > 0n);
+        return {
+            status: 'official', name: name || 'This domain', nowSec,
+            item: friendly(item, book),
+            owner: owner ? friendly(owner, book) : null,
+            ownerIsWallet: owner ? isWallet(owner, book) : false,
+            seller: n.on_sale === true && realOwner && realOwner !== owner ? friendly(realOwner, book) : null,
+            expiresAt: lastFillUp ? lastFillUp + DNS_ONE_YEAR : null,
+            inAuction,
+            bid: inAuction && bid !== null && bid > 0n ? bid : null,
+            auctionEnd: inAuction && end !== null && end > 0n && end < 1n << 40n ? Number(end) : null,
+            transfers,
+            moreTransfers: all.length > MAX_TRANSFERS,
+        };
+    } catch {
+        return { status: 'error' };
+    }
+}
+
+// ---- the page -------------------------------------------------------------------------------------
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "12 Dec 2027" (UTC, so everyone sees the same day). */
+const day = (unix) => { const d = new Date(unix * 1000); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+const short = (a) => (a.length > 20 ? a.slice(0, 6) + '…' + a.slice(-6) : a);
+const tv = (a) => 'https://tonviewer.com/' + encodeURIComponent(a);
+const addrLink = (a) => `<a class="mono" href="${esc(tv(a))}" title="${esc(a)}">${esc(short(a))}</a>`;
+function gram(nano) {
+    const whole = nano / NANO;
+    const frac = (nano % NANO).toString().padStart(9, '0').replace(/0+$/, '').slice(0, 2);
+    return whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (frac ? '.' + frac : '');
+}
+function inDays(sec) {
+    const d = Math.floor(Math.abs(sec) / 86_400);
+    return d === 1 ? '1 day' : `${d} days`;
+}
+
+function checkForm(value) {
+    return `<form class="ckf" action="/check" method="get" role="search">
+      <label for="d">A .ton name or an NFT address</label>
+      <div><input id="d" name="d" type="text" value="${esc(value || '')}" placeholder="foundation.ton" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200" required><button class="btn b1" type="submit">Check</button></div>
+    </form>`;
+}
+
+const LIMITS = `<div class="cknot"><b>What this check does not prove</b><p>It shows facts from the blockchain, nothing more. It does not prove that a seller, a buyer or a deal is safe, that a price is fair, or who is behind a wallet. A scammer can hold a real domain. Always trade through a contract, never by sending first.</p></div>`;
+
+function row(label, body, cls = '') {
+    return `<div class="ckr${cls ? ' ' + cls : ''}"><dt>${label}</dt><dd>${body}</dd></div>`;
+}
+
+function shareLink(text, url) {
+    return 'https://x.com/intent/post?text=' + encodeURIComponent(text) + '&url=' + encodeURIComponent(url);
+}
+
+/** The card for a result. Everything shown is escaped; names and addresses were checked above. */
+function resultCard(r, origin) {
+    const pageUrl = (name) => origin + '/check?d=' + encodeURIComponent(name);
+    if (r.status === 'bad') return `<div class="ckmsg" role="status"><b>That doesn't look like a .ton name.</b><p>Type the name, like <span class="mono">foundation.ton</span> (letters, numbers and dashes), or paste an NFT address.</p></div>`;
+    if (r.status === 'error') return `<div class="ckmsg" role="status"><b>We couldn't reach the blockchain service.</b><p>Nothing is known about this name yet, good or bad. Please try again in a minute.</p></div>`;
+    if (r.status === 'none') return `<div class="ckmsg" role="status"><b>${esc(r.name)} isn't in the official .ton collection.</b><p>Nobody has claimed this name yet, or it was released. If someone offers you "${esc(r.name)}" as an NFT, it is not a real .ton domain.</p></div>${LIMITS}`;
+    if (r.status === 'notnft') return `<div class="ckmsg" role="status"><b>No NFT found at this address.</b><p>Check that you pasted the whole address of the item.</p></div>`;
+    if (r.status === 'other') {
+        const share = shareLink('I checked an NFT with the free @TwinsealApp .ton lookup: it is NOT an official .ton domain. Check before you buy:', origin + '/check');
+        return `<article class="ckcard bad"><header><span class="kick">Result</span><h3>Not an official .ton domain.</h3></header>
+      <dl>${row('Collection', r.sameCollection ? 'The official TON DNS collection, but the item\'s code is not the usual one. Treat it as unconfirmed.' : `${r.collectionName ? 'Named "' + esc(r.collectionName) + '" · ' : ''}${r.collection ? addrLink(r.collection) : 'none'}. This is not the official TON DNS collection (${addrLink(TON_DNS_FRIENDLY)}). Anyone can make an NFT that looks like a .ton name.`, 'warn')}
+      ${row('Item', addrLink(r.address))}</dl>${LIMITS}
+      <div class="ckact"><a class="btn b2 sm" href="${esc(share)}">Share on X</a></div></article>`;
+    }
+    // official
+    const rows = [];
+    rows.push(row('Official?', `<span class="ok">Yes.</span> Item ${addrLink(r.item)} in the official TON DNS collection ${addrLink(TON_DNS_FRIENDLY)}.`));
+    if (r.inAuction || !r.owner) {
+        const auc = r.inAuction ? `In a TON DNS auction${r.bid ? `: highest bid ${gram(r.bid)} GRAM` : ''}${r.auctionEnd ? `, ends ${day(r.auctionEnd)}` : ''}.` : 'Nobody holds it right now.';
+        rows.push(row('Held by', auc, 'warn'));
+    } else if (r.seller) {
+        rows.push(row('Held by', `A sale contract ${addrLink(r.owner)}. It was put there by ${addrLink(r.seller)}.`));
+    } else {
+        rows.push(row('Held by', `${r.ownerIsWallet ? 'Wallet' : 'Contract'} ${addrLink(r.owner)}`));
+    }
+    if (r.expiresAt) {
+        const left = r.expiresAt - r.nowSec;
+        const due = left <= 0
+            ? row('Renewal', `<b>Overdue since ${day(r.expiresAt)}.</b> Anyone can now start an auction for this name and take it.`, 'warn')
+            : row('Renewal', `Due by ${day(r.expiresAt)}, in ${inDays(left)}. A .ton domain must be renewed once a year or it can be auctioned. Every transfer renews it.`, left < 60 * 86_400 ? 'warn' : '');
+        rows.push(due);
+    } else {
+        rows.push(row('Renewal', 'Could not read the renewal date. Try again in a minute.', 'warn'));
+    }
+    const list = r.transfers.length
+        ? `<ol class="cktx">${r.transfers.map((t) => `<li><time datetime="${new Date(t.time * 1000).toISOString()}">${day(t.time)}</time><span>${t.from ? addrLink(t.from) : 'unknown'} → ${t.to ? addrLink(t.to) : 'unknown'}</span>${t.tx ? `<a href="https://tonviewer.com/transaction/${t.tx}">tx ↗</a>` : ''}</li>`).join('')}</ol>${r.moreTransfers ? `<p class="ckfine">Showing the latest ${MAX_TRANSFERS}. <a href="${esc(tv(r.item))}">All on Tonviewer ↗</a></p>` : ''}`
+        : 'No transfers since it was claimed.';
+    rows.push(row('Past transfers', list));
+    const facts = [r.inAuction ? 'in a TON DNS auction' : null, r.expiresAt && r.expiresAt > r.nowSec ? `renewal due ${day(r.expiresAt)}` : r.expiresAt ? 'renewal overdue' : null].filter(Boolean);
+    const share = shareLink(`I checked ${r.name} on the blockchain with the free @TwinsealApp lookup: official .ton domain${facts.length ? ', ' + facts.join(', ') : ''}.`, /\.ton$/.test(r.name) ? pageUrl(r.name) : origin + '/check');
+    return `<article class="ckcard"><header><span class="kick">Facts from the blockchain</span><h3>${esc(r.name)}</h3></header>
+      <dl>${rows.join('')}</dl>
+      <p class="ckfine">Read from the TON blockchain through toncenter.com on ${day(r.nowSec)}, ${new Date(r.nowSec * 1000).toISOString().slice(11, 16)} UTC. Dates are in UTC.</p>
+      ${LIMITS}
+      <div class="ckact"><a class="btn b1 sm" href="${esc(share)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8zm-1.1 16.2h1.7L7.4 4.7H5.6z"/></svg>Share on X</a><a class="btn b2 sm" href="${esc(tv(r.item))}">See it on Tonviewer ↗</a></div>
+    </article>`;
+}
+
+function checkPage(q, r, origin, typed = '') {
+    const title = r && r.status === 'official' ? `${r.name}: facts from the blockchain · Twinseal` : 'Check a .ton domain · Twinseal';
+    const desc = r && r.status === 'official'
+        ? `Is ${r.name} an official .ton domain, who holds it, its transfers and its renewal date. Free lookup, facts from the TON blockchain.`
+        : 'Free lookup: is a .ton domain official, who holds it now, its past transfers and when it needs renewing. Facts from the TON blockchain, no sign-up.';
+    const logo = '<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M15 14h26v15h-11v42h11v15H18a3 3 0 0 1-3-3z"/><path d="M85 14H59v15h11v42H59v15h23a3 3 0 0 0 3-3z"/><rect x="40" y="40" width="20" height="20" rx="2" transform="rotate(45 50 50)"/></svg>';
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(desc)}">
+<meta name="theme-color" content="#000000">
+<!-- No scripts at all: this page is built on our server, and your browser runs no code from it. -->
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(desc)}">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:site" content="@TwinsealApp">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#top">Skip to the content</a>
+<header class="nav">
+  <div class="w">
+    <a class="logo" href="/">${logo}Twinseal</a>
+    <nav class="links" aria-label="Sections"><a href="/#story">How it works</a><a href="/#truth">Safety</a><a href="/#faq">FAQ</a></nav>
+    <a class="btn b2 sm" href="https://t.me/TwinsealBot">Open in Telegram</a>
+  </div>
+</header>
+<main id="top" class="ck">
+  <div class="w">
+    <div class="shead"><span class="kick">Free tool</span><h1 class="ckh">Check a .ton domain.</h1><p class="lede">Before you buy, see what the blockchain says: is it the real thing, who holds it, its past transfers and when it must be renewed. Free, no sign-up.</p></div>
+    ${checkForm(q && q.kind === 'name' ? q.name : q && q.kind === 'address' ? q.address : typed)}
+    ${r ? resultCard(r, origin) : ''}
+    <p class="ckfine ckpriv">This page runs no scripts and sets no cookies. We don't log what you check. Usernames and gifts come later.</p>
+    <div class="ckcta"><p>Trading a .ton domain? Twinseal swaps it for GRAM in one contract, so neither side has to send first.</p><a class="btn b2 sm" href="https://t.me/TwinsealBot">Open @TwinsealBot</a></div>
+  </div>
+</main>
+<footer class="foot">
+  <div class="w"><a class="logo" href="/">${logo}Twinseal</a><p class="fnote">Only @TwinsealBot is ours. We never message you first. <a href="/">Home</a> · <a href="https://x.com/TwinsealApp">X @TwinsealApp</a> · <a href="https://github.com/dwugamess-lab/ton-escrow">Code</a></p></div>
+</footer>
+</body>
+</html>`;
+}
+
+/** GET /check?d=... : the empty form, or the answer for d. Cached by Cloudflare for 5 minutes. */
+async function handleCheck(request, env, ctx, fetchImpl = fetch) {
+    const url = new URL(request.url);
+    const q = parseQuery(url.searchParams.get('d'));
+    // One cache entry per name or address, whatever else is in the link.
+    const norm = q && q.kind === 'name' ? q.name : q && q.kind === 'address' ? q.address : '';
+    const cache = typeof caches !== 'undefined' ? caches.default : null;
+    const key = new Request(url.origin + '/check' + (norm ? '?d=' + encodeURIComponent(norm) : ''));
+    if (q && q.kind !== 'bad' && cache) {
+        const hit = await cache.match(key).catch(() => undefined);
+        if (hit) return hit;
+    }
+    const r = q ? await lookup(q, env, fetchImpl) : null;
+    const res = new Response(checkPage(q, r, url.origin, (url.searchParams.get('d') || '').slice(0, 200)), { headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': r && r.status !== 'error' && r.status !== 'bad' ? `public, max-age=${CHECK_CACHE_SECONDS}` : 'no-store',
+    } });
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
+    if (r && r.status !== 'error' && r.status !== 'bad' && cache && ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(cache.put(key, res.clone()).catch(() => {}));
+    return res;
+}
+
 export default {
     async fetch(request, env, ctx) {
-        const res = await env.ASSETS.fetch(request);
         const { pathname } = new URL(request.url);
+        if ((pathname === '/check' || pathname === '/check/') && (request.method === 'GET' || request.method === 'HEAD')) return handleCheck(request, env, ctx);
+        const res = await env.ASSETS.fetch(request);
         const isHome = pathname === '/' || pathname === '/index.html';
         if (!isHome || request.method !== 'GET' || !res.ok || !(res.headers.get('Content-Type') || '').includes('text/html')) return secure(res);
         if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(countVisit(request, env));
