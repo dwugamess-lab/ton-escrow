@@ -327,8 +327,10 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
             transfers,
             moreTransfers: all.length > MAX_TRANSFERS,
         };
-    } catch {
-        return { status: 'error' };
+    } catch (e) {
+        // A short reason goes into an HTML comment on the page (never shown), to help fix problems.
+        const why = String((e && (e.name === 'TimeoutError' ? 'timeout' : e.message)) || 'unknown').replace(/[^a-z0-9 ]/gi, '').slice(0, 40);
+        return { status: 'error', why };
     }
 }
 
@@ -371,7 +373,7 @@ function shareLink(text, url) {
 function resultCard(r, origin) {
     const pageUrl = (name) => origin + '/check?d=' + encodeURIComponent(name);
     if (r.status === 'bad') return `<div class="ckmsg" role="status"><b>That doesn't look like a .ton name.</b><p>Type the name, like <span class="mono">foundation.ton</span> (letters, numbers and dashes), or paste an NFT address.</p></div>`;
-    if (r.status === 'error') return `<div class="ckmsg" role="status"><b>We couldn't reach the blockchain service.</b><p>Nothing is known about this name yet, good or bad. Please try again in a minute.</p></div>`;
+    if (r.status === 'error') return `<!-- ${r.why || ''} --><div class="ckmsg" role="status"><b>We couldn't reach the blockchain service.</b><p>Nothing is known about this name yet, good or bad. Please try again in a minute.</p></div>`;
     if (r.status === 'none') return `<div class="ckmsg" role="status"><b>${esc(r.name)} isn't in the official .ton collection.</b><p>Nobody has claimed this name yet, or it was released. If someone offers you "${esc(r.name)}" as an NFT, it is not a real .ton domain.</p></div>${LIMITS}`;
     if (r.status === 'notnft') return `<div class="ckmsg" role="status"><b>No NFT found at this address.</b><p>Check that you pasted the whole address of the item.</p></div>`;
     if (r.status === 'other') {
