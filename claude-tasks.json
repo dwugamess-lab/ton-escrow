@@ -483,6 +483,13 @@
       "task": "E2EE chat, public words and review (only after item 66 passes): app first-open note, safety page \"no forward secrecy\" line, website line \"End-to-end encrypted deal chat. Only you and the other person can read it. Not independently audited yet.\", FAQ, README, security log entry, X post draft for the owner's OK; 6-AI review of the finished code (findings fixed with tests). Never \"audited\" or \"fully secure\"; banned words anonymous, untraceable, fully private, first, only",
       "test": "Website and app screenshots at phone and desktop width checked; no banned words; 6-AI review recorded in docs/SECURITY_REVIEW.md; npm test passes; app build passes",
       "done": false
+    },
+    {
+      "id": 68,
+      "task": "Free .ton lookup on the website (owner go-ahead 12 Dec 2026, growth spar idea 1): /check page where anyone types a .ton name or pastes an NFT address and gets a facts card from the blockchain (official TON DNS collection or not, current holder, past transfers, renewal date), a 'what this check does not prove' line, no price guesses or safe verdicts, and a Share on X button tagging @TwinsealApp. Website keeps no scripts and no cookies. .ton only for now (usernames and gifts later)",
+      "test": "tests/SiteCheck.spec.ts passes (index matches the collection's, official/fake/unclaimed/auction/overdue/sale-contract cases, odd input, service down, retry on 429, headers); npm test passes; screenshots at 390 px and 1280 px",
+      "done": true,
+      "note": "12 Dec 2026 (SGT). site/_worker.js builds /check on Cloudflare's server from toncenter v3 (index = hash of the name cell, checked against real mainnet items foundation.ton and sexcontact.ton). Checks collection address and item code hash; reads get_last_fill_up_time + get_auction_info; latest 10 transfers (aborted ones left out); sale contract shows who listed it. Optional Pages secret TONCENTER_API_KEY makes it faster. CSP form-action 'none' -> 'self' (_headers, meta, worker). Home: 'Check a .ton' section, nav, FAQ, footer link, 12 Dec security log line; Terms, README (417 tests), SECURITY_REVIEW updated. 417 tests pass."
     }
   ]
 }
