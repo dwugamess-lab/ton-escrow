@@ -1,7 +1,7 @@
 // Locked chat glue for the app (item 60): builds the real device storage, the chat-server transport,
 // and the steps that put this device into the person's key log. Only loaded when VITE_E2EE is "1".
 
-import { CHAIN_ID, E2EE_REVOKE, E2EE_ROOT, NETWORK } from '../config';
+import { APP_DOMAIN, CHAIN_ID, E2EE_REVOKE, E2EE_ROOT, NETWORK } from '../config';
 import { rootChecker } from './rootcheck';
 import { LegacyItem, openLegacy } from './legacy';
 import { BackupKey, backupParams, deriveBackupKey, makeCode, newSalt, openBackup, sealBackup } from './backup';
@@ -55,7 +55,7 @@ export function vaultStore(device: DeviceHandle): DeviceStore {
 
 export function peerEnv(): PeerEnv {
     return {
-        crypto: C, domain: window.location.hostname, fetch: (u, i) => fetch(u, i),
+        crypto: C, domain: APP_DOMAIN, fetch: (u, i) => fetch(u, i),
         providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS, keyCache: new Map(),
         revokeAddress: REVOKE_ADDRESS || undefined,
     };
