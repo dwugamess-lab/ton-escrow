@@ -85,7 +85,7 @@ Found a security bug? Report it privately: see [docs/BUG_BOUNTY.md](docs/BUG_BOU
 ```bash
 npm install
 npm run build      # compiles the contracts into build/
-npm test           # 289 tests, including 120 fuzz sequences per trade type
+npm test           # 423 tests, including 120 fuzz sequences per trade type
 npm run fuzz       # longer fuzzing: 1,000 sequences per trade type
 ```
 

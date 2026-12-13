@@ -27,7 +27,7 @@ export function useChecks(sales: Item[]) {
     return checks;
 }
 
-export function Market({ sales, names, checks, onOpen, updated, refreshing, onRefresh, rec, onRecord, onOfferFor }: { rec: TradeRecord; onRecord: () => void; onOfferFor: (q: string) => void; sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void; updated: number; refreshing: boolean; onRefresh: () => void }) {
+export function Market({ sales, names, checks, onOpen, updated, refreshing, onRefresh, rec, onRecord, onOfferFor, stale = false }: { stale?: boolean; rec: TradeRecord; onRecord: () => void; onOfferFor: (q: string) => void; sales: Item[]; names: Map<string, string>; checks: Record<string, Verification>; onOpen: (i: Item) => void; updated: number; refreshing: boolean; onRefresh: () => void }) {
     const [, tick] = useState(0);
     useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 15000); return () => clearInterval(t); }, []);
     const [cat, setCat] = useState<Cat>('all');
@@ -75,11 +75,11 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
             {cat === 'gift' && <GiftWalletNote />}
             {cat === 'dom' && <div className="small muted2">.ton domains: buying is turned off when a domain's yearly renewal is less than {DOMAIN_MIN_DAYS} days away. Every sale renews it for a year.</div>}
             <div className="row small muted refreshrow">
-                <span className="grow">{refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
+                <span className="grow">{stale ? `From your last visit${updated ? ` (${ago(Math.floor(updated / 1000))})` : ''}${refreshing ? ' · checking for changes…' : ''}` : refreshing ? 'Updating…' : updated ? `Updated ${ago(Math.floor(updated / 1000))}` : ''}</span>
                 <AlertsButton />
                 <button className="link" disabled={refreshing} onClick={onRefresh}>Refresh</button>
             </div>
-            {!shown.length && !q.trim() && <p className="muted">No listings yet. Be the first: tap Sell below.</p>}
+            {!shown.length && !q.trim() && !stale && <p className="muted">No listings yet. Be the first: tap Sell below.</p>}
             {!shown.length && q.trim() && (() => {
                 const kind = telegramNameKind(q);
                 const label = kind?.label ?? q.trim();
@@ -113,7 +113,7 @@ export function Market({ sales, names, checks, onOpen, updated, refreshing, onRe
 }
 
 /** The item page: everything about one listing, with Buy / Make an offer. */
-export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: { rec: TradeRecord; item: Item; me: string; names: Map<string, string>; v: Verification | undefined; send: Send; onBack: () => void; onMessage?: () => void }) {
+export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage, stale = false }: { stale?: boolean; rec: TradeRecord; item: Item; me: string; names: Map<string, string>; v: Verification | undefined; send: Send; onBack: () => void; onMessage?: () => void }) {
     const [offer, setOffer] = useState(false);
     const [newPrice, setNewPrice] = useState('');
     const [err, setErr] = useState('');
@@ -174,7 +174,12 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage }: {
             </div>
             <div><div className="lbl">Item address (full)</div><code className="addr">{s.cfg.nft.toString()}</code></div>
             <a href={`${EXPLORER}/${s.cfg.nft.toString()}`} target="_blank" rel="noreferrer">View on Tonviewer</a>
-            {ended ? (
+            {stale && !ended ? (
+                <div className="stack">
+                    <button className="btn" disabled>Checking the latest price…</button>
+                    <div className="small muted2">This is the listing as it was on your last visit. Twinseal is reading it again from the blockchain; buying turns on in a moment if it is still for sale.</div>
+                </div>
+            ) : ended ? (
                 <div className="card ended"><b>{endText.t}</b><div className="small muted">{endText.d}</div></div>
             ) : mine ? (
                 <div className="stack">
@@ -221,6 +226,23 @@ export function OfferForm({ nft, collection, name, send, initialPrice }: { nft: 
                 <select value={hours} onChange={(e) => setHours(e.target.value)} aria-label="Offer valid for"><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></div>
             {err && <div className="warnc small">{err}</div>}
             <button className="btn" onClick={go}>Review offer</button>
+        </div>
+    );
+}
+
+/** Shown while the market loads for the first time on this device: grey cards in the shape
+ *  of the real ones, so the screen does not jump when the listings arrive. */
+export function MarketSkeleton({ label, rows = 4 }: { label: string; rows?: number }) {
+    return (
+        <div className="stack" role="status" aria-live="polite">
+            <div className="small muted">{label}</div>
+            {Array.from({ length: rows }, (_, k) => (
+                <div key={k} className="card lcard skel" aria-hidden="true">
+                    <span className="skbox" />
+                    <span className="grow stack tight"><span className="skline" style={{ width: `${55 - k * 6}%` }} /><span className="skline short" /></span>
+                    <span className="skline price" />
+                </div>
+            ))}
         </div>
     );
 }

@@ -42,20 +42,29 @@ function knownCodes() {
 /**
  * Every genuine trade contract is deployed by the registry, so we discover them
  * from the registry's own outgoing deploy messages. Nothing else is shown.
+ * since: the newest registry transaction (lt) already scanned. Paging stops there, so a
+ * repeat scan reads only what is new (usually one request instead of all history).
  */
-export async function scanRegistry(maxPages = 10): Promise<Child[]> {
-    if (!REGISTRY) return [];
+export async function scanRegistry(maxPages = 10, since: string | null = null): Promise<{ children: Child[]; newestLt: string | null }> {
+    if (!REGISTRY) return { children: [], newestLt: since };
     const codes = await knownCodes();
     const out: Child[] = [];
+    const stop = since ? BigInt(since) : null;
+    let newestLt: string | null = since;
     let lt: string | undefined;
     let hash: string | undefined;
-    for (let page = 0; page < maxPages; page++) {
+    pages: for (let page = 0; page < maxPages; page++) {
         // Archival nodes see the full history, but testnet toncenter often has none
         // available (HTTP 542), so fall back to a regular node.
+        // to_lt: toncenter returns only transactions newer than the last scan (an empty answer,
+        // about 50 bytes instead of about 120 KB, when nothing changed).
+        const to_lt = since ?? undefined;
         const txs = await client
-            .getTransactions(REGISTRY, { limit: 50, lt, hash, archival: true })
-            .catch(() => client.getTransactions(REGISTRY!, { limit: 50, lt, hash }));
+            .getTransactions(REGISTRY, { limit: 50, lt, hash, to_lt, archival: true })
+            .catch(() => client.getTransactions(REGISTRY!, { limit: 50, lt, hash, to_lt }));
+        if (page === 0 && txs.length && (newestLt === null || txs[0].lt > BigInt(newestLt))) newestLt = txs[0].lt.toString();
         for (const tx of txs) {
+            if (stop !== null && tx.lt <= stop) break pages; // already scanned on an earlier visit
             for (const m of tx.outMessages.values()) {
                 if (m.info.type !== 'internal' || !m.init?.code) continue;
                 const kind = codes[m.init.code.hash().toString('hex')];
@@ -71,7 +80,7 @@ export async function scanRegistry(maxPages = 10): Promise<Child[]> {
         lt = last.lt.toString();
         hash = last.hash().toString('base64');
     }
-    return out;
+    return { children: out, newestLt };
 }
 
 export async function readState(c: Child): Promise<AnyState | null> {
@@ -245,6 +254,23 @@ export async function nftSentTo(owner: Address): Promise<Set<string>> {
         }
     } catch { /* history is best effort */ }
     return out;
+}
+
+/** Names and gift pictures already looked up, to keep with the market snapshot (labels only). */
+export function knownLabels(addrs: Address[]): { names: Map<string, string>; images: Map<string, string> } {
+    const names = new Map<string, string>(), images = new Map<string, string>();
+    for (const a of addrs) {
+        const k = a.toRawString();
+        const n = nameCache.get(k); if (n) names.set(k, n);
+        const i = imageCache.get(k); if (i) images.set(k, i);
+    }
+    return { names, images };
+}
+/** Fills the name and picture lists from the last visit's snapshot, so names show at once
+ *  and are not looked up again. A gift picture is kept only if it is a Telegram gift URL. */
+export function seedLabels(names: Map<string, string>, images: Map<string, string>): void {
+    for (const [k, v] of names) if (!nameCache.has(k) && v.length <= 80) nameCache.set(k, v);
+    for (const [k, v] of images) if (!imageCache.has(k) && /^https:\/\/nft\.fragment\.com\/gift\/[a-z0-9]{1,40}-\d{1,9}\.webp$/.test(v)) imageCache.set(k, v);
 }
 
 /** Display names for many NFTs at once (labels only; trades always use addresses). */
