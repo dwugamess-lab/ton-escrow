@@ -54,11 +54,16 @@ export function vaultStore(device: DeviceHandle): DeviceStore {
     };
 }
 
+// Shared for as long as the app is open (item 66 test 10: opening a chat took 10+ s because every check
+// read the same wallet keys and removal list from the blockchain again, one request per second).
+const WALLET_KEYS = new Map<string, string>();
+const REVOCATIONS: NonNullable<PeerEnv['revocationCache']> = new Map();
+
 export function peerEnv(): PeerEnv {
     return {
         crypto: C, domain: APP_DOMAIN, fetch: (u, i) => chainFetch(u, i),
-        providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS, keyCache: new Map(),
-        revokeAddress: REVOKE_ADDRESS || undefined,
+        providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS, keyCache: WALLET_KEYS,
+        revokeAddress: REVOKE_ADDRESS || undefined, revocationCache: REVOCATIONS,
     };
 }
 
