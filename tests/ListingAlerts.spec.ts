@@ -370,6 +370,17 @@ describe('listing alerts: the summaries', () => {
         expect(db.prepare('SELECT state FROM listings').all()).toEqual([{ state: 'no' }]);
     });
 
+    it('one listing row it cannot handle is dropped, and the checks after it still run (whole-system review, 13 Dec 2026)', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        await server.alertsRun(env, t0);
+        db.prepare("INSERT INTO listings (address, seen_at, state, checks, next_check) VALUES ('not-an-address', ?, 'wait', 0, 0)").run(t0);
+        await newListing({ seenAt: t0 + 10 });
+        for (let i = 1; i <= 3; i++) await server.alertsRun(env, t0 + i * 900);
+        const rows = db.prepare('SELECT address, state FROM listings ORDER BY address').all() as any[];
+        expect(rows.find((r) => r.address === 'not-an-address').state).toBe('no');
+        expect(rows.filter((r) => r.address !== 'not-an-address').map((r) => r.state)).toEqual(['ok']);
+    });
+
     it('stays inside the free plan: at most RUN_BUDGET outside requests in one run', async () => {
         const t0 = Math.floor(Date.now() / 1000);
         for (let u = 0; u < 80; u++) db.prepare('INSERT INTO listing_alerts (tg_id, every_h, kinds, max_price, since, next_at, created_at) VALUES (?, 4, 7, NULL, ?, ?, ?)').run(9000 + u, t0, t0, t0);

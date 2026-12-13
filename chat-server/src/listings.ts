@@ -208,7 +208,12 @@ async function verify(d: RunDeps, t: number): Promise<{ listed: number; dropped:
         let v: Verdict;
         try { v = await checkListing(d.reads, Address.parseRaw(r.address), d.registry, d.collections); } catch (e) {
             if (e instanceof ChainUnavailable) break; // try again next run, decide nothing
-            throw e;
+            // Anything else (a row or an answer we can't handle) drops only this listing, so one bad row
+            // can't stop every later check and alert (whole-system review, 13 Dec 2026).
+            console.log('listing check failed', r.address.slice(0, 12), String((e as any)?.message || e).slice(0, 120));
+            await d.db.prepare('UPDATE listings SET state = \'no\' WHERE address = ?').bind(r.address).run();
+            dropped++;
+            continue;
         }
         if (v.ok) {
             await d.db.prepare('UPDATE listings SET state = \'ok\', nft = ?2, kind = ?3, label = ?4, price = ?5, ready_at = ?6 WHERE address = ?1')
