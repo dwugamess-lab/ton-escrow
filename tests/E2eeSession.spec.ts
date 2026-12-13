@@ -165,6 +165,7 @@ class Person {
         return new LockedChat({
             net: 'mainnet', chatId, me: this.w.raw, peer: peer.w.raw, device: handle,
             myLog: () => this.state(), accountKeys: await accountKeysFor(log.entries, handle),
+            reloadAccountKeys: async () => accountKeysFor((await this.log()).entries, handle),
             transport: this.transport(), peerEnv, store,
         });
     }
@@ -372,6 +373,44 @@ describe('more devices: join requests and older messages (item 61)', () => {
         const st = await alice.state();
         expect(st.devices.get(pk(a2.signPk))!.byWallet).toBe(false);
         void a1;
+    });
+
+    it('item 66 phone test: a message from the seller\'s newly joined device opens on the buyer\'s open chat, and nobody sees a missing message', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const sA = await alice.session(chatId, bob, a1);
+        const sB1 = await bob.session(chatId, alice, b1);
+        const acks = async (p: Person) => (await call(p.tg, 'GET', `/api/chats/${chatId}`)).data.acks ?? [];
+        const fresh = (rows: ServerLockedRow[], seen: Set<number>) => rows.filter((r) => !seen.has(r.seq) && (seen.add(r.seq), true));
+        const seenA = new Set<number>(), seenB1 = new Set<number>();
+        await sB1.send('Test 1');
+        expect((await sA.receive(fresh(await alice.rows(chatId), seenA))).problems).toEqual([]);
+        await sA.sendAck();
+        await sA.send('Test 2');
+        expect((await sB1.receive(fresh(await bob.rows(chatId), seenB1))).problems).toEqual([]);
+        await sB1.sendAck();
+        // the seller's PC joins (approved by the phone) and writes
+        const b2 = await bob.addDevice('B PC', { history: true });
+        const sB2 = await bob.session(chatId, alice, b2);
+        const r2 = await sB2.receive(await bob.rows(chatId));
+        expect(r2.problems).toEqual([]);
+        await sB2.sendAck();
+        await sB2.send('Test 3 from PC');
+        // the buyer's chat was open the whole time
+        const rA = await sA.receive(fresh(await alice.rows(chatId), seenA));
+        expect(rA.problems).toEqual([]);
+        expect(rA.messages.filter((m) => !m.mine).map((m) => m.text)).toEqual(['Test 3 from PC']);
+        await sA.sendAck();
+        // the seller's phone, chat reopened
+        const sB1b = await bob.session(chatId, alice, b1);
+        const rB = await sB1b.receive(await bob.rows(chatId));
+        expect(rB.problems).toEqual([]);
+        expect(rB.missing).toEqual([]);
+        expect((await sB1b.checkAcks(await acks(bob), C)).missing).toEqual([]);
+        // and the phone that stayed open
+        const rB1 = await sB1.receive(fresh(await bob.rows(chatId), seenB1));
+        expect(rB1.missing).toEqual([]);
+        expect((await sB1.checkAcks(await acks(bob), C)).missing).toEqual([]);
     });
 
     it('join requests: junk is refused and at most 3 wait at once', async () => {
