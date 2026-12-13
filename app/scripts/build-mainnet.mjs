@@ -23,6 +23,8 @@ const env = {
 // Item 66 (owner's locked-chat phone test): Cloudflare preview builds (any branch except main) are a test
 // copy with locked chat switched on. The chat server still answers locked-chat calls only for the Telegram
 // accounts in its E2EE_TESTERS secret. The live app (branch main) is never changed by this.
+// Cloudflare keeps separate variables for preview builds: VITE_TONCENTER_KEY must also be set under
+// Settings > Preview, or the test copy reads toncenter at the slow keyless speed (item 66, 13 Dec 2026).
 const branch = process.env.CF_PAGES_BRANCH || '';
 if (branch && branch !== 'main') {
     env.VITE_E2EE = '1';
