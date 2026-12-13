@@ -522,6 +522,7 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-16 | Low | Bot /stop and the Stop alerts button did nothing once a person hit the bot's hourly reply limit; /stop said "All Twinseal alerts are off" though chat message alerts continue | Fixed: stopping always happens, only the reply is limited; clearer wording. Test: `tests/ListingAlerts.spec.ts` (found by ChatGPT, Perplexity, DeepSeek) |
 | W-17 | Medium | Locked chat (only on for test accounts): the "locked" mark and the per-device message counter were saved in a second step after the message, so two requests at the same moment could store a plain message after the first locked one, or the same locked message twice | Fixed: both rules are part of the same database statement as the message itself. Test: `tests/E2eeSession.spec.ts` (found by ChatGPT, Gemini, Perplexity) |
 | W-18 | Low | A report on a locked chat ran its signature checks before the 20-a-day limit and could read a very long stretch of the chat | Fixed: limit first, and at most 201 rows are read. (found by Perplexity, ChatGPT) |
+| W-19 | Low | New-listing alerts accepted item kinds like "toString" and then silently sent nothing | Fixed: only the four real kinds are accepted. Test: `tests/ListingAlerts.spec.ts` (found by Perplexity) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 

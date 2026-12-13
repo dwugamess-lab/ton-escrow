@@ -51,7 +51,7 @@ export function parseChoice(b: any): AlertChoice | string {
     if (!Array.isArray(b?.kinds) || b.kinds.length === 0 || b.kinds.length > 4) return 'Choose at least one kind of item';
     let kinds = 0;
     for (const k of b.kinds) {
-        if (typeof k !== 'string' || !(k in KIND)) return 'Unknown kind of item';
+        if (typeof k !== 'string' || !Object.prototype.hasOwnProperty.call(KIND, k)) return 'Unknown kind of item'; // not 'toString' etc. (review, 13 Dec 2026)
         kinds |= KIND[k as KindName];
     }
     let maxPrice: bigint | null = null;

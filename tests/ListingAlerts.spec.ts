@@ -196,7 +196,7 @@ describe('listing alerts: names and choices', () => {
         for (const bad of [
             { every: 5, kinds: ['gift'] }, { every: '4', kinds: ['gift'] }, { every: 4, kinds: [] }, { every: 4, kinds: ['art'] },
             { every: 4, kinds: 'gift' }, { every: 4, kinds: ['gift'], maxPrice: '-1' }, { every: 4, kinds: ['gift'], maxPrice: '0' },
-            { every: 4, kinds: ['gift'], maxPrice: 5 }, { every: 4, kinds: ['gift'], maxPrice: '1e9' }, { every: 4, kinds: ['gift'], maxPrice: '200000' },
+            { every: 4, kinds: ['gift'], maxPrice: 5 }, { every: 4, kinds: ['gift'], maxPrice: '1e9' }, { every: 4, kinds: ['gift'], maxPrice: '200000' }, { every: 4, kinds: ['toString'] }, { every: 4, kinds: ['__proto__'] },
         ]) expect(typeof parseChoice(bad)).toBe('string');
     });
 
