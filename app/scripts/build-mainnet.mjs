@@ -45,5 +45,9 @@ writeFileSync(new URL('../dist/_headers', import.meta.url), `/*
   Referrer-Policy: no-referrer
   Strict-Transport-Security: max-age=31536000
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
 `);
 console.log('Wrote dist/tonconnect-manifest.json and dist/_headers');
