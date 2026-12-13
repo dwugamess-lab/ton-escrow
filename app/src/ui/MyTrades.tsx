@@ -60,7 +60,7 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
             }
             if (!s.closed && !s.active) rows.push({ key: k, seg: 'listings', item: i, title: n, badge: 'Half done', tone: 'amber', action: true,
                 text: `Listing created at ${ton(s.price)} GRAM. Lock the item to go live.`,
-                actions: [<button key="f" className="btn sm" onClick={async () => send(await lockMsg({ address: s.cfg.nft, name: n }, meA, i.c.address))}>Finish</button>,
+                actions: [<button key="f" className="btn sm" onClick={async () => send(await lockMsg({ address: s.cfg.nft, name: n }, meA, i.c.address, s.price))}>Finish</button>,
                     <button key="c" className="ghost sm" onClick={() => send(cancelListingMsg(i.c.address, n))}>Cancel</button>] });
             else if (!s.closed) {
                 const renew = sellerRenewalNote(domains[k], now);

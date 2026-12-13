@@ -31,4 +31,23 @@ describe('GitHub workflows (security review 13 Dec 2026)', () => {
             expect(m[1]).toMatch(/@[0-9a-f]{40}$/);
         }
     });
+
+    it('the keeper closes only contracts its registry really made, whatever the saved state says', () => {
+        const k = readFileSync(__dirname + '/../scripts/keeper.ts', 'utf8');
+        const loop = k.slice(k.indexOf('for (const [addrS, kind] of known)'), k.indexOf('bot.send('));
+        expect(loop).toContain('await genuine(kind, addr, st)');
+        expect(k).toMatch(/if \(!st\.registry\.equals\(registry\)\) return false;/);
+        expect(k).toMatch(/Offer\.fromInit\(st\.registry, st\.id, st\.cfg\)/);
+        expect(k).toContain('doneLt > BigInt(last.lt)');
+    });
+
+    it('the hosting token reaches only the steps that need it, and scans skip install scripts', () => {
+        const app = readFileSync(__dirname + '/../.github/workflows/deploy-app.yml', 'utf8');
+        const build = app.slice(app.indexOf('- name: Build'), app.indexOf('- name: Publish'));
+        expect(build).not.toContain('TGCLOUD_TOKEN');
+        expect(app).not.toMatch(/^    env:\n      TGCLOUD_TOKEN/m);
+        const scan = readFileSync(__dirname + '/../.github/workflows/security-scan.yml', 'utf8');
+        expect(scan.match(/npm ci(?! --ignore-scripts)/g)).toBeNull();
+    });
 });
+

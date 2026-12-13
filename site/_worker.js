@@ -251,6 +251,54 @@ function b64ToHex(b64) {
     const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
     return [...bin].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
 }
+/**
+ * The address stored at the start of the root cell of a bag of cells (base64), as raw "0:HEX", or null.
+ * Just enough to read the answer of get_nft_address_by_index (a slice holding one address).
+ */
+function bocAddress(b64) {
+    try {
+        if (typeof b64 !== 'string' || b64.length > 2000) return null;
+        const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+        const b = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        if (b.length < 10 || b[0] !== 0xb5 || b[1] !== 0xee || b[2] !== 0x9c || b[3] !== 0x72) return null;
+        const hasIdx = (b[4] & 0x80) !== 0;
+        const size = b[4] & 0x07, offBytes = b[5];
+        if (size < 1 || size > 4 || offBytes < 1 || offBytes > 8) return null;
+        let i = 6;
+        const rd = (n) => { let v = 0; for (let k = 0; k < n; k++) v = v * 256 + b[i++]; return v; };
+        const cells = rd(size), roots = rd(size);
+        rd(size); rd(offBytes);                       // absent, total size
+        if (roots < 1 || cells < 1) return null;
+        const root = rd(size);
+        i += (roots - 1) * size;                      // other roots
+        if (hasIdx) i += cells * offBytes;
+        // cells in order; skip to the root one
+        let pos = i;
+        for (let c = 0; c < root; c++) { const d1 = b[pos], d2 = b[pos + 1]; pos += 2 + Math.ceil(d2 / 2) + (d1 & 7) * size; }
+        const d2 = b[pos + 1];
+        const data = b.slice(pos + 2, pos + 2 + Math.ceil(d2 / 2));
+        if (d2 < 67 || data.length < 34) return null;  // at least 267 bits: tag 10, no anycast, workchain, hash
+        const bit = (n) => (data[n >> 3] >> (7 - (n & 7))) & 1;
+        if (bit(0) !== 1 || bit(1) !== 0 || bit(2) !== 0) return null;
+        let wc = 0; for (let k = 0; k < 8; k++) wc = wc * 2 + bit(3 + k);
+        if (wc !== 0) return null;                    // basechain only
+        let hex = '';
+        for (let k = 0; k < 64; k++) { let v = 0; for (let j = 0; j < 4; j++) v = v * 2 + bit(11 + k * 4 + j); hex += v.toString(16); }
+        return '0:' + hex.toUpperCase();
+    } catch {
+        return null;
+    }
+}
+
+/** Asks the TON DNS collection which item holds this index: a copy that only CLAIMS the collection fails here. */
+async function confirmedByCollection(call, item, index) {
+    if (typeof index !== 'string' || !/^\d{1,80}$/.test(index)) return false;
+    const r = await call('/runGetMethod', { address: TON_DNS_RAW, method: 'get_nft_address_by_index', stack: [{ type: 'num', value: '0x' + BigInt(index).toString(16) }] });
+    const top = r && r.exit_code === 0 && Array.isArray(r.stack) ? r.stack[0] : null;
+    const at = top && (top.type === 'slice' || top.type === 'cell') ? bocAddress(top.value) : null;
+    return at === item;
+}
+
 const domainOf = (n) => {
     const d = n && n.content && typeof n.content.domain === 'string' ? n.content.domain.toLowerCase() : '';
     const p = parseQuery(d);
@@ -294,6 +342,9 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
                 sameCollection: collection === TON_DNS_RAW };
         }
         if (q.kind === 'name' && name !== q.name) throw new Error('name mismatch');
+        // Same code and a collection field that names TON DNS can still be a copy someone deployed: only the
+        // collection's own answer makes it official (security review, 13 Dec 2026). Can't tell = error, never "official".
+        if (!(await confirmedByCollection(call, item, String(n.index)))) throw new Error('not confirmed by collection');
         const owner = rawOf(n.owner_address);
         const realOwner = rawOf(n.real_owner);
         const lf = await call('/runGetMethod', { address: item, method: 'get_last_fill_up_time', stack: [] });
@@ -533,15 +584,20 @@ const LOOKUPS_PER_MINUTE = 40;
 const LOOKUPS_PER_DAY = 5000;
 
 /** true = this fresh lookup may run now. Never throws. */
+// Once a cap is reached, this copy of the worker stops writing to the database until the minute or day is over,
+// so a flood of "busy" answers can't use up the database's daily write allowance (security review, 13 Dec 2026).
+const lookupStop = { minute: '', day: '' };
 async function lookupAllowed(env, ms = Date.now()) {
     try {
         const db = env && env.VISITS;
         if (!db || typeof db.prepare !== 'function') return true;
         const minute = new Date(ms).toISOString().slice(0, 16).replace(/\D/g, ''); // YYYYMMDDHHMM (UTC)
+        if (lookupStop.minute === minute || lookupStop.day === sgDay(ms)) return false;
         const m = await db.prepare("INSERT INTO meta (key, value) VALUES ('lookups:minute', ?1 || '|1') ON CONFLICT(key) DO UPDATE SET value = CASE WHEN substr(value, 1, 12) = ?1 THEN ?1 || '|' || (CAST(substr(value, 14) AS INTEGER) + 1) ELSE ?1 || '|1' END RETURNING value").bind(minute).first();
-        if (m && Number(String(m.value).slice(13)) > LOOKUPS_PER_MINUTE) return false;
+        if (m && Number(String(m.value).slice(13)) > LOOKUPS_PER_MINUTE) { lookupStop.minute = minute; return false; }
         const d = await db.prepare("INSERT INTO meta (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) RETURNING value").bind('lookups:' + sgDay(ms)).first();
-        return !(d && Number(d.value) > LOOKUPS_PER_DAY);
+        if (d && Number(d.value) > LOOKUPS_PER_DAY) { lookupStop.day = sgDay(ms); return false; }
+        return true;
     } catch {
         return true;
     }

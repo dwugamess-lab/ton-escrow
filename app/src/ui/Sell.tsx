@@ -25,6 +25,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
     const [paste, setPaste] = useState('');
     const [price, setPrice] = useState('');
     const [err, setErr] = useState('');
+    const [startedAt, setStartedAt] = useState(0);
     const meA = me ? Address.parse(me) : null;
     // A gift whose public page names people (item 52): the seller ticks that they saw it.
     const origin = useGiftOrigin(picked?.address);
@@ -101,11 +102,16 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
                 itemRole: { title: `The item you are listing: ${picked.name}`, explain: 'Its ID on the TON network. Nothing moves yet.', tag: 'Your item' },
                 done: 'Listing created (signature 1 of 2). Now lock the item to go live.',
             });
+            setStartedAt(Math.floor(Date.now() / 1000));
             setStep('sign');
         }} />;
 
     // step === 'sign'
-    const listing = items.find((i) => i.st.kind === 'sale' && meA && i.st.s.cfg.seller.equals(meA) && i.st.s.cfg.nft.equals(picked.address) && !i.st.s.closed);
+    // Only the listing made in THIS flow: same price, and created after signature 1 was asked for. An older
+    // half-finished listing of the same item (maybe at another price) must never receive the item here
+    // (security review, 13 Dec 2026). A few minutes of slack cover a phone clock that runs ahead.
+    const listing = items.find((i) => i.st.kind === 'sale' && meA && i.st.s.cfg.seller.equals(meA) && i.st.s.cfg.nft.equals(picked.address) && !i.st.s.closed
+        && i.st.s.price === priceN && (i.c.createdAt === undefined || i.c.createdAt >= startedAt - 300));
     const live = listing && listing.st.kind === 'sale' && listing.st.s.active;
     const waiting = listing && listing.st.kind === 'sale' && !listing.st.s.active;
     return (
@@ -119,7 +125,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
                 <div><b>Signature 2 of 2 · Lock {picked.name}</b><div className="small muted">{live ? 'Locked. Buyers can see it now.' : 'Moves the item into your listing contract. It goes live as soon as it arrives.'}</div></div></div>
             {!live && <div className="note small">Need a break? You can leave now. Your listing waits under My trades with a Finish button, and you can cancel it instead to get the setup GRAM back.</div>}
             <div className="cta stack">
-                {waiting && listing && <button className="btn" onClick={async () => send(await lockMsg(picked, meA!, listing.c.address))}>Continue: signature 2 of 2</button>}
+                {waiting && listing && <button className="btn" onClick={async () => send(await lockMsg(picked, meA!, listing.c.address, priceN))}>Continue: signature 2 of 2</button>}
                 {live ? <button className="btn" onClick={onBackHome}>Done</button> : <button className="ghost" onClick={onBackHome}>Finish later</button>}
             </div>
         </div>
@@ -175,14 +181,16 @@ function Review({ me, picked, price, card, onBack, onStart }: { me: string; pick
 }
 
 /** Signature 2: lock the item, with labelled addresses (used by the wizard and the resume card). */
-export async function lockMsg(p: { address: Address; name: string }, me: Address, sale: Address): Promise<TxMessage> {
+export async function lockMsg(p: { address: Address; name: string }, me: Address, sale: Address, price?: bigint): Promise<TxMessage> {
     const m = await txNftToChecked(p.address, me, sale, 'sale');
     const extra = BigInt(m.amount) - toNano(GAS.nftIntoSale);
     const name = m.item?.name && m.item.name !== 'NFT' ? m.item.name : p.name;
     return {
         ...m,
         action: `Yes, lock ${name}`,
-        lines: ([['Gas to move the item (unused part refunded)', `${GAS.nftIntoSale} GRAM`]] as [string, string][]).concat(extra > 0n ? [[`Telegram top-up (stays in ${name})`, `${fromNano(extra)} GRAM`]] : []),
+        // The listing's price, so the seller sees what the item goes live at before it moves (security review, 13 Dec 2026).
+        lines: (price !== undefined ? [['Listing price (buyers pay this)', `${fromNano(price)} GRAM`]] as [string, string][] : [])
+            .concat([['Gas to move the item (unused part refunded)', `${GAS.nftIntoSale} GRAM`]], extra > 0n ? [[`Telegram top-up (stays in ${name})`, `${fromNano(extra)} GRAM`]] : []),
         itemRole: { title: `What moves: ${name}`, explain: `The item itself (its ID on the TON network). Your wallet may show it as "${name.replace(/^@/, '')}".`, tag: 'Your item' },
         dest: { title: `Moves to: your ${name} listing`, explain: `The escrow contract you created in step 1. Only you can cancel it and get ${name} back.`, tag: 'Moves to' },
         done: `${name} is live. Buyers can see it now.`,
@@ -217,6 +225,7 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
     }, [initialItem?.toString(), me]);
     const [hours, setHours] = useState('24');
     const [err, setErr] = useState('');
+    const [startedAt, setStartedAt] = useState(0);
     const origin = useGiftOrigin(picked?.address);
     const [originAck, setOriginAck] = useState(false);
     useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);

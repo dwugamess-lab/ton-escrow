@@ -146,6 +146,7 @@
     <ol class="days" tabindex="0" aria-label="Security updates, newest first. Scroll for older days.">
       <li><time datetime="2026-12-13">13 Dec 2026</time><ul>
         <li><b>Whole-system review, part 1.</b> Everything new since the chat review was read again, with the contracts and the helper bot. Three things fixed, each with a test; an eight-AI cross-check follows.</li>
+        <li><b>Whole-system review, part 2.</b> Offers show an item as verified only when its collection confirms it. Selling locks your item only into the listing you just made, with its price shown. Chat's Start escrow ignores flagged or last-second price changes. The .ton check asks TON DNS itself before saying "official".</li>
         <li><b>.ton sellers reminded to renew.</b> A listing can't renew a domain for you. From 90 days before its yearly renewal, My trades asks you to cancel and list again, so you can renew it in time.</li>
         <li><b>Fair use of the .ton check.</b> A limit on fresh lookups keeps the free check working for everyone. Still no names or visitors stored.</li>
       </ul></li>
@@ -198,6 +199,7 @@
       <details><summary>I found a bug. What do I do?</summary><p>Please don't post it publicly. Use the private form on the <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">bug bounty</a> page. Reward amounts are not set yet; valid reports are credited.</p></details>
       <details><summary>Who can read my deal chat?</summary><p>Only you and the other side of the trade see it in the app. They see your wallet address, never your Telegram name, @username or photo. But your wallet is public: a Telegram username, +888 number, .ton name or "Gifted by" gift in it can point to you, so use a separate wallet for more privacy. Chat is not end-to-end encrypted, so our server could technically read it. Never share recovery words or send GRAM outside a Twinseal trade.</p></details>
       <details class="scam"><summary>Someone says they're Twinseal support.</summary><p>That's a scammer. We never message first, Twinseal staff never appear in your deal chat, and we never ask for recovery words. Only @TwinsealBot is ours.</p></details>
+      <details class="scam"><summary>Someone asks me to send my item to an escrow address.</summary><p>Don't. Never send an item or GRAM by hand to an address someone gives you, not even one they say is a Twinseal escrow. In Twinseal, items and GRAM only move from your own app screen, into a trade the app has checked, after you confirm in your wallet.</p></details>
     </div>
   </div>
 </section>

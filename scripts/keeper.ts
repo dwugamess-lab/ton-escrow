@@ -26,6 +26,13 @@ async function codeHashes() {
     return { offer: offer.init!.code.hash().toString('hex'), deal: deal.init!.code.hash().toString('hex') };
 }
 
+/** True only if `addr` is the contract this registry deploys for the registry, id and terms it reports. */
+async function genuine(kind: 'offer' | 'deal', addr: Address, st: { registry: Address; id: bigint; cfg: any }): Promise<boolean> {
+    if (!st.registry.equals(registry)) return false;
+    const c = kind === 'offer' ? await Offer.fromInit(st.registry, st.id, st.cfg) : await Deal.fromInit(st.registry, st.id, st.cfg);
+    return c.address.equals(addr);
+}
+
 const done = new Set<string>();   // closed contracts, never checked again
 const known = new Map<string, 'offer' | 'deal'>();
 // Every registry transaction with lt <= doneLt has been scanned, except the
@@ -85,6 +92,10 @@ async function scan(hashes: { offer: string; deal: string }, from: { lt?: string
 
 async function discover(hashes: { offer: string; deal: string }) {
     const budget = { pages: PAGE_BUDGET };
+    // A saved position past the registry's newest transaction can only come from a bad state file:
+    // start over rather than skip every new offer and deal (security review, 13 Dec 2026).
+    const last = (await rpc(() => client.getContractState(registry))).lastTransaction;
+    if (last && doneLt > BigInt(last.lt)) { console.log('saved keeper state is ahead of the chain: scanning again from the start'); doneLt = 0n; gaps = []; }
     // 1. New transactions since the last sweep.
     const top = { lt: doneLt };
     const left = await scan(hashes, {}, doneLt, budget, top);
@@ -116,9 +127,17 @@ async function main() {
             for (const [addrS, kind] of known) {
                 if (done.has(addrS)) continue;
                 const addr = Address.parse(addrS);
-                const st: { closed: boolean; cfg: { expiry: bigint } } = kind === 'offer'
+                const st = kind === 'offer'
                     ? await rpc(() => client.open(Offer.fromAddress(addr)).getState())
                     : await rpc(() => client.open(Deal.fromAddress(addr)).getState());
+                // The saved state file is only a hint (anything that can write the cache could add addresses):
+                // close only a contract our registry really made, i.e. whose address is rebuilt from the
+                // registry, id and terms it reports (security review, 13 Dec 2026).
+                if (!(await genuine(kind, addr, st))) {
+                    console.log(`skipping ${addrS}: not a ${kind} made by this registry`);
+                    known.delete(addrS);
+                    continue;
+                }
                 if (st.closed) { done.add(addrS); continue; }
                 if (now < Number(st.cfg.expiry)) continue;
                 const body: Cell = kind === 'offer'

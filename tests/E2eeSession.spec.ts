@@ -687,6 +687,15 @@ describe('old messages from before end-to-end encryption (item 64)', () => {
         expect(await convertLegacy(env, now())).toBe(0); // not before the date
         const health = await (await server.fetch(new Request('https://chat.example/health'), env)).json() as any;
         expect(health.legacyChatsLeft).toBe(1);
+        // The count reads the whole messages table and /health needs no sign-in: kept 5 minutes, so a loop can't
+        // burn the database's daily read allowance (security review, 13 Dec 2026).
+        const health2 = async () => ((await (await server.fetch(new Request('https://chat.example/health'), env)).json()) as any).legacyChatsLeft;
+        await env.DB.prepare(`UPDATE meta SET value = ? WHERE key = 'legacy_left'`).bind(`${now()}|42`).run();
+        expect(await health2()).toBe(42); // fresh: the kept answer, no table scan
+        await env.DB.prepare(`UPDATE meta SET value = ? WHERE key = 'legacy_left'`).bind(`${now() - 301}|42`).run();
+        expect(await health2()).toBe(1); // older than 5 minutes: counted again
+        const row = await env.DB.prepare(`SELECT value FROM meta WHERE key = 'legacy_left'`).first() as any;
+        expect(row.value).toMatch(/^\d+\|1$/);
     });
 
     it('after the date: plain sending is refused (410) and old messages move into a labelled section only the person can open', async () => {

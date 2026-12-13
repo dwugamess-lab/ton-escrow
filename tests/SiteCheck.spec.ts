@@ -2,16 +2,16 @@
 // Cloudflare's server from toncenter's public API, so the page still runs no scripts. These tests use a
 // fake toncenter whose answers have the same shape as real mainnet answers (checked 12 Dec 2026).
 import { readFileSync } from 'node:fs';
-import { beginCell } from '@ton/core';
+import { Address, beginCell } from '@ton/core';
 import { DatabaseSync } from 'node:sqlite';
 
 const SITE = __dirname + '/../site/';
 const src = readFileSync(SITE + '_worker.js', 'utf8');
 const html = readFileSync(SITE + 'index.html', 'utf8');
 const mod: any = { exports: {} };
-new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY };')(mod);
+new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY };')(mod);
 const worker = mod.exports;
-const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY } = worker.__t;
+const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY } = worker.__t;
 
 const ITEM = '0:F1E336111A112CABA4666B33CB311DF529E3B1BCBDE9FE7715F2E171346729DE';
 const ITEM_F = 'EQDx4zYRGhEsq6RmazPLMR31KeOxvL3p_ncV8uFxNGcp3m59';
@@ -29,6 +29,8 @@ let auction: any[];
 let fail: number | null;
 let calls: string[];
 let tooMany: number;
+let confirmAt: string;  // the address the TON DNS collection names for the item's index
+const bocOf = (raw: string, opts?: any) => beginCell().storeAddress(Address.parse(raw)).endCell().toBoc(opts).toString('base64');
 function dnsItem(domain = 'sexcontact.ton'): Item {
     return {
         address: ITEM, init: true, index: '1', collection_address: TON_DNS_RAW, owner_address: OWNER,
@@ -47,7 +49,8 @@ const transfers = [
 beforeEach(() => {
     item = dnsItem(); lastFill = '0x' + LAST_FILL.toString(16);
     auction = [{ type: 'list', value: [] }, { type: 'num', value: '0x0' }, { type: 'num', value: '0x0' }];
-    fail = null; calls = []; tooMany = 0;
+    fail = null; calls = []; tooMany = 0; confirmAt = ITEM;
+    lookupStop.minute = ''; lookupStop.day = '';
 });
 const fakeFetch = async (url: string, init: any = {}) => {
     calls.push(url.replace('https://toncenter.com/api/v3', '') + (init.body ? ' ' + JSON.parse(init.body).method : ''));
@@ -60,6 +63,7 @@ const fakeFetch = async (url: string, init: any = {}) => {
         const m = JSON.parse(init.body).method;
         if (m === 'get_last_fill_up_time') return Response.json({ exit_code: 0, stack: [{ type: 'num', value: lastFill }] });
         if (m === 'get_auction_info') return Response.json({ exit_code: 0, stack: auction });
+        if (m === 'get_nft_address_by_index') return Response.json({ exit_code: 0, stack: [{ type: 'slice', value: bocOf(confirmAt) }] });
     }
     return new Response('nope', { status: 404 });
 };
@@ -252,8 +256,14 @@ describe('free .ton lookup (/check)', () => {
         expect(await lookupAllowed({ VISITS: d1 }, T + 60_000)).toBe(true);        // next minute: allowed again
         db.prepare("UPDATE meta SET value = ? WHERE key LIKE 'lookups:____-__-__'").run(String(LOOKUPS_PER_DAY));
         expect(await lookupAllowed({ VISITS: d1 }, T + 120_000)).toBe(false);      // daily cap reached
+        // Once over the cap, no more database writes that day (a flood can't burn the write allowance).
+        const dayCount = () => (db.prepare("SELECT value FROM meta WHERE key LIKE 'lookups:____-__-__'").get() as any).value;
+        const before = dayCount();
+        for (let i = 0; i < 5; i++) expect(await lookupAllowed({ VISITS: d1 }, T + 180_000 + i)).toBe(false);
+        expect(dayCount()).toBe(before);
+        lookupStop.day = '';
         expect(await lookupAllowed({}, T)).toBe(true);                             // no database: as before
-        expect(await lookupAllowed({ VISITS: { prepare: () => { throw new Error('D1 down'); } } }, T)).toBe(true);
+        expect(await lookupAllowed({ VISITS: { prepare: () => { throw new Error('D1 down'); } } }, T + 600_000)).toBe(true);
         const keys = (db.prepare("SELECT key FROM meta WHERE key LIKE 'lookups:%' ORDER BY key").all() as any[]).map((r) => r.key);
         expect(keys).toEqual(['lookups:2026-12-13', 'lookups:minute']);
 
@@ -273,3 +283,18 @@ describe('free .ton lookup (/check)', () => {
     });
 });
 
+describe('/check only calls a domain official when the TON DNS collection confirms it (security review, 13 Dec 2026)', () => {
+    it('reads the address from the collection answer in every bag-of-cells form', () => {
+        for (const opts of [undefined, { idx: true }, { crc32: true }, { idx: true, crc32: true }]) expect(bocAddress(bocOf(ITEM, opts))).toBe(ITEM);
+        expect(bocAddress(bocOf('-1:' + 'ab'.repeat(32)))).toBeNull();          // masterchain: never
+        expect(bocAddress('not base64 at all')).toBeNull();
+        expect(bocAddress(beginCell().storeUint(5, 8).endCell().toBoc().toString('base64'))).toBeNull();
+    });
+
+    it('a copy with the same code and a collection field naming TON DNS is not shown as official', async () => {
+        confirmAt = '0:' + '12'.repeat(32);   // the collection says another item holds this index
+        const { text } = await page('?d=' + ITEM_F);
+        expect(text).not.toContain('in the official TON DNS collection');
+        expect(calls.some((c) => c.endsWith('get_nft_address_by_index'))).toBe(true);
+    });
+});

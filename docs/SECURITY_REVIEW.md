@@ -19,6 +19,16 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   the .ton check, the visitor count, the faster market, locked chat's links to the rest) was read again by Claude,
   together with the contracts, the helper bot and the GitHub jobs. Three things were fixed, each with a test;
   the eight-AI cross-check follows. See "Whole-system review (13 Dec 2026)" below.
+- **Whole-system review, part 2 (Claude's line-by-line pass of all code).** Offers now check that an item's
+  collection really confirms it before showing it as verified, so a copy that only claims to be a Telegram username,
+  number, gift or .ton domain gets the "unverified" warning and the extra tick box. The sell flow locks an item only into
+  the listing made in that same flow and shows the listing price on the lock step. In deal chat, Start escrow ignores
+  proposals from removed devices or out of order, waits 3 seconds after the price changes, and warns when the price is
+  above the listing. The free .ton check asks the TON DNS collection to confirm an item before calling it official, and
+  stops writing counters once its limit is reached. The helper bot closes only offers and deals its registry really
+  created, whatever its saved state says. A public status page keeps its count for 5 minutes. GitHub jobs: the hosting
+  token reaches only the steps that need it; the scan jobs skip install scripts. New safety tip on the website and in
+  chat: never send an item or GRAM by hand to an address someone gives you.
 - **.ton sellers are reminded to renew.** A listing can't renew a .ton domain for its seller, and TON DNS lets anyone
   auction a domain whose yearly renewal is overdue. From 90 days before the renewal, My trades now asks the seller to
   cancel and list again (that renews it), and says plainly what happens otherwise. The listing screen says so too.
@@ -492,6 +502,14 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-3 | Low | GitHub jobs that hold a wallet's secret words (helper bot, daily key check, testnet deploy) ran libraries' own install scripts in the same job | Fixed: `npm ci --ignore-scripts` (checked: the contract build, ts-node and tsx all work without them). A test checks every such job, that no workflow runs fork code with secrets, and that every action is pinned to a commit. Test: `tests/WorkflowSafety.spec.ts` |
 | W-4 | Info | The public trade counter counts any completed trade, so someone could raise it by trading with themselves (it costs network fees) | Accepted: the website already says "A start, not proof" and that the count includes our own test trades |
 | W-5 | Info | The website's visitor and check counters share the chat server's database | Accepted for now: the website code only adds to its own counters, with fixed queries, and both are deployed from the same reviewed code. A separate database is an option later |
+| W-6 | High | Offers trusted the collection an item reports about itself (or the one a listing names): a copy claiming a vetted collection showed as "Twinseal-verified" on the offer confirm screen | Fixed: `confirmedCollection` asks the collection (`get_nft_address_by_index`); only a confirmed item is labelled verified, the offer uses the item's real collection, anything else gets the unverified tick box. Same for the deposit confirm screen. Test: `tests/OfferVerify.spec.ts` |
+| W-7 | Medium | Sell step 4 could pick an older, unfinished listing of the same item (maybe at another price) and lock the item into it; the lock screen did not show the price | Fixed: only the listing with this flow's price, created after signature 1; "Listing price" line on every lock screen. Test: `tests/OfferVerify.spec.ts` |
+| W-8 | Medium | Chat "Start escrow" used the newest proposal, which could change just before a tap, and also used proposals flagged as from a removed device or out of order (whose warnings were not shown on proposal cards) | Fixed: flagged proposals are never used and show their warning; the button waits 3 s after the price changes; buyers are warned when the price is above the listing. Test: `tests/OfferVerify.spec.ts` |
+| W-9 | Medium | The .ton check trusted the indexer's collection and code fields, so a copy deployed with the DNS item code could be shown as "Official" | Fixed: the TON DNS collection must name the same item for its index, or the page shows an error, never "official". Test: `tests/SiteCheck.spec.ts` |
+| W-10 | Medium | Over the lookup limit, the website still wrote two counter rows per request, so a flood could use up the shared database's daily write allowance | Fixed: once a limit is hit, that worker stops writing until the minute or day is over. Test: `tests/SiteCheck.spec.ts` |
+| W-11 | Medium | The helper bot trusted its saved state file (restored from the GitHub cache) for which contracts to close; a poisoned cache could make it send close messages to other contracts or stop finding new offers | Fixed: it closes only a contract whose address it rebuilds from our registry and the terms the contract reports, and starts over if the saved position is ahead of the chain. Test: `tests/WorkflowSafety.spec.ts` |
+| W-12 | Low | The Telegram hosting token was visible to the whole testnet deploy job, including the install and build; the scan jobs ran install scripts | Fixed: the token is given only to the two steps that use it; scans use `npm ci --ignore-scripts`. Test: `tests/WorkflowSafety.spec.ts` |
+| W-13 | Low | `/health` on the chat server (no sign-in) counted old messages over the whole table on every call once the switch date is set | Fixed: kept for 5 minutes. Test: `tests/E2eeSession.spec.ts` |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 

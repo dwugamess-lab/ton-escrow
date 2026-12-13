@@ -162,6 +162,21 @@ const legacyAfter = (env: Env) => { const n = Number(env.LEGACY_CONVERT_AFTER ||
 /** Plain (server-readable) sending is over: after the switch date, or once MSG_KEY is gone. */
 const plainClosed = (env: Env, t: number) => env.LEGACY_DONE === '1' || (e2eeOn(env) && legacyAfter(env) !== null && t >= legacyAfter(env)!);
 const PLAIN = `iv NOT IN ('e2ee', 'moved')`;
+const LEGACY_LEFT_TTL = 300;
+
+/**
+ * How many chats still hold old readable messages (for /health, so the owner knows when to set LEGACY_DONE).
+ * Counting means reading the whole messages table, and /health needs no sign-in, so the answer is kept for
+ * 5 minutes: calling /health in a loop can't burn the database's daily read allowance (security review, 13 Dec 2026).
+ */
+async function legacyChatsLeft(env: Env, t: number): Promise<number> {
+    const hit = await env.DB.prepare(`SELECT value FROM meta WHERE key = 'legacy_left'`).first<{ value: string }>();
+    const m = hit ? /^(\d+)\|(\d+)$/.exec(hit.value) : null;
+    if (m && t - Number(m[1]) < LEGACY_LEFT_TTL && t >= Number(m[1])) return Number(m[2]);
+    const n = (await env.DB.prepare(`SELECT COUNT(DISTINCT chat_id) AS n FROM messages WHERE ${PLAIN}`).first<{ n: number }>())?.n ?? 0;
+    await env.DB.prepare(`INSERT INTO meta (key, value) VALUES ('legacy_left', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1`).bind(`${t}|${n}`).run();
+    return n;
+}
 
 /**
  * Lock old messages, a few chats per run: read them one last time, seal them to each person's current
@@ -1253,7 +1268,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         if (M === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
         try {
             let m: RegExpExecArray | null;
-            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env0.E2EE === '1', e2eeTestersOnly: env0.E2EE !== '1' && !!String(env0.E2EE_TESTERS || '').trim(), ...(legacyAfter(env) ? { legacyAfter: legacyAfter(env), legacyChatsLeft: (await env.DB.prepare(`SELECT COUNT(DISTINCT chat_id) AS n FROM messages WHERE ${PLAIN}`).first<{ n: number }>())?.n ?? 0 } : {}) });
+            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env0.E2EE === '1', e2eeTestersOnly: env0.E2EE !== '1' && !!String(env0.E2EE_TESTERS || '').trim(), ...(legacyAfter(env) ? { legacyAfter: legacyAfter(env), legacyChatsLeft: await legacyChatsLeft(env, now()) } : {}) });
             if (p === '/api/stats' && M === 'GET') {
                 // Public totals for the website's trade counter (item 44): numbers only, no names, no wallets.
                 const res = json(env, req, await statsSummary(env.DB));

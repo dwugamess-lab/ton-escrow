@@ -511,7 +511,7 @@
       "task": "Whole-system security review (owner request 13 Dec 2026: 'review the app as a whole, the integration part as well', 8 AIs): contracts, Mini App, chat server, website worker, keeper and GitHub jobs, and how they connect, focusing on what changed since the 11 Dec chat review. Locked chat's own crypto is item 67's review; here only where it touches the rest. Fix findings in reviewable PRs with tests; settings changes go to the owner; security log + public facts in the same PR; never 'audited'",
       "test": "npm test passes; cd app && npm run build passes; docs/SECURITY_REVIEW.md 'Whole-system review (13 Dec 2026)' lists every finding with its status; website and app screenshots at phone and desktop width checked; 8-AI cross-check result recorded",
       "done": false,
-      "note": "13 Dec 2026 (SGT), part 1 (Claude's own pass, PR on branch claude/project-thread-nbkejs): W-1 .ton renewal reminder in My trades (tonDomains.sellerRenewalNote), W-2 /check fair-use cap (40 fresh lookups/min, 5,000/day, site/_worker.js lookupAllowed), W-3 npm ci --ignore-scripts in jobs with mnemonics (tests/WorkflowSafety.spec.ts). 461 tests pass, app build passes. Open: the 8-AI cross-check, and owner settings items 72-73. Stays open until the 8-AI result is recorded."
+      "note": "13 Dec 2026 (SGT), part 1 (Claude's own pass, PR on branch claude/project-thread-nbkejs): W-1 .ton renewal reminder in My trades (tonDomains.sellerRenewalNote), W-2 /check fair-use cap (40 fresh lookups/min, 5,000/day, site/_worker.js lookupAllowed), W-3 npm ci --ignore-scripts in jobs with mnemonics (tests/WorkflowSafety.spec.ts). 461 tests pass, app build passes. Open: the 8-AI cross-check, and owner settings items 72-73. Stays open until the 8-AI result is recorded. | 13 Dec part 2 (Claude line-by-line, all 25 parts): W-6..W-13 fixed in PR 96 (offers confirm collection, Sell lock picks the right listing + shows price, chat Start escrow guards, /check confirms DNS item + stops writing over cap, keeper only closes genuine contracts, hosting token scoped, /health count cached). 472 tests. 8-AI cross-check running (parts 1-2 sent)."
     },
     {
       "id": 72,
@@ -526,6 +526,13 @@
       "test": "A push to a new claude/ branch creates no Cloudflare Pages deployment (no 'Cloudflare Pages' check run on its commit); wrangler.toml FRONTEND_ORIGINS lists only https://twinseal.pages.dev",
       "done": false,
       "owner": true
+    },
+    {
+      "id": 74,
+      "task": "Contract hardening for the next contract version (whole-system review 13 Dec 2026): a stray-NFT edge case in open trades, details kept in the owner's private review notes until fixed. Owner chose (13 Dec): warn users now, fix with the next contract version and its audit. Needs TWINSEAL_ALLOW_CONTRACT_EDIT and a new registry.",
+      "test": "Sandbox test from the private notes passes; npm test",
+      "done": false,
+      "owner": "claude + owner"
     }
   ]
 }
