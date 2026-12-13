@@ -3,14 +3,14 @@ import { Address, fromNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
 import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID, CHAT_API } from './config';
 import {
-    scanRegistry, readState, readVerified, expectedAddress, nftData, TxMessage,
+    scanRegistry, readState, type Child, knownLabels, seedLabels, readVerified, expectedAddress, nftData, TxMessage,
     txPauseRegistry, txSetMaxPrice, registryConfig, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, txSetCollection, POST_BETA_FEES, TG_USERNAMES, TG_NUMBERS, collectionTerms, deployRegistryMessage, isDeployed,
     ton, pct,
     resolveTelegramName, telegramNameKind,
 } from './chain';
 import { Item, StatusCard, nameOf, useNames, useSend } from './ui/common';
 import { RecordPage, useRecord } from './ui/Record';
-import { ItemPage, Market, OfferForm, useChecks } from './ui/Market';
+import { ItemPage, Market, MarketSkeleton, OfferForm, useChecks } from './ui/Market';
 import { PrivateDealForm, SellFlow, cancelListingMsg, lockMsg } from './ui/Sell';
 import { MyTrades, useMyTrades } from './ui/MyTrades';
 import { loadErrorText } from './errors';
@@ -19,6 +19,7 @@ import { Footer, TermsPage } from './ui/Terms';
 import { knownCollectionName } from './config';
 import { ChatList, ChatScreen, StartEscrow, chatConfigured, useChatList, useChatOn } from './ui/Chat';
 import { chatIdFromStart, escrowPrefill, itemFromStart } from './chatCore';
+import { cacheKey, decodeSnapshot, encodeSnapshot } from './marketCache';
 
 type Tab = 'market' | 'sell' | 'trades';
 
@@ -350,22 +351,54 @@ function Main() {
 
     const [updated, setUpdated] = useState(0);
     const [refreshing, setRefreshing] = useState(false);
+    // ready: every open trade was read live from the chain in this session. Until then the
+    // market may show the last visit's copy (marketCache), with buying switched off.
+    const [ready, setReady] = useState(false);
     const busy = useRef(false);
     const quietRef = useRef(false);
+    // Every trade we know of (last good state), the newest registry transaction already scanned,
+    // and when settled trades were last read again.
+    const known = useRef(new Map<string, Item>());
+    const newestLt = useRef<string | null>(null);
+    const settledReadAt = useRef(0);
+    const genuineState = async (c: Child) => {
+        const st = await readState(c);
+        // Only genuine trades of OUR registry, whose address matches their (registry, id, cfg).
+        return st && st.s.deployed && REGISTRY && st.s.registry.equals(REGISTRY) && (await expectedAddress(st)).equals(c.address) ? st : null;
+    };
+    const order = (list: Item[]) => list.sort((x, y) => (y.c.createdAt ?? 0) - (x.c.createdAt ?? 0));
+    const saveSnapshot = () => {
+        if (!REGISTRY) return;
+        const list = [...known.current.values()];
+        const { names: nm, images } = knownLabels(list.map((i) => i.st.s.cfg.nft));
+        try { localStorage.setItem(cacheKey(NETWORK), encodeSnapshot({ items: list, names: nm, images, savedAt: Date.now(), newestLt: newestLt.current }, NETWORK, REGISTRY)); } catch { /* storage full or unavailable */ }
+    };
     const reload = useCallback(async () => {
         if (busy.current) return;
         busy.current = true; setRefreshing(true);
         setError('');
         try {
-            const children = await scanRegistry();
-            const states = await Promise.all(children.map(async (c) => ({ c, st: await readState(c) })));
-            // Only genuine trades of OUR registry, whose address matches their (registry, id, cfg).
-            const genuine = await Promise.all(states.map(async (x) =>
-                x.st && x.st.s.deployed && REGISTRY && x.st.s.registry.equals(REGISTRY)
-                    && (await expectedAddress(x.st)).equals(x.c.address) ? x : null));
-            const list = genuine.filter((x): x is Item => !!x);
+            // 1. Only registry transactions newer than the last scan (all of them on a first visit).
+            const scan = await scanRegistry(10, newestLt.current);
+            const fresh = scan.children.filter((c) => !known.current.has(c.address.toRawString()));
+            const open = [...known.current.values()].filter((i) => !i.st.s.closed).map((i) => i.c);
+            // 2. Read every new and every open trade live. These decide what can be bought.
+            let missed = false;
+            const live = await Promise.all([...fresh, ...open].map(async (c) => {
+                const st = await genuineState(c);
+                if (!st && fresh.includes(c)) missed = true; // not readable now: scan it again next time
+                return st ? { c, st } as Item : null;
+            }));
+            const liveSet = new Set<string>();
+            for (const x of live) if (x) { known.current.set(x.c.address.toRawString(), x); liveSet.add(x.c.address.toRawString()); }
+            if (!missed) newestLt.current = scan.newestLt;
+            // An open trade that could not be read now is left off the screen (not shown with old data).
+            const show = () => order([...known.current.values()].filter((i) => i.st.s.closed || liveSet.has(i.c.address.toRawString())));
+            const list = show();
             setItems(list);
+            setReady(true);
             setUpdated(Date.now());
+            saveSnapshot();
             // From a new-listing alert: open that listing, but only if it is on our own checked list.
             const want = itemLinkUsed ? null : startParamItem();
             if (want) {
@@ -384,11 +417,40 @@ function Main() {
                 setLinked(ok ? { c: { kind: 'deal', address: a }, st: ok } : null);
                 if (!ok) setError(st ? 'This link points to a listing or offer, not a private deal.' : 'This deal link is not a genuine Twinseal contract. Do not send anything to it.');
             }
+            // 3. Settled trades (sold, cancelled, refunded) cannot come back on sale, so they are
+            //    read again after the market is up, and then every 5 minutes, not every 30 s.
+            if (Date.now() - settledReadAt.current > 5 * 60_000) {
+                const settled = [...known.current.values()].filter((i) => i.st.s.closed && !liveSet.has(i.c.address.toRawString()));
+                const again = await Promise.all(settled.map(async (i) => { const st = await genuineState(i.c); return st ? { c: i.c, st } as Item : null; }));
+                for (const x of again) if (x) known.current.set(x.c.address.toRawString(), x);
+                settledReadAt.current = Date.now();
+                if (settled.length) { setItems(show()); saveSnapshot(); }
+            }
         } catch (e) {
             setError(loadErrorText(e));
         } finally { setLoading(false); setRefreshing(false); busy.current = false; }
     }, []);
-    useEffect(() => { reload(); }, [reload]);
+    useEffect(() => {
+        // Show the last visit's market at once (if this device has one), then read the chain.
+        let live = true;
+        (async () => {
+            if (REGISTRY) {
+                let text: string | null = null;
+                try { text = localStorage.getItem(cacheKey(NETWORK)); } catch { /* storage unavailable */ }
+                const snap = await decodeSnapshot(text, NETWORK, REGISTRY);
+                if (live && snap && !known.current.size) {
+                    seedLabels(snap.names, snap.images);
+                    for (const i of snap.items) known.current.set(i.c.address.toRawString(), i as Item);
+                    newestLt.current = snap.newestLt;
+                    setItems(order([...known.current.values()]));
+                    setUpdated(snap.savedAt);
+                    setLoading(false);
+                }
+            }
+            if (live) reload();
+        })();
+        return () => { live = false; };
+    }, [reload]);
     // Keep the Market current: every 30 s while the app is on screen, and at once when it comes back into view.
     useEffect(() => {
         // Not while selling: the item picker needs the (rate-limited) data service to itself.
@@ -403,11 +465,11 @@ function Main() {
     const nfts = useMemo(() => items.map((i) => i.st.s.cfg.nft).concat(linked ? [linked.st.s.cfg.nft] : []), [items, linked]);
     const names = useNames(nfts);
     const sales = useMemo(() => items.filter((i) => i.st.kind === 'sale' && i.st.s.active && !i.st.s.closed), [items]);
-    const checks = useChecks(sales);
+    const checks = useChecks(ready ? sales : []); // no checks (so no Buy) on the last visit's copy
     const rec = useRecord(items);
-    const { rows, needs } = useMyTrades(me, items, linked, names, send);
+    const { rows, needs } = useMyTrades(me, ready ? items : [], linked, names, send);
     const meA = me ? Address.parse(me) : null;
-    const halfDone = meA ? items.filter((i) => i.st.kind === 'sale' && i.st.s.cfg.seller.equals(meA) && !i.st.s.active && !i.st.s.closed) : [];
+    const halfDone = meA && ready ? items.filter((i) => i.st.kind === 'sale' && i.st.s.cfg.seller.equals(meA) && !i.st.s.active && !i.st.s.closed) : [];
 
     const chatOn = useChatOn();
     const chats = useChatList(chatOn && !!me);
@@ -426,7 +488,7 @@ function Main() {
     let body: JSX.Element;
     if (overlay?.kind === 'item') {
         const live = items.find((i) => i.c.address.equals(overlay.item.c.address)) ?? overlay.item;
-        body = <ItemPage item={live} me={me} names={names} v={checks[live.c.address.toString()]} send={send} onBack={() => setOverlay(null)} rec={rec}
+        body = <ItemPage item={live} me={me} names={names} v={ready ? checks[live.c.address.toString()] : undefined} stale={!ready} send={send} onBack={() => setOverlay(null)} rec={rec}
             onMessage={chatOn && live.st.kind === 'sale' ? () => setOverlay({ kind: 'chatItem', nft: live.st.s.cfg.nft, from: live }) : undefined} />;
     } else if (overlay?.kind === 'chats') {
         body = <ChatList me={me} list={chats} onOpen={(id) => setOverlay({ kind: 'chat', id })} onBack={() => { setOverlay(null); chats.load(); }} onTerms={openTerms} />;
@@ -460,7 +522,7 @@ function Main() {
                         <span aria-hidden="true">›</span>
                     </button>
                 )}
-                <MyTrades me={me} rows={rows} names={names} onNewOffer={() => setOverlay({ kind: 'offer' })} />
+                {me && !ready ? <MarketSkeleton label="Checking your trades…" rows={2} /> : <MyTrades me={me} rows={rows} names={names} onNewOffer={() => setOverlay({ kind: 'offer' })} />}
             </div>
         );
     } else {
@@ -479,7 +541,7 @@ function Main() {
                         </div>
                     );
                 })}
-                <Market sales={sales} names={names} checks={checks} onOpen={(item) => setOverlay({ kind: 'item', item })} updated={updated} refreshing={refreshing} onRefresh={reload} rec={rec} onRecord={() => setOverlay({ kind: 'record' })} onOfferFor={(q) => setOverlay({ kind: 'offer', initial: q })} />
+                <Market sales={sales} names={names} checks={checks} onOpen={(item) => setOverlay({ kind: 'item', item })} updated={updated} refreshing={refreshing} onRefresh={reload} rec={rec} onRecord={() => setOverlay({ kind: 'record' })} onOfferFor={(q) => setOverlay({ kind: 'offer', initial: q })} stale={!ready} />
             </div>
         );
     }
@@ -494,7 +556,7 @@ function Main() {
             {!REGISTRY && <div className="warnc">Registry address not configured (VITE_REGISTRY).</div>}
             {error && <div className="status st-amber"><div className="row"><span className="small">{error}</span><button className="link" onClick={() => { setLoading(true); reload(); }}>Refresh</button></div></div>}
             <StatusCard status={status} onClose={clearStatus} onMyTrades={() => { clearStatus(); setOverlay(null); setTab('trades'); }} />
-            <main className="content">{loading && overlay?.kind !== 'terms' && overlay?.kind !== 'chat' ? <p className="muted">Loading the market…</p> : body}</main>
+            <main className="content">{loading && overlay?.kind !== 'terms' && overlay?.kind !== 'chat' ? <MarketSkeleton label="Loading the market…" /> : body}</main>
             {!overlay && <Footer onTerms={() => { setOverlay({ kind: 'terms' }); window.scrollTo(0, 0); }} onSafety={NETWORK === 'mainnet' ? () => setOverlay({ kind: 'trust' }) : undefined} />}
             <nav className="tabbar" aria-label="Main">
                 {(['market', 'sell', 'trades'] as Tab[]).map((t) => (
