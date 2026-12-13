@@ -196,6 +196,19 @@ describe('pinning: rollback and fork (item 59)', () => {
         expect(err.code).toBe('rollback');
     });
 
+    it('item 66 test 9: removing a device shows "removed a device" once to the other person', async () => {
+        const { w, e, d1, b, first } = await setup();
+        const d2 = dev();
+        await b.add(d2, d1, T0 + 60, { name: 'Telegram Web' });
+        const seen = await checkPeerLog(e, 'mainnet', w.raw, b.entries, first.pin, T0 + 60);
+        await b.remove(d2, d1, T0 + 120);
+        const after = await checkPeerLog(e, 'mainnet', w.raw, b.entries, seen.pin, T0 + 120);
+        expect(after.notices.map((n) => n.kind)).toContain('device-removed');
+        expect(after.notices.map((n) => noticeText(n))).toContain('This person removed a device. Their security key changed.');
+        // the next open shows nothing new
+        expect((await checkPeerLog(e, 'mainnet', w.raw, b.entries, after.pin, T0 + 180)).notices).toEqual([]);
+    });
+
     it('a different device-approved step at a seen number is a fork: chat stops', async () => {
         const { w, e, d1, b, first } = await setup();
         const branchA = new LogBuilder(w); branchA.entries = [...b.entries];
