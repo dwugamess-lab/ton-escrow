@@ -371,6 +371,7 @@ function shareLink(text, url) {
 function resultCard(r, origin) {
     const pageUrl = (name) => origin + '/check?d=' + encodeURIComponent(name);
     if (r.status === 'bad') return `<div class="ckmsg" role="status"><b>That doesn't look like a .ton name.</b><p>Type the name, like <span class="mono">foundation.ton</span> (letters, numbers and dashes), or paste an NFT address.</p></div>`;
+    if (r.status === 'busy') return `<div class="ckmsg" role="status"><b>Lots of checks right now.</b><p>To keep this free tool fair for everyone, please try again in a few minutes.</p></div>`;
     if (r.status === 'error') return `<!-- ${r.why || ''} --><div class="ckmsg" role="status"><b>We couldn't reach the blockchain service.</b><p>Nothing is known about this name yet, good or bad. Please try again in a minute.</p></div>`;
     if (r.status === 'none') return `<div class="ckmsg" role="status"><b>${esc(r.name)} isn't in the official .ton collection.</b><p>Nobody has claimed this name yet, or it was released. If someone offers you "${esc(r.name)}" as an NFT, it is not a real .ton domain.</p></div>${LIMITS}`;
     if (r.status === 'notnft') return `<div class="ckmsg" role="status"><b>No NFT found at this address.</b><p>Check that you pasted the whole address of the item.</p></div>`;
@@ -521,6 +522,31 @@ function checksLine(n) {
     return `<p class="ckcount"><i aria-hidden="true"></i><b>${group(String(n))}</b> checks run so far</p>`;
 }
 
+// ---- Fair use of the blockchain service (security review, 13 Dec 2026) ----------------------------
+// Every fresh lookup (not served from the 5-minute cache) makes up to 5 toncenter requests with our key.
+// Without a cap, anyone could send endless made-up names and use up that key's speed limit, which would
+// slow the site and anything else sharing the key. So the whole website does at most LOOKUPS_PER_MINUTE
+// fresh lookups a minute and LOOKUPS_PER_DAY a day (about 3 toncenter requests a second at most, well
+// under a keyed limit of 10). Only two counters are kept, never names, addresses or who asked. Answers
+// from the cache are never limited. If the database can't be reached, lookups go on as before.
+const LOOKUPS_PER_MINUTE = 40;
+const LOOKUPS_PER_DAY = 5000;
+
+/** true = this fresh lookup may run now. Never throws. */
+async function lookupAllowed(env, ms = Date.now()) {
+    try {
+        const db = env && env.VISITS;
+        if (!db || typeof db.prepare !== 'function') return true;
+        const minute = new Date(ms).toISOString().slice(0, 16).replace(/\D/g, ''); // YYYYMMDDHHMM (UTC)
+        const m = await db.prepare("INSERT INTO meta (key, value) VALUES ('lookups:minute', ?1 || '|1') ON CONFLICT(key) DO UPDATE SET value = CASE WHEN substr(value, 1, 12) = ?1 THEN ?1 || '|' || (CAST(substr(value, 14) AS INTEGER) + 1) ELSE ?1 || '|1' END RETURNING value").bind(minute).first();
+        if (m && Number(String(m.value).slice(13)) > LOOKUPS_PER_MINUTE) return false;
+        const d = await db.prepare("INSERT INTO meta (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) RETURNING value").bind('lookups:' + sgDay(ms)).first();
+        return !(d && Number(d.value) > LOOKUPS_PER_DAY);
+    } catch {
+        return true;
+    }
+}
+
 /** GET /check?d=... : the empty form, or the answer for d. Cached by Cloudflare for 5 minutes. */
 async function handleCheck(request, env, ctx, fetchImpl = fetch) {
     const url = new URL(request.url);
@@ -534,9 +560,11 @@ async function handleCheck(request, env, ctx, fetchImpl = fetch) {
         const hit = await cache.match(key).catch(() => undefined);
         if (hit) { if (request.method === 'GET') later(countCheck(request, env)); return hit; }
     }
-    const r = q ? await lookup(q, env, fetchImpl) : null;
-    const answered = !!r && r.status !== 'error' && r.status !== 'bad';
-    const res = new Response(checkPage(q, r, url.origin, (url.searchParams.get('d') || '').slice(0, 200), checksLine(await checksTotal(env))), { headers: {
+    const r = !q ? null
+        : q.kind !== 'bad' && !(await lookupAllowed(env)) ? { status: 'busy' }
+        : await lookup(q, env, fetchImpl);
+    const answered = !!r && r.status !== 'error' && r.status !== 'bad' && r.status !== 'busy';
+    const res = new Response(checkPage(q, r, url.origin, (url.searchParams.get('d') || '').slice(0, 200), checksLine(await checksTotal(env))), { status: r && r.status === 'busy' ? 429 : 200, headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': answered ? `public, max-age=${CHECK_CACHE_SECONDS}` : 'no-store',
     } });

@@ -41,6 +41,8 @@ export async function visitsRollup(db: D1, t: number): Promise<number> {
         db.prepare('UPDATE visit_days SET visitors = 0 WHERE day < ?1 AND visitors IS NULL').bind(today),
         db.prepare('DELETE FROM visit_seen WHERE day < ?1').bind(today),
         db.prepare('DELETE FROM visit_salt WHERE day < ?1').bind(today),
+        // The website's daily fair-use counters for /check (site/_worker.js): only today's is needed.
+        db.prepare("DELETE FROM meta WHERE key LIKE 'lookups:____-__-__' AND key < 'lookups:' || ?1").bind(today),
     );
     await db.batch(stmts);
     return days.length;

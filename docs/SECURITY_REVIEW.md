@@ -1,6 +1,6 @@
 # Internal security review (pre-audit)
 
-Date: 2026-12-03, last updated 2026-12-11 (day-by-day security updates) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
+Date: 2026-12-03, last updated 2026-12-13 (whole-system review) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
 
 **This is an internal review by the developer, not an independent audit.** It combines free scanner
 results, a TON audit checklist pass, seven rounds of review (the last by five AI systems: Claude, ChatGPT,
@@ -13,6 +13,20 @@ Every change that makes Twinseal safer, by day, newest first. Dates are Singapor
 change went live. Days with no security change are left out. Each entry is short; the full details are in the
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
+
+### 13 Dec 2026
+- **Whole-system review, part 1.** Everything that changed since the chat review (gifts, .ton domains, alerts,
+  the .ton check, the visitor count, the faster market, locked chat's links to the rest) was read again by Claude,
+  together with the contracts, the helper bot and the GitHub jobs. Three things were fixed, each with a test;
+  the eight-AI cross-check follows. See "Whole-system review (13 Dec 2026)" below.
+- **.ton sellers are reminded to renew.** A listing can't renew a .ton domain for its seller, and TON DNS lets anyone
+  auction a domain whose yearly renewal is overdue. From 90 days before the renewal, My trades now asks the seller to
+  cancel and list again (that renews it), and says plainly what happens otherwise. The listing screen says so too.
+- **Fair use of the free .ton check.** The website now makes at most 40 fresh blockchain lookups a minute and 5,000 a
+  day in total, so made-up names can't use up its blockchain service key. Answers already looked up are not limited.
+  Only two counters are kept, never names or who asked.
+- **Safer helper bot jobs.** The GitHub jobs that hold a wallet's secret words (the helper bot, the daily key check and
+  the testnet deploy) now install libraries without running the libraries' own install scripts.
 
 ### 12 Dec 2026
 - **Free .ton check on the website.** At twinseal-home.pages.dev/check anyone can type a .ton name, or paste an NFT
@@ -460,3 +474,24 @@ Same server, same limits and the same switches (`CHAT_PAUSED`, `ALERTS`) as the 
 | Fake "sales" to make the market look busy | Only trades the registry deployed (our code, at the address code + data give), with our registry and the derived address re-checked when read. Counted only when the server saw the trade open and then closed with the item sent to the buyer (listing bought, offer accepted, deal paid); trades that closed before the server saw them open are ignored. The item must be in an allowed collection that confirms it. Someone can still buy their own item from a second wallet: that is a real on-chain trade, and the recap counts it like the app's on-chain record does. |
 | Exposing buyers or sellers | The message holds only item names (from the item's own on-chain name), prices and a total. No wallet, no Telegram name. |
 | Spam / free plan | Off by default, confirmation first, deleted when the bot is blocked, Stop button and `/stop`. Open trades are re-read about once an hour, at most 8 a run, inside the 45-request budget. |
+
+## Whole-system review (13 Dec 2026)
+
+Scope: the whole system and how its parts connect, with the most attention on what changed since the deal chat
+review of 11 Dec: Telegram gifts, .ton domains, new-listing alerts and the sales recap, the trade counter, the free
+.ton check (`site/_worker.js`), the private visitor count, the market snapshot (PR #91), and where locked chat
+touches the rest of the app and the chat server. The contracts have not changed since review round 7; they were
+checked again against the new item types. Locked chat's own cryptography has its own review (item 67).
+Reviewed by Claude at commit `0325bed`; the eight-AI cross-check (Claude, ChatGPT, Gemini, Grok, DeepSeek,
+Perplexity, Mistral, Meta AI) follows and its result will be added here. This is an AI review, not a professional audit.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| W-1 | Medium | A .ton domain locked in a listing can't be renewed by the listing contract, and TON DNS lets anyone start an auction for a domain whose yearly renewal is overdue. A domain left unsold in a listing for a year could be taken from its seller. Buyers were already protected (buying stops 60 days before the renewal) and the listing screen mentioned it once | Fixed: My trades reminds the seller from 90 days before ("Renew soon", then "Renew now", "Renewal overdue", "In an auction") with the Cancel listing button; the listing screen says a listing can't renew it. Tests: `tests/TonDomains.spec.ts` |
+| W-2 | Low | The free .ton check had no limit of its own: anyone could send endless made-up names, each costing up to 5 blockchain requests with the website's key, and so slow the check and anything sharing that key | Fixed: at most 40 fresh lookups a minute and 5,000 a day for the whole site; cached answers unlimited; a plain "try again in a few minutes" page (not cached, not counted); counters hold no names. The chat server's daily clean-up deletes old day counters. Tests: `tests/SiteCheck.spec.ts`, `tests/SiteVisits.spec.ts` |
+| W-3 | Low | GitHub jobs that hold a wallet's secret words (helper bot, daily key check, testnet deploy) ran libraries' own install scripts in the same job | Fixed: `npm ci --ignore-scripts` (checked: the contract build, ts-node and tsx all work without them). A test checks every such job, that no workflow runs fork code with secrets, and that every action is pinned to a commit. Test: `tests/WorkflowSafety.spec.ts` |
+| W-4 | Info | The public trade counter counts any completed trade, so someone could raise it by trading with themselves (it costs network fees) | Accepted: the website already says "A start, not proof" and that the count includes our own test trades |
+| W-5 | Info | The website's visitor and check counters share the chat server's database | Accepted for now: the website code only adds to its own counters, with fixed queries, and both are deployed from the same reviewed code. A separate database is an option later |
+
+Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
+

@@ -9,9 +9,9 @@ const SITE = __dirname + '/../site/';
 const src = readFileSync(SITE + '_worker.js', 'utf8');
 const html = readFileSync(SITE + 'index.html', 'utf8');
 const mod: any = { exports: {} };
-new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine };')(mod);
+new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY };')(mod);
 const worker = mod.exports;
-const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine } = worker.__t;
+const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY } = worker.__t;
 
 const ITEM = '0:F1E336111A112CABA4666B33CB311DF529E3B1BCBDE9FE7715F2E171346729DE';
 const ITEM_F = 'EQDx4zYRGhEsq6RmazPLMR31KeOxvL3p_ncV8uFxNGcp3m59';
@@ -233,6 +233,42 @@ describe('free .ton lookup (/check)', () => {
             expect(checksLine(99)).toBe('');
             expect(checksLine(1234)).toContain('<b>1,234</b> checks run so far');
             expect(await countCheck(new Request('https://x/check'), {})).toBe('off');
+        } finally { global.fetch = realFetch; }
+    });
+
+    // Security review 13 Dec 2026: fresh lookups are capped for the whole website, so made-up names
+    // can't use up the toncenter key. Cached answers are never limited, and no name is stored.
+    it('caps fresh lookups per minute and per day, never cached ones, and stores no names', async () => {
+        const db = new DatabaseSync(':memory:');
+        db.exec(readFileSync(__dirname + '/../chat-server/schema.sql', 'utf8'));
+        const d1 = { prepare: (sql: string) => { const st = (args: any[]) => ({
+            bind: (...a: any[]) => st(a),
+            first: async () => (db.prepare(sql).get(...args) as any) ?? null,
+            run: async () => db.prepare(sql).run(...args),
+        }); return st([]); } };
+        const T = Date.UTC(2026, 11, 13, 5, 30, 10);
+        for (let i = 0; i < LOOKUPS_PER_MINUTE; i++) expect(await lookupAllowed({ VISITS: d1 }, T + i)).toBe(true);
+        expect(await lookupAllowed({ VISITS: d1 }, T + 500)).toBe(false);          // 41st in the same minute
+        expect(await lookupAllowed({ VISITS: d1 }, T + 60_000)).toBe(true);        // next minute: allowed again
+        db.prepare("UPDATE meta SET value = ? WHERE key LIKE 'lookups:____-__-__'").run(String(LOOKUPS_PER_DAY));
+        expect(await lookupAllowed({ VISITS: d1 }, T + 120_000)).toBe(false);      // daily cap reached
+        expect(await lookupAllowed({}, T)).toBe(true);                             // no database: as before
+        expect(await lookupAllowed({ VISITS: { prepare: () => { throw new Error('D1 down'); } } }, T)).toBe(true);
+        const keys = (db.prepare("SELECT key FROM meta WHERE key LIKE 'lookups:%' ORDER BY key").all() as any[]).map((r) => r.key);
+        expect(keys).toEqual(['lookups:2026-12-13', 'lookups:minute']);
+
+        // Through the page: once capped, the visitor gets a plain "try again" page and toncenter is not called.
+        const envDb = { ...env, VISITS: d1 };
+        const realFetch = global.fetch;
+        (global as any).fetch = fakeFetch;
+        try {
+            calls = [];
+            const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check?d=madeup123.ton', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone)' } }), envDb, { waitUntil: () => {} });
+            expect(res.status).toBe(429);
+            expect(res.headers.get('Cache-Control')).toBe('no-store');
+            expect(await res.text()).toContain('Lots of checks right now.');
+            expect(calls).toEqual([]);
+            expect(JSON.stringify(db.prepare('SELECT * FROM meta').all())).not.toContain('madeup123');
         } finally { global.fetch = realFetch; }
     });
 });

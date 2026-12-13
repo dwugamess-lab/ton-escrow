@@ -177,6 +177,15 @@ describe('chat server: daily sum-up and the owner\'s line', () => {
         expect(all('SELECT day FROM visit_salt')).toEqual([{ day: '2026-12-11' }]);
     });
 
+    it('drops the website\'s old daily /check fair-use counters, keeps today\'s and everything else (security review 13 Dec 2026)', async () => {
+        for (const [k, v] of [['lookups:2026-12-09', '7'], ['lookups:2026-12-10', '9'], ['lookups:2026-12-11', '2'], ['lookups:minute', '202612110500|3'], ['checks:2026-12-10', '4'], ['checks:total', '4']]) {
+            db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run(k, v);
+        }
+        await visitsRollup(d1(db), S('2026-12-11T05:00:00Z'));
+        expect(all("SELECT key FROM meta WHERE key LIKE 'lookups:%' OR key LIKE 'checks:%' ORDER BY key").map((r) => r.key))
+            .toEqual(['checks:2026-12-10', 'checks:total', 'lookups:2026-12-11', 'lookups:minute']);
+    });
+
     it('writes a plain line about yesterday, with no IPs', async () => {
         await seed();
         const t = S('2026-12-12T03:17:00Z');

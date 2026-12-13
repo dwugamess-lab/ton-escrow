@@ -80,3 +80,31 @@ export function domainTradeCheck(st: DomainStatus | null, nowSec: number, untilS
     }
     return { ok: true, expiresAt, daysLeft };
 }
+
+/** From this many days before the renewal, My trades asks the seller to renew (cancel and list again). */
+export const DOMAIN_REMIND_DAYS = 90;
+
+/**
+ * Security review 13 Dec 2026: a .ton domain locked in a listing can't be renewed by the listing
+ * contract, and TON DNS lets anyone start an auction for a domain whose yearly renewal is overdue.
+ * So a domain left unsold in a listing for a year could be auctioned away from its seller. Only the
+ * seller can prevent that (cancel = the domain comes back and is renewed; list again if they like).
+ * This turns the domain's current state into the seller's note in My trades. null = nothing to say
+ * (or not checked yet, or the date can't be read right now: never a guess).
+ */
+export function sellerRenewalNote(c: DomainCheck | undefined, nowSec: number): { badge: string; text: string } | null {
+    if (!c) return null;
+    if (c.ok) {
+        if (c.daysLeft >= DOMAIN_REMIND_DAYS) return null;
+        const off = c.expiresAt - DOMAIN_MIN_DAYS * DAY;
+        return { badge: 'Renew soon', text: `Its yearly renewal is due on ${dayText(c.expiresAt)}. From ${dayText(off)} buyers can't buy it. Cancel the listing and list it again to renew it for a year: a listing can't renew it for you.` };
+    }
+    if (c.expiresAt === null) return null; // unreadable right now: checked again next time
+    if (c.short === 'In a TON DNS auction') {
+        return { badge: 'In an auction', text: 'Its yearly renewal was missed and it is now in a TON DNS auction, so someone else may take it. Cancel the listing now.' };
+    }
+    if (c.expiresAt <= nowSec) {
+        return { badge: 'Renewal overdue', text: `Its yearly renewal was due on ${dayText(c.expiresAt)}. Anyone can now start an auction and take it. Cancel the listing now: it comes back to you and is renewed for a year.` };
+    }
+    return { badge: 'Renew now', text: `Its yearly renewal is due on ${dayText(c.expiresAt)}, so buyers can't buy it. Cancel the listing now and list it again: that renews it for a year. If you do nothing, after that date anyone can start an auction and take it.` };
+}

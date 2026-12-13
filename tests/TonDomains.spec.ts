@@ -1,6 +1,6 @@
 import { Address } from '@ton/core';
 import { readFileSync } from 'fs';
-import { DNS_ONE_YEAR, DOMAIN_MIN_DAYS, TON_DNS, domainExpiresAt, domainLabel, domainTradeCheck, isTonDnsCollection } from '../app/src/tonDomains';
+import { DNS_ONE_YEAR, DOMAIN_MIN_DAYS, DOMAIN_REMIND_DAYS, TON_DNS, domainExpiresAt, domainLabel, domainTradeCheck, isTonDnsCollection, sellerRenewalNote } from '../app/src/tonDomains';
 import { TON_DNS as SERVER_DNS, domainLabel as serverLabel, kindOf, KIND, KIND_WORD, itemLabel } from '../chat-server/src/items';
 
 // Item 48: .ton domains. The yearly-renewal rule, names, and the same collection everywhere.
@@ -91,5 +91,45 @@ describe('.ton domains: one collection, the same everywhere', () => {
         expect(await itemLabel(reads, nft, KIND.domain)).toBe('alexbecker.ton');
         expect(await itemLabel(reads, nft, KIND.username)).toBe('@durov');
         expect(await itemLabel({ tokenName: async () => 'durov' }, nft, KIND.domain)).toBeNull();
+    });
+});
+
+// Security review 13 Dec 2026: a listing can't renew a .ton domain, and an overdue domain can be auctioned
+// away by anyone. My trades must tell the seller in time, and say plainly what to do.
+describe('.ton domains: renewal reminder for sellers (security review 13 Dec 2026)', () => {
+    const at = (daysLeft: number, inAuction = false) => domainTradeCheck({ lastFillUp: NOW + daysLeft * DAY - DNS_ONE_YEAR, inAuction }, NOW);
+
+    it('says nothing while plenty of time is left, or while the check is still running', () => {
+        expect(sellerRenewalNote(undefined, NOW)).toBeNull();
+        expect(sellerRenewalNote(at(300), NOW)).toBeNull();
+        expect(sellerRenewalNote(at(DOMAIN_REMIND_DAYS), NOW)).toBeNull();
+    });
+
+    it('reminds the seller from 90 days before, before buying turns off', () => {
+        const n = sellerRenewalNote(at(DOMAIN_REMIND_DAYS - 1), NOW)!;
+        expect(n.badge).toBe('Renew soon');
+        expect(n.text).toMatch(/Cancel the listing and list it again/);
+        expect(n.text).toMatch(/can't renew it for you/);
+    });
+
+    it('asks for action once buyers are blocked (under 60 days)', () => {
+        const n = sellerRenewalNote(at(DOMAIN_MIN_DAYS - 1), NOW)!;
+        expect(n.badge).toBe('Renew now');
+        expect(n.text).toMatch(/anyone can start an auction/);
+    });
+
+    it('is urgent when the renewal is overdue or the domain is already in an auction', () => {
+        expect(sellerRenewalNote(at(-3), NOW)!.badge).toBe('Renewal overdue');
+        expect(sellerRenewalNote(at(100, true), NOW)!.badge).toBe('In an auction');
+    });
+
+    it('never guesses when the date could not be read', () => {
+        expect(sellerRenewalNote(domainTradeCheck(null, NOW), NOW)).toBeNull();
+    });
+
+    it('My trades uses the note for the seller\'s own live domain listings', () => {
+        const src = readFileSync(root + '/app/src/ui/MyTrades.tsx', 'utf8');
+        expect(src).toMatch(/sellerRenewalNote\(domains\[k\], now\)/);
+        expect(src).toMatch(/isTonDnsCollection\(i\.st\.s\.cfg\.collection\)/);
     });
 });

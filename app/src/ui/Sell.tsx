@@ -166,7 +166,7 @@ function Review({ me, picked, price, card, onBack, onStart }: { me: string; pick
             </div>
             {isDomain && (dom === undefined ? <div className="small muted">Checking the domain's yearly renewal…</div>
                 : dom?.inAuction ? <div className="warnc small">This domain is in a TON DNS auction, so it can't be listed right now.</div>
-                : <div className="note small">{dom ? `Yearly renewal: due ${dayText(domainExpiresAt(dom.lastFillUp))}. ` : ''}Locking it in your listing renews it for a year (TON DNS renews a domain every time it changes owner). If it is still unsold about 10 months from now, buying is turned off until you cancel and list it again.</div>)}
+                : <div className="note small">{dom ? `Yearly renewal: due ${dayText(domainExpiresAt(dom.lastFillUp))}. ` : ''}Locking it in your listing renews it for a year (TON DNS renews a domain every time it changes owner). A listing can't renew it for you: if it is still unsold about 10 months from now, buying is turned off and My trades asks you to cancel and list it again. Left a full year, anyone could start an auction and take it.</div>)}
             {short && <div className="warnc small">Your wallet holds {fromNano(bal!)} GRAM. You need about {fromNano(total + toNano('0.05'))} GRAM including network fees. Top up first.</div>}
             <div className="small muted2">Stop after signature 1? Your listing waits for you under My trades. Finish it or cancel any time.</div>
             <div className="cta"><button className="btn" disabled={topUp === null || short || (isDomain && (dom === undefined || !!dom?.inAuction))} onClick={onStart}>Start: signature 1 of 2</button></div>
