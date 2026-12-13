@@ -115,7 +115,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             if (res.pending) { setState({ phase: 'pending', readyAt: res.readyAt ?? 0 }); return; }
             await start(false);
         } catch (e) {
-            setState({ phase: 'setup', error: e instanceof Error && /closed|noproof|wallet/i.test(e.message) ? 'The wallet did not approve. Nothing changed. Try again.' : chatErrorText(e) });
+            setState({ phase: 'setup', error: approvalErrorText(e) });
         }
     }, [chat?.me, start, walletProof]);
 
@@ -319,6 +319,16 @@ function RestoreCode({ busy, onRestore }: { busy: boolean; onRestore: (code: str
 
 function stopText(e: unknown): string {
     if (e && typeof e === 'object' && 'code' in e && (e as any).code && typeof (e as any).message === 'string') return (e as any).message;
+    return chatErrorText(e);
+}
+
+/** Says which of the wallet steps went wrong (item 66 phone test: one plain message hid three different causes). */
+export function approvalErrorText(e: unknown): string {
+    const m = e instanceof Error ? e.message : '';
+    if (/same wallet/i.test(m)) return 'A different wallet was connected. Nothing changed. Connect the wallet you trade with in this chat, then try again.';
+    if (m === 'noproof') return 'The wallet connected but did not send its approval. Nothing changed. Try again; if it repeats, this wallet app may not support it yet.';
+    if (m === 'closed') return 'The wallet window was closed before the wallet connected. Nothing changed. Try again.';
+    if (/wallet/i.test(m)) return 'The wallet did not approve. Nothing changed. Try again.';
     return chatErrorText(e);
 }
 
