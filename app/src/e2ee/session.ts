@@ -71,6 +71,8 @@ export type SessionOpts = {
     device: DeviceHandle;
     myLog: () => Promise<LogState>;     // my own checked key log
     accountKeys: AccountKey[];          // every account key generation this device can open, newest first
+    /** Read them again (item 66 phone test: a device joined while this chat was open and the key moved on). */
+    reloadAccountKeys?: () => Promise<AccountKey[]>;
     transport: Transport;
     peerEnv: PeerEnv;
     store: DeviceStore;
@@ -217,13 +219,20 @@ export class LockedChat {
         const mine = await this.o.myLog();
         if (!this.peerState && rows.some((r) => !r.mine)) await this.checkPeer();
         const out: ReceiveResult = { messages: [], problems: [], missing: [] };
+        let refreshed = false, keysReloaded = false;
         for (const row of rows) {
             let opened: OpenedMessage | null = null;
             let reason = 'could not be opened';
             try {
                 const bytes = fromB64(row.envelope);
                 const p = parseEnvelope(bytes);
-                const acc = this.o.accountKeys.find((k) => p.seals.some((s) => b64url(s.accountPk) === b64url(k.pk)));
+                const find = () => this.o.accountKeys.find((k) => p.seals.some((s) => b64url(s.accountPk) === b64url(k.pk)));
+                let acc = find();
+                if (!acc && this.o.reloadAccountKeys && !keysReloaded) {
+                    keysReloaded = true;
+                    this.o.accountKeys = await this.o.reloadAccountKeys();
+                    acc = find();
+                }
                 if (!acc) throw new Error('not sealed to any of your keys');
                 opened = openMessage(bytes, acc, { network: this.o.net, chatId: this.o.chatId, wallets: [this.o.me, this.o.peer] });
             } catch (e: any) {
@@ -233,9 +242,15 @@ export class LockedChat {
             const h = opened.header;
             const fromMe = h.from === this.o.me;
             if (fromMe !== row.mine) { out.problems.push({ seq: row.seq, reason: 'sender does not match' }); continue; }
-            const state = fromMe ? mine : this.peerState;
             const device = b64url(h.senderDevice);
-            const ds = state?.devices.get(device);
+            let ds = (fromMe ? mine : this.peerState)?.devices.get(device);
+            // The other person may have added a device since we last read their keys (item 66 phone test:
+            // their new PC wrote while this chat was open). Read their keys again, once, with every check.
+            if (!ds && !fromMe && !refreshed) {
+                refreshed = true;
+                await this.checkPeer();
+                ds = this.peerState?.devices.get(device);
+            }
             if (!ds) { out.problems.push({ seq: row.seq, reason: 'sent from a device that is not in their security keys' }); continue; }
             const flags: LockedMessage['flags'] = [];
             if (ds.removed) flags.push('removed-device');

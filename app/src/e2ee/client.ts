@@ -343,6 +343,7 @@ export async function openSession(api: ChatClient, chatId: string, me: string, p
         net: NETWORK, chatId, me, peer, device,
         myLog: async () => (await myCheckedLog(api, me, device)).state,
         accountKeys: await accountKeysFor(mine.entries, device),
+        reloadAccountKeys: async () => accountKeysFor((await myCheckedLog(api, me, device)).entries, device),
         transport: transport(api), peerEnv: peerEnv(), store: vaultStore(device),
         root: E2EE_ROOT ? rootChecker({
             c: C, net: NETWORK, fetch: (u, i) => fetch(u, i), providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS,
