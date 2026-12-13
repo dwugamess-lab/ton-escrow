@@ -94,6 +94,9 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         // here (e.g. another device rotated at the same moment) is harmless: it runs again next time.
         else await c.maintain(api(), chat.me, r.device).catch(() => null);
         session.current = await c.openSession(api(), chat.id, chat.me, chat.otherRaw, r.device);
+        // Messages written before the other person turned on locked chat go out now (item 66 phone test:
+        // before, they only went out once a locked message had arrived, so a quiet chat kept them forever).
+        if ((await session.current.waiting()).length) await session.current.flushWaiting().catch(() => 0);
         setWaiting(await session.current.waiting());
         setState({ phase: 'ready' });
     }, [chat?.id, chat?.me, chat?.otherRaw]);
@@ -189,7 +192,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         const s = session.current;
         if (state.phase !== 'ready' || !s || !chat) return;
         const rows = chat.messages.filter((m) => m.locked && m.envelope && !done.current.has(m.seq));
-        if (!rows.length && !(chat.acks?.length)) return;
+        if (!rows.length && !(chat.acks?.length) && !waiting.length) return;
         let cancelled = false;
         (async () => {
             const r = await s.receive(rows.map((m) => ({ id: m.id, seq: m.seq, mine: m.mine, envelope: m.envelope!, at: m.at })));
@@ -211,7 +214,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             if ((await s.waiting()).length) { await s.flushWaiting().catch(() => 0); setWaiting(await s.waiting()); }
         })().catch((e) => setState({ phase: 'stopped', text: stopText(e) }));
         return () => { cancelled = true; };
-    }, [state.phase, chat?.messages.length, chat?.acks?.length]);
+    }, [state.phase, chat?.messages.length, chat?.acks?.length, waiting.length]);
 
     /** Send through the lock. Returns the message to show, or null when it waits for the other person's keys. */
     const send = useCallback(async (text: string): Promise<ChatMessage | null> => {
