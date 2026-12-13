@@ -15,13 +15,13 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 13 Dec 2026
-- **Whole-system review, AI cross-check (parts 1-6).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral and
-  Meta AI read the contracts and the first part of the chat server line by line. Two chat-server fixes came out of
-  it: the one-time move of old (pre-locked-chat) messages now never wipes a message it could not read, and only wipes
-  the messages it actually copied; a request sent in pieces without a size is read only up to the size limit; and the
-  bot's /stop and "Stop alerts" always switch alerts off, even for someone who has hit the bot's reply limit; locked
-  chat's "no plain message after a locked one" and "each locked message only once" rules now hold even for two
-  messages sent at the same moment; and a report is checked against the daily report limit before any other work.
+- **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
+  and Meta AI are reading all the code line by line, in parts, with Claude; it is not finished yet. Fixed so far from
+  their findings, each with a test: the one-time move of old (pre-locked-chat) messages never wipes a message it could
+  not read, and only wipes the messages it actually copied; locked chat's "no plain message after a locked one" and
+  "each locked message only once" rules hold even for two messages sent at the same moment; a request sent in pieces
+  without a size is read only up to the size limit; reports are checked against the daily limit first; the bot's /stop
+  and "Stop alerts" always switch alerts off; and one bad listing can no longer stall new-listing alerts.
 - **Whole-system review, part 1.** Everything that changed since the chat review (gifts, .ton domains, alerts,
   the .ton check, the visitor count, the faster market, locked chat's links to the rest) was read again by Claude,
   together with the contracts, the helper bot and the GitHub jobs. Three things were fixed, each with a test;
