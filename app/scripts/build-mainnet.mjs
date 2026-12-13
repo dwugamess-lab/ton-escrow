@@ -27,6 +27,8 @@ const branch = process.env.CF_PAGES_BRANCH || '';
 if (branch && branch !== 'main') {
     env.VITE_E2EE = '1';
     env.VITE_CHAT_API = process.env.VITE_CHAT_API || 'https://twinseal-chat.dwu-gamess.workers.dev';
+    // Device removals (item 61) pay 0.01 GRAM to this address; the owner chose the fee wallet (13 Dec 2026).
+    env.VITE_E2EE_REVOKE = process.env.VITE_E2EE_REVOKE || cfg.feeWallet;
     console.log(`Preview build of ${branch}: locked chat test copy (VITE_E2EE=1)`);
 } else if (env.VITE_E2EE === '1') {
     console.log('Live build with VITE_E2EE=1');
