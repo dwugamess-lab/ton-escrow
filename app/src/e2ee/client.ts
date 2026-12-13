@@ -6,6 +6,7 @@ import { rootChecker } from './rootcheck';
 import { LegacyItem, openLegacy } from './legacy';
 import { BackupKey, backupParams, deriveBackupKey, makeCode, newSalt, openBackup, sealBackup } from './backup';
 import { REVOKE_GRAM, revokePayloadBoc } from './revoke';
+import { chainFetch } from '../throttle';
 import type { ChatClient } from '../chatCore';
 import { e2eeReady, fromB64, newAccountKey, toB64, utf8 } from './core';
 import {
@@ -55,7 +56,7 @@ export function vaultStore(device: DeviceHandle): DeviceStore {
 
 export function peerEnv(): PeerEnv {
     return {
-        crypto: C, domain: APP_DOMAIN, fetch: (u, i) => fetch(u, i),
+        crypto: C, domain: APP_DOMAIN, fetch: (u, i) => chainFetch(u, i),
         providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS, keyCache: new Map(),
         revokeAddress: REVOKE_ADDRESS || undefined,
     };
@@ -346,7 +347,7 @@ export async function openSession(api: ChatClient, chatId: string, me: string, p
         reloadAccountKeys: async () => accountKeysFor((await myCheckedLog(api, me, device)).entries, device),
         transport: transport(api), peerEnv: peerEnv(), store: vaultStore(device),
         root: E2EE_ROOT ? rootChecker({
-            c: C, net: NETWORK, fetch: (u, i) => fetch(u, i), providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS,
+            c: C, net: NETWORK, fetch: (u, i) => chainFetch(u, i), providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS,
             publisher: E2EE_ROOT, store: vaultStore(device), proof: async (w, n) => (await api.keyProof(w, n)).proof,
         }) : undefined,
     });
