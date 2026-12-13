@@ -273,6 +273,9 @@ describe('free .ton lookup (/check)', () => {
         (global as any).fetch = fakeFetch;
         try {
             calls = [];
+            // The page uses the real clock, so cap the real Singapore day too (the test failed after midnight SGT).
+            const realDay = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+            db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run('lookups:' + realDay, String(LOOKUPS_PER_DAY));
             const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check?d=madeup123.ton', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone)' } }), envDb, { waitUntil: () => {} });
             expect(res.status).toBe(429);
             expect(res.headers.get('Cache-Control')).toBe('no-store');
