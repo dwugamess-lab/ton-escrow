@@ -162,37 +162,69 @@ const legacyAfter = (env: Env) => { const n = Number(env.LEGACY_CONVERT_AFTER ||
 /** Plain (server-readable) sending is over: after the switch date, or once MSG_KEY is gone. */
 const plainClosed = (env: Env, t: number) => env.LEGACY_DONE === '1' || (e2eeOn(env) && legacyAfter(env) !== null && t >= legacyAfter(env)!);
 const PLAIN = `iv NOT IN ('e2ee', 'moved')`;
+const LEGACY_LEFT_TTL = 300;
+
+/**
+ * How many chats still hold old readable messages (for /health, so the owner knows when to set LEGACY_DONE).
+ * Counting means reading the whole messages table, and /health needs no sign-in, so the answer is kept for
+ * 5 minutes: calling /health in a loop can't burn the database's daily read allowance (security review, 13 Dec 2026).
+ */
+async function legacyChatsLeft(env: Env, t: number): Promise<number> {
+    const hit = await env.DB.prepare(`SELECT value FROM meta WHERE key = 'legacy_left'`).first<{ value: string }>();
+    const m = hit ? /^(\d+)\|(\d+)$/.exec(hit.value) : null;
+    if (m && t - Number(m[1]) < LEGACY_LEFT_TTL && t >= Number(m[1])) return Number(m[2]);
+    const n = (await env.DB.prepare(`SELECT COUNT(DISTINCT chat_id) AS n FROM messages WHERE ${PLAIN}`).first<{ n: number }>())?.n ?? 0;
+    await env.DB.prepare(`INSERT INTO meta (key, value) VALUES ('legacy_left', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1`).bind(`${t}|${n}`).run();
+    return n;
+}
 
 /**
  * Lock old messages, a few chats per run: read them one last time, seal them to each person's current
  * account key (only for people who set up locked chat), and wipe the readable copy (ciphertext emptied,
  * iv = 'moved'; the hash chain fields stay so the tamper check still links). Atomic per chat.
  */
+/**
+ * Moves one chat's old messages into sealed sections. Returns false (and changes nothing) when any old
+ * message can't be decrypted: a wrong or missing MSG_KEY must never turn the history into
+ * "[could not be read]" and then wipe the only copy (whole-system review, 13 Dec 2026). Only the rows
+ * read here are wiped, so a message saved while this ran is never lost without a copy.
+ */
+async function convertChat(env: Env, id: string, t: number): Promise<boolean> {
+    const c = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(id).first<any>();
+    const rows = (await env.DB.prepare(`SELECT id, seq, from_wallet, ciphertext, iv, created_at FROM messages WHERE chat_id = ? AND ${PLAIN} ORDER BY seq`).bind(id).all<any>()).results;
+    if (!rows.length) return false;
+    const items: LegacyItem[] = [];
+    for (const m of rows) {
+        let text: string;
+        try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch {
+            console.log('legacy convert: a message could not be decrypted, chat left as it is', id);
+            return false;
+        }
+        items.push({ seq: m.seq, from: m.from_wallet, text, at: m.created_at });
+    }
+    const stmts = [];
+    for (const wallet of c ? [c.seller, c.buyer] : []) {
+        const { state } = await loadLog(env, wallet);
+        if (!state.account) continue; // never set up locked chat: their copy ends here (they had the notice)
+        const blob = await sealLegacy(crypto.subtle, fromB64url(state.account.pk), { v: 1, chat: id, items });
+        stmts.push(env.DB.prepare('INSERT OR REPLACE INTO legacy_sections (chat_id, wallet, account_pk, blob, created_at) VALUES (?, ?, ?, ?, ?)')
+            .bind(id, wallet, state.account.pk, b64url(blob), t));
+    }
+    const lastSeq = rows[rows.length - 1].seq;
+    stmts.push(env.DB.prepare(`UPDATE messages SET ciphertext = '', iv = 'moved' WHERE chat_id = ? AND seq <= ? AND ${PLAIN}`).bind(id, lastSeq));
+    await env.DB.batch(stmts);
+    return true;
+}
+
 export async function convertLegacy(env: Env, t: number, limit = 20): Promise<number> {
     const after = legacyAfter(env);
     if (!e2eeOn(env) || env.LEGACY_DONE === '1' || after === null || t < after) return 0;
     const { results } = await env.DB.prepare(`SELECT DISTINCT chat_id FROM messages WHERE ${PLAIN} LIMIT ?`).bind(limit).all<{ chat_id: string }>();
     let done = 0;
     for (const { chat_id: id } of results) {
-        const c = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(id).first<any>();
-        const rows = (await env.DB.prepare(`SELECT id, seq, from_wallet, ciphertext, iv, created_at FROM messages WHERE chat_id = ? AND ${PLAIN} ORDER BY seq`).bind(id).all<any>()).results;
-        const items: LegacyItem[] = [];
-        for (const m of rows) {
-            let text: string;
-            try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { text = '[could not be read]'; }
-            items.push({ seq: m.seq, from: m.from_wallet, text, at: m.created_at });
-        }
-        const stmts = [];
-        for (const wallet of c ? [c.seller, c.buyer] : []) {
-            const { state } = await loadLog(env, wallet);
-            if (!state.account) continue; // never set up locked chat: their copy ends here (they had the notice)
-            const blob = await sealLegacy(crypto.subtle, fromB64url(state.account.pk), { v: 1, chat: id, items });
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO legacy_sections (chat_id, wallet, account_pk, blob, created_at) VALUES (?, ?, ?, ?, ?)')
-                .bind(id, wallet, state.account.pk, b64url(blob), t));
-        }
-        stmts.push(env.DB.prepare(`UPDATE messages SET ciphertext = '', iv = 'moved' WHERE chat_id = ? AND ${PLAIN}`).bind(id));
-        await env.DB.batch(stmts);
-        done++;
+        // One chat that fails must not stop the others (whole-system review, 13 Dec 2026): it stays as it is
+        // (plain sending is already closed) and is tried again on the next run.
+        try { if (await convertChat(env, id, t)) done++; } catch (e: any) { console.log('legacy convert failed', id, String(e?.message || e).slice(0, 120)); }
     }
     return done;
 }
@@ -267,11 +299,31 @@ const json = (env: Env, req: Request, data: unknown, status = 200) =>
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...cors(env, req) },
     });
 
+async function readCapped(req: Request, max: number): Promise<string> {
+    if (!req.body) return '';
+    const reader = req.body.getReader();
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > max * 4) { await reader.cancel().catch(() => {}); throw new HttpError(413, 'Request is too large'); }
+        parts.push(value);
+    }
+    const all = new Uint8Array(size);
+    let at = 0;
+    for (const p of parts) { all.set(p, at); at += p.byteLength; }
+    const text = new TextDecoder().decode(all);
+    if (text.length > max) throw new HttpError(413, 'Request is too large');
+    return text;
+}
+
 async function body(req: Request, max = MAX_BODY): Promise<any> {
     // Refuse big bodies before reading them, when the size is announced.
     if (Number(req.headers.get('Content-Length') || 0) > max) throw new HttpError(413, 'Request is too large');
-    const text = await req.text();
-    if (text.length > max) throw new HttpError(413, 'Request is too large');
+    // A body sent without a size (chunked) is read only up to the limit, never whole (whole-system review, 13 Dec 2026).
+    const text = await readCapped(req, max);
     try { return JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'Bad request'); }
 }
 
@@ -623,12 +675,14 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const bot = env.BOT_USERNAME || 'TwinsealBot';
         const cq = u?.callback_query;
         if (cq && typeof cq.id === 'string' && Number.isSafeInteger(cq.from?.id)) {
-            if (!(await allow(env, `bot:${cq.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
+            // Stopping always works, even over the reply limit: only the reply is skipped (whole-system review, 13 Dec 2026).
+            const replyOk = await allow(env, `bot:${cq.from.id}`, LIMITS.bot.n, LIMITS.bot.per);
+            if (cq.data === STOP_DATA) await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(cq.from.id).run();
+            if (cq.data === RECAP_STOP) await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(cq.from.id).run();
+            if (!replyOk) return ok();
             if (cq.data === STOP_DATA) {
-                await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(cq.from.id).run();
                 await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id, show_alert: true, text: 'New-listing alerts are off. You can turn them on again in the app: Market → Alerts.' });
             } else if (cq.data === RECAP_STOP) {
-                await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(cq.from.id).run();
                 await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id, show_alert: true, text: 'The daily sales recap is off. You can turn it on again in the app: Market → Alerts.' });
             } else {
                 await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id });
@@ -638,7 +692,21 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const msg = u?.message;
         if (msg?.chat?.type !== 'private' || !Number.isSafeInteger(msg.from?.id) || msg.chat.id !== msg.from.id || typeof msg.text !== 'string') return ok();
         const cmd = /^\/(start|stop|visits)(?:@\w+)?(?:\s|$)/i.exec(msg.text.trim())?.[1]?.toLowerCase();
-        if (!cmd || !(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
+        if (!cmd) return ok();
+        if (cmd === 'stop') {
+            // As above: /stop always stops; only the reply counts against the limit.
+            const a = await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(msg.from.id).run();
+            const r = await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(msg.from.id).run();
+            if (!(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
+            await tgCall(env, 'sendMessage', {
+                chat_id: msg.from.id,
+                text: a.meta.changes || r.meta.changes
+                    ? 'New-listing alerts and the daily sales recap are off. You can turn them on again in the app: Market → Alerts. (Messages from people you chat with still arrive.)'
+                    : 'You have no new-listing alerts or daily recap on.',
+            });
+            return ok();
+        }
+        if (!(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
         if (cmd === 'visits') {
             // Private website visitor count (item 50): only the owner (secret REPORTS_TO) gets numbers.
             const owner = ownerId(env.REPORTS_TO);
@@ -648,13 +716,6 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                     ? `Website visit numbers go only to the Twinseal owner. Owner: save ${msg.from.id} (your Telegram user ID) as the secret REPORTS_TO on the twinseal-chat worker in Cloudflare, then send /visits again.`
                     : 'This command is only for the Twinseal team.';
             await tgCall(env, 'sendMessage', { chat_id: msg.from.id, text, disable_web_page_preview: true });
-        } else if (cmd === 'stop') {
-            const a = await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(msg.from.id).run();
-            const r = await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(msg.from.id).run();
-            await tgCall(env, 'sendMessage', {
-                chat_id: msg.from.id,
-                text: a.meta.changes || r.meta.changes ? 'All Twinseal alerts are off. You can turn them on again in the app: Market → Alerts.' : 'You have no Twinseal alerts on.',
-            });
         } else {
             await tgCall(env, 'sendMessage', {
                 chat_id: msg.from.id, disable_web_page_preview: true,
@@ -1111,30 +1172,40 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                         `INSERT INTO messages (id, chat_id, seq, from_wallet, ciphertext, iv, body_hash, prev_hash, hash, created_at)
                          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
                          WHERE (SELECT COUNT(*) FROM messages WHERE from_wallet = ?4 AND created_at > ?10 - 60) < ?11
-                           AND (SELECT COUNT(*) FROM messages WHERE from_wallet = ?4 AND created_at > ?10 - ${DAY}) < ?12`,
-                    ).bind(msgId, id, seq, w, ciphertext, iv, bodyHash, prevHash, hash, t, perMinute, perDay),
+                           AND (SELECT COUNT(*) FROM messages WHERE from_wallet = ?4 AND created_at > ?10 - ${DAY}) < ?12
+                           -- In the same statement (whole-system review, 13 Dec 2026): no plain message after a locked one,
+                           -- and a locked message's counter must be new, even when two requests race.
+                           AND (?13 = 1 OR NOT EXISTS (SELECT 1 FROM locked_chats WHERE chat_id = ?2))
+                           AND (?13 = 0 OR NOT EXISTS (SELECT 1 FROM locked_counters WHERE chat_id = ?2 AND device = ?14 AND counter >= ?15))`,
+                    ).bind(msgId, id, seq, w, ciphertext, iv, bodyHash, prevHash, hash, t, perMinute, perDay,
+                        lockedInfo ? 1 : 0, lockedInfo?.device ?? '', lockedInfo?.counter ?? 0),
                     env.DB.prepare('UPDATE chats SET last_at = ?1 WHERE id = ?2 AND EXISTS (SELECT 1 FROM messages WHERE id = ?3)').bind(t, id, msgId),
                     env.DB.prepare(
                         `INSERT INTO reads (chat_id, wallet, last_seq) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?4)
                          ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)`,
                     ).bind(id, w, seq, msgId),
+                    ...(lockedInfo ? [
+                        env.DB.prepare('INSERT INTO locked_chats (chat_id, since) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?3) ON CONFLICT(chat_id) DO NOTHING').bind(id, t, msgId),
+                        env.DB.prepare(`INSERT INTO locked_counters (chat_id, device, counter) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?4)
+                            ON CONFLICT(chat_id, device) DO UPDATE SET counter = MAX(counter, excluded.counter)`).bind(id, lockedInfo.device, lockedInfo.counter, msgId),
+                    ] : []),
                 ]);
             } catch (e: any) {
                 if (!String(e?.message).includes('UNIQUE')) throw e; // someone else took this place in the chat; retry
                 continue;
             }
             if (!(await env.DB.prepare('SELECT 1 AS x FROM messages WHERE id = ?').bind(msgId).first())) {
+                // Not saved: a parallel request locked the chat, sent this same locked message, or used up the limit.
+                if (!lockedInfo && (await env.DB.prepare('SELECT 1 AS x FROM locked_chats WHERE chat_id = ?').bind(id).first())) {
+                    throw new HttpError(400, 'This chat is locked. Update Twinseal to keep writing.', 'locked-only');
+                }
+                if (lockedInfo && (await env.DB.prepare('SELECT 1 AS x FROM locked_counters WHERE chat_id = ? AND device = ? AND counter >= ?').bind(id, lockedInfo.device, lockedInfo.counter).first())) {
+                    throw new HttpError(400, 'This locked message was already sent (or is out of order)', 'locked-replay');
+                }
                 await limited(); // a parallel request used up the limit
                 throw new HttpError(429, 'Slow down a little, then try again');
             }
-            if (lockedInfo) {
-                await env.DB.batch([
-                    env.DB.prepare('INSERT INTO locked_chats (chat_id, since) VALUES (?, ?) ON CONFLICT(chat_id) DO NOTHING').bind(id, t),
-                    env.DB.prepare(`INSERT INTO locked_counters (chat_id, device, counter) VALUES (?1, ?2, ?3)
-                        ON CONFLICT(chat_id, device) DO UPDATE SET counter = MAX(counter, excluded.counter)`).bind(id, lockedInfo.device, lockedInfo.counter),
-                    env.DB.prepare('DELETE FROM locked_waiting WHERE chat_id = ? AND wallet = ?').bind(id, w),
-                ]);
-            }
+            if (lockedInfo) await env.DB.prepare('DELETE FROM locked_waiting WHERE chat_id = ? AND wallet = ?').bind(id, w).run();
             later(ctx, alert(env, id, o));
             return { id: msgId, seq, at: t, ...(lockedInfo ? { locked: true } : messageFlags(msg)) };
         }
@@ -1164,6 +1235,9 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         } else if (act === 'report') {
             const { reason, locked } = await body(req, MAX_REPORT_BODY);
             const t = now();
+            // The daily cap first, before any signature checks (whole-system review, 13 Dec 2026).
+            const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > ?').bind(w, t - DAY).first<{ n: number }>();
+            if ((recent?.n ?? 0) >= 20) throw new HttpError(429, 'Too many reports today');
             // Locked chat (item 63): the reporter shows the messages themselves; each one is checked
             // against its sender's own signature before anything is stored. No master key exists.
             let lockedData: string | null = null;
@@ -1171,8 +1245,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 if (!e2eeOn(env)) throw new HttpError(404, 'Not found');
                 const seqs = Array.isArray(locked) ? locked.map((x: any) => x?.seq).filter((x: unknown) => Number.isSafeInteger(x)) as number[] : [];
                 if (!seqs.length || seqs.length > REPORT_MAX_MESSAGES) throw new HttpError(400, `A report holds 1 to ${REPORT_MAX_MESSAGES} messages`);
-                const { results } = await env.DB.prepare(`SELECT seq, from_wallet, ciphertext, created_at FROM messages WHERE chat_id = ? AND iv = 'e2ee' AND seq BETWEEN ? AND ? ORDER BY seq`)
-                    .bind(id, Math.min(...seqs), Math.max(...seqs)).all();
+                const { results } = await env.DB.prepare(`SELECT seq, from_wallet, ciphertext, created_at FROM messages WHERE chat_id = ? AND iv = 'e2ee' AND seq BETWEEN ? AND ? ORDER BY seq LIMIT ${REPORT_MAX_MESSAGES + 1}`)
+                    .bind(id, Math.min(...seqs), Math.max(...seqs)).all(); // more than allowed = a gap, refused below
                 try {
                     const checked = await checkLockedReport(env, { chatId: id, items: locked, rows: results as any[] });
                     lockedData = JSON.stringify({ v: 1, ...checked, note: 'Each message was checked against its sender\'s signature. This proves who wrote them, not that nothing else was said.' });
@@ -1180,8 +1254,6 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                     throw new HttpError(e?.status ?? 400, e?.message ?? 'Bad report', e?.code);
                 }
             }
-            const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > ?').bind(w, t - DAY).first<{ n: number }>();
-            if ((recent?.n ?? 0) >= 20) throw new HttpError(429, 'Too many reports today');
             // One report per chat per person per day is enough; a repeat is accepted but not stored again.
             const reportId = newId();
             const r = await env.DB.prepare(
@@ -1253,7 +1325,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         if (M === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
         try {
             let m: RegExpExecArray | null;
-            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env0.E2EE === '1', e2eeTestersOnly: env0.E2EE !== '1' && !!String(env0.E2EE_TESTERS || '').trim(), ...(legacyAfter(env) ? { legacyAfter: legacyAfter(env), legacyChatsLeft: (await env.DB.prepare(`SELECT COUNT(DISTINCT chat_id) AS n FROM messages WHERE ${PLAIN}`).first<{ n: number }>())?.n ?? 0 } : {}) });
+            if (p === '/health' && M === 'GET') return json(env, req, { ok: true, paused: env.CHAT_PAUSED === '1', network: testnet(env) ? 'testnet' : 'mainnet', testersOnly: !!testers(env), e2ee: env0.E2EE === '1', e2eeTestersOnly: env0.E2EE !== '1' && !!String(env0.E2EE_TESTERS || '').trim(), ...(legacyAfter(env) ? { legacyAfter: legacyAfter(env), legacyChatsLeft: await legacyChatsLeft(env, now()) } : {}) });
             if (p === '/api/stats' && M === 'GET') {
                 // Public totals for the website's trade counter (item 44): numbers only, no names, no wallets.
                 const res = json(env, req, await statsSummary(env.DB));

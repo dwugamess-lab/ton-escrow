@@ -3,10 +3,10 @@ import { Address, fromNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
 import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID, CHAT_API } from './config';
 import {
-    scanRegistry, readState, type Child, knownLabels, seedLabels, readVerified, expectedAddress, nftData, TxMessage,
+    scanRegistry, readState, type Child, knownLabels, seedLabels, readVerified, expectedAddress, TxMessage,
     txPauseRegistry, txSetMaxPrice, registryConfig, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, txSetCollection, POST_BETA_FEES, TG_USERNAMES, TG_NUMBERS, collectionTerms, deployRegistryMessage, isDeployed,
     ton, pct,
-    resolveTelegramName, telegramNameKind,
+    resolveTelegramName, telegramNameKind, confirmedCollection,
 } from './chain';
 import { Item, StatusCard, nameOf, useNames, useSend } from './ui/common';
 import { RecordPage, useRecord } from './ui/Record';
@@ -296,7 +296,7 @@ function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => 
 function AnyOffer({ send, onBack, initial, price }: { send: (m: TxMessage) => void; onBack: () => void; initial?: string; price?: string }) {
     const [a, setA] = useState(initial ?? '');
     const [busy, setBusy] = useState(false);
-    const [found, setFound] = useState<{ nft: Address; collection: Address } | null>(null);
+    const [found, setFound] = useState<{ nft: Address; collection: Address; verified: boolean } | null>(null);
     const [err, setErr] = useState('');
     const names = useNames(found ? [found.nft] : []);
     const look = async (text = a) => {
@@ -307,11 +307,12 @@ function AnyOffer({ send, onBack, initial, price }: { send: (m: TxMessage) => vo
                 if (!telegramNameKind(text)) return setErr('Type a @username, a +888 number, or the item\'s address.');
                 const hit = await resolveTelegramName(text).catch(() => null);
                 if (!hit) return setErr(`${telegramNameKind(text)!.label} isn't a Telegram collectible on TON (it may never have been bought on Fragment).`);
-                return setFound({ nft: hit.nft, collection: hit.collection });
+                return setFound({ nft: hit.nft, collection: hit.collection, verified: true });
             }
-            const info = await nftData(nft);
-            if (!info?.collection) return setErr("That address isn't an NFT item.");
-            setFound({ nft, collection: info.collection });
+            // An item can claim any collection: verified only if that collection confirms it (security review, 13 Dec 2026).
+            const c = await confirmedCollection(nft);
+            if (!c.collection) return setErr("That address isn't an NFT item.");
+            setFound({ nft, collection: c.collection, verified: !!c.name });
         } finally { setBusy(false); }
     };
     useEffect(() => { if (initial) look(initial); }, []);
@@ -322,7 +323,7 @@ function AnyOffer({ send, onBack, initial, price }: { send: (m: TxMessage) => vo
             <div className="row"><input placeholder="@username, +888 number or item address" value={a} enterKeyHint="search" onChange={(e) => setA(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); look(); } }} /><button className="ghost" disabled={busy} onClick={() => look()}>{busy ? 'Finding…' : 'Find'}</button></div>
             {err && <div className="warnc small">{err}</div>}
             {found && <>
-                {!knownCollectionName(found.collection) && <div className="warnc small">This item is from an unverified collection.</div>}
+                {!found.verified && <div className="warnc small">This item is from an unverified collection{knownCollectionName(found.collection) ? `: it claims to be in ${knownCollectionName(found.collection)}, but that collection does not confirm it. It may be a copy` : ''}.</div>}
                 <OfferForm nft={found.nft} collection={found.collection} name={nameOf(names, found.nft)} send={send} initialPrice={price} />
             </>}
         </div>
@@ -537,7 +538,7 @@ function Main() {
                             <b>Finish listing {n}</b>
                             <div className="small">Step 1 of 2 is done. Lock the item to go live, or cancel to get the setup GRAM back.</div>
                             <div className="row">
-                                <button className="btn sm grow" onClick={async () => send(await lockMsg({ address: i.st.s.cfg.nft, name: n }, meA!, i.c.address))}>Finish (step 2)</button>
+                                <button className="btn sm grow" onClick={async () => send(await lockMsg({ address: i.st.s.cfg.nft, name: n }, meA!, i.c.address, i.st.kind === 'sale' ? i.st.s.price : undefined))}>Finish (step 2)</button>
                                 <button className="ghost sm grow" onClick={() => send(cancelListingMsg(i.c.address, n))}>Cancel</button>
                             </div>
                         </div>

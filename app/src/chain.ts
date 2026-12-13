@@ -232,12 +232,26 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
     return out;
 }
 
+/**
+ * The collection an item belongs to, and its Twinseal-verified name only if the collection itself confirms
+ * the item (get_nft_address_by_index). Anyone can deploy an item that merely CLAIMS to be in a known
+ * collection (for example a fake "@durov" naming the Telegram Usernames collection), so the claim alone
+ * is never shown as verified (security review, 13 Dec 2026).
+ */
+export async function confirmedCollection(nft: Address): Promise<{ collection: Address | null; name: string | null }> {
+    const info = await nftData(nft).catch(() => null);
+    if (!info?.collection) return { collection: null, name: null };
+    const known = knownCollectionName(info.collection);
+    if (!known) return { collection: info.collection, name: null };
+    return { collection: info.collection, name: (await nftBelongsTo(nft, info)) ? known : null };
+}
+
 /** Display details of one NFT for the confirmation screen (best effort). */
 export async function describeNft(nft: Address): Promise<TxItem> {
     // Same lookup as everywhere else: indexer with retries, then the item's own name (Telegram items).
     const name = (await nftNames([nft]).catch(() => new Map<string, string>())).get(nft.toRawString()) ?? 'NFT';
-    const info = await nftData(nft);
-    const collection = info?.collection ? (knownCollectionName(info.collection) ?? 'Unverified collection') : 'Unknown collection';
+    const c = await confirmedCollection(nft);
+    const collection = c.collection ? (c.name ?? 'Unverified collection') : 'Unknown collection';
     return { name, collection, address: nft.toString() };
 }
 

@@ -668,6 +668,17 @@ describe('chat server: security review 11 Dec 2026', () => {
         const id = await readyChat();
         expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'x'.repeat(20000) })).status).toBe(413);
         expect((await call(BUYER, 'POST', `/api/chats/${id}/messages`, { text: 'hi' }, { 'Content-Length': '999999' })).status).toBe(413);
+        // Sent in pieces with no size announced: reading stops at the limit instead of taking it all in
+        // (whole-system review, 13 Dec 2026).
+        let pulled = 0;
+        const piece = new TextEncoder().encode('x'.repeat(16_000));
+        const endless = new ReadableStream<Uint8Array>({ pull(c) { pulled++; if (pulled > 1000) c.close(); else c.enqueue(piece); } });
+        const res = await server.fetch(new Request(`https://chat.example/api/chats/${id}/messages`, {
+            method: 'POST', body: endless, duplex: 'half',
+            headers: { 'Content-Type': 'application/json', Origin: ORIGIN, 'X-Init-Data': initData(BUYER) },
+        } as any), env);
+        expect(res.status).toBe(413);
+        expect(pulled).toBeLessThan(10);
     });
 
     it('reports: one per chat per person per day, and the owner gets a note without the chat text', async () => {

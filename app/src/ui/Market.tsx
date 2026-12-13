@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
 import { EXPLORER, GAS, HAS_DOMAINS, HAS_GIFTS, knownCollectionKind, knownCollectionName } from '../config';
-import { Verification, checkDomainNow, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
+import { Verification, checkDomainNow, confirmedCollection, parsePrice, short, telegramNameKind, ton, txBuy, txCancelSale, txChangePrice, txCreateOffer, verifyItem } from '../chain';
 import { DOMAIN_MIN_DAYS, dayText, isTonDnsCollection } from '../tonDomains';
 import { AlertsButton } from './ListingAlerts';
 import { GiftWalletNote, Item, Monogram, Send, TrustLabel, ago, nameOf } from './common';
@@ -205,12 +205,20 @@ export function OfferForm({ nft, collection, name, send, initialPrice }: { nft: 
     const [price, setPrice] = useState(initialPrice ?? '');
     const [hours, setHours] = useState('24');
     const [err, setErr] = useState('');
-    const go = () => {
+    const [checking, setChecking] = useState(false);
+    const go = async () => {
         setErr('');
         const p = parsePrice(price); if (typeof p === 'string') return setErr(p);
-        const m = txCreateOffer(nft, collection, p, BigInt(hours));
+        // The collection named here came from the item itself or from the seller's listing: both can lie.
+        // Only a collection that confirms the item is shown as verified, and the offer uses the item's real
+        // collection (security review, 13 Dec 2026). Anything else gets the "unverified" warning and tick box.
+        setChecking(true);
+        let c: { collection: Address | null; name: string | null };
+        try { c = await confirmedCollection(nft); } finally { setChecking(false); }
+        if (!c.collection) return setErr("Couldn't read this item from the TON network. Check your connection and try again.");
+        const m = txCreateOffer(nft, c.collection, p, BigInt(hours));
         send({
-            ...m, item: { name, collection: knownCollectionName(collection) ?? 'Unverified collection', address: nft.toString() },
+            ...m, item: { name, collection: c.name ?? (collection.equals(c.collection) ? 'Unverified collection' : 'Unverified collection (the listing names a different one)'), address: nft.toString() },
             action: `Yes, offer ${ton(p)} GRAM for ${name}`,
             lines: [['Offer (held in escrow until accepted or withdrawn)', `${ton(p)} GRAM`], ['Gas (unused part refunded)', `${GAS.offerExtra} GRAM`]],
             dest: { title: 'Your GRAM goes to: the Twinseal registry', explain: 'It creates your own offer contract that holds the GRAM. You can withdraw any time before the owner accepts.', tag: 'Goes to' },
@@ -225,7 +233,7 @@ export function OfferForm({ nft, collection, name, send, initialPrice }: { nft: 
             <div className="row"><input inputMode="decimal" placeholder="Your offer in GRAM" value={price} onChange={(e) => setPrice(e.target.value)} />
                 <select value={hours} onChange={(e) => setHours(e.target.value)} aria-label="Offer valid for"><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></div>
             {err && <div className="warnc small">{err}</div>}
-            <button className="btn" onClick={go}>Review offer</button>
+            <button className="btn" disabled={checking} onClick={go}>{checking ? 'Checking the item…' : 'Review offer'}</button>
         </div>
     );
 }

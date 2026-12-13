@@ -18,6 +18,8 @@ import {
 import { nftData } from '../chain';
 
 const OWNER_CHECK_MS = 30_000;
+export const ESCROW_ARM_MS = 3_000;
+const toNanoSafe = (g: string) => { try { return toNano(g); } catch { return 0n; } };
 import { Monogram, nameOf, useNames } from './common';
 import { inTelegram } from '../tg';
 import { GiftOriginLine, WalletPrivacyNote, useGiftOrigin } from './Privacy';
@@ -555,7 +557,23 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         if (hold.state === 'stopped' && owner?.raw && staleAsked.current !== owner.raw) { staleAsked.current = owner.raw; onStale?.(); }
     }, [hold.state, owner?.raw]);
     const listing = trades.find((t) => t.kind === 'listing' && t.open);
-    const offerNow = latestProposal(shown.filter((m) => !m.problem));
+    // A proposal from a removed device or one that arrived out of order is never used to fill in escrow
+    // (security review, 13 Dec 2026): it still shows in the chat, with its warning.
+    const offerNow = latestProposal(shown.filter((m) => !m.problem && !m.lockedFlags?.includes('removed-device') && !m.lockedFlags?.includes('out-of-order')));
+    // When the price on the Start escrow button changes (a new proposal arrived), the button waits 3 seconds,
+    // so a last-second change can't catch a tap meant for the old price.
+    const [escrowReady, setEscrowReady] = useState(true);
+    const shownOffer = useRef<string | null>(null);
+    useEffect(() => {
+        const key = offerNow ? `${offerNow.seq}:${offerNow.gram}` : null;
+        const first = shownOffer.current === null;
+        shownOffer.current = key ?? '';
+        if (first || !key) return; // the price shown when the chat opens is ready at once
+        setEscrowReady(false);
+        const t = setTimeout(() => setEscrowReady(true), ESCROW_ARM_MS);
+        return () => clearTimeout(t);
+    }, [offerNow?.seq, offerNow?.gram]);
+    const aboveListing = !!(offerNow && listing && role === 'buyer' && toNanoSafe(offerNow.gram) > listing.priceNano);
 
     const openPropose = () => {
         setPErr(''); setPHours(24);
@@ -577,7 +595,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     };
     const giftLine = useGiftOrigin(chat ? Address.parse(chat.item) : target.kind === 'item' ? target.item : null);
     const startEscrow = () => {
-        if (!chat || !offerNow || !onStartEscrow || !role || hold.state !== 'ok') return;
+        if (!chat || !offerNow || !onStartEscrow || !role || hold.state !== 'ok' || !escrowReady) return;
         onStartEscrow({ role, nft: Address.parse(chat.item), other: Address.parse(chat.other), gram: offerNow.gram });
     };
     return (
@@ -637,12 +655,18 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                     {shown.map((m) => {
                         if (m.problem) return <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}><span className="btext small">{m.problem}</span><span className="btime">{m.at ? clock(m.at) : ''}</span></div>;
                         const p = parseProposal(m.text);
-                        if (p) return <ProposalCard key={m.seq} m={m} role={role} gram={p.gram} hours={p.hours} />;
+                        if (p) return (
+                            <div key={m.seq} className="stack tight">
+                                <ProposalCard m={m} role={role} gram={p.gram} hours={p.hours} />
+                                {m.lockedFlags?.includes('out-of-order') && <span className="linkwarn">This locked proposal arrived out of order. Start escrow does not use it.</span>}
+                                {m.lockedFlags?.includes('removed-device') && <span className="linkwarn">Sent from a device the sender has since removed. Start escrow does not use it.</span>}
+                            </div>
+                        );
                         return (
                         <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them')}>
                             <span className="btext">{m.text}</span>
                             <span className="btime">{clock(m.at)}{m.mine && chat.theyReadUpTo >= m.seq ? ' · read' : ''}</span>
-                            {m.hasAddress && !m.mine && <span className="linkwarn">Never send GRAM straight to an address from chat. Only Start escrow protects your money.</span>}
+                            {m.hasAddress && !m.mine && <span className="linkwarn">Never send GRAM or an item straight to an address from chat, even one that looks like a Twinseal escrow. Only Start escrow protects you.</span>}
                             {m.hasLink && !m.mine && <span className="linkwarn">Careful with links. Never connect your wallet or sign on another site.</span>}
                             {m.lockedFlags?.includes('out-of-order') && <span className="linkwarn">This locked message arrived out of order.</span>}
                             {m.lockedFlags?.includes('removed-device') && <span className="linkwarn">Sent from a device the sender has since removed.</span>}
@@ -665,7 +689,8 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                         </div>
                     ) : hold.state === 'ok' ? (
                         <div className="escrowbar">
-                            <button className="btn lockbtn" onClick={startEscrow}><LockIcon />Start escrow at {offerNow.gram} GRAM</button>
+                            <button className="btn lockbtn" disabled={!escrowReady} onClick={startEscrow}><LockIcon />Start escrow at {offerNow.gram} GRAM</button>
+                            {aboveListing && listing && <div className="small warnc center">That is more than the listed price ({gramText(listing.priceNano)} GRAM). Buying the listing costs less.</div>}
                             <div className="small muted center">{role === 'buyer'
                                 ? 'Opens the offer form, filled in. You confirm in your wallet.'
                                 : 'Opens the private deal form, filled in. You confirm in your wallet.'}</div>

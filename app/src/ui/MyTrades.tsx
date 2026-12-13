@@ -3,7 +3,7 @@ import { Address, fromNano, toNano } from '@ton/core';
 import { BOT_USERNAME, EXPLORER, GAS } from '../config';
 import { Verification, checkDomainNow, nftData, nftSentTo, ton, short, txCloseOffer, txDealClose, txDealCommit, txDealPay, txNftToChecked, txRetryDelivery, verifyItem } from '../chain';
 import { Item, Monogram, Send, ago, nameOf } from './common';
-import { isTonDnsCollection } from '../tonDomains';
+import { DomainCheck, isTonDnsCollection, sellerRenewalNote } from '../tonDomains';
 import { cancelListingMsg, lockMsg } from './Sell';
 
 type Row = { key: string; seg: 'listings' | 'offers' | 'deals' | 'history'; item: Item; title: string; badge: string; tone: 'amber' | 'green' | 'blue' | 'grey'; text: string; actions: JSX.Element[]; action: boolean;
@@ -19,6 +19,8 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
     const [offersOnMine, setOffersOnMine] = useState<string[]>([]);
     const [stuck, setStuck] = useState<string[]>([]);
     const [soldByOffer, setSoldByOffer] = useState<string[]>([]);
+    // .ton domains in my live listings: their yearly renewal (security review 13 Dec 2026).
+    const [domains, setDomains] = useState<Record<string, DomainCheck>>({});
     const key = items.map((i) => i.c.address.toString()).join(',') + me;
     useEffect(() => {
         if (!meA) { setOffersOnMine([]); setStuck([]); return; }
@@ -30,6 +32,9 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
             .then((r) => setStuck(r.filter((x): x is string => !!x)));
         // Accepted offers where someone else was the buyer: did this wallet send the item in?
         const accepted = items.filter((i) => i.st.kind === 'offer' && i.st.s.closed && i.st.s.nftTo && i.st.s.nftTo.equals(i.st.s.cfg.buyer) && !i.st.s.cfg.buyer.equals(meA));
+        const myDomains = items.filter((i) => i.st.kind === 'sale' && !i.st.s.closed && i.st.s.active && i.st.s.cfg.seller.equals(meA) && isTonDnsCollection(i.st.s.cfg.collection));
+        Promise.all(myDomains.map(async (i) => [i.c.address.toString(), await checkDomainNow(i.st.s.cfg.nft)] as const))
+            .then((r) => setDomains(Object.fromEntries(r))).catch(() => { /* checked again on the next refresh */ });
         if (!accepted.length) setSoldByOffer([]);
         else nftSentTo(meA).then((sent) => setSoldByOffer(accepted.filter((i) => sent.has(i.c.address.toRawString())).map((i) => i.c.address.toString())));
     }, [key]);
@@ -55,11 +60,14 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
             }
             if (!s.closed && !s.active) rows.push({ key: k, seg: 'listings', item: i, title: n, badge: 'Half done', tone: 'amber', action: true,
                 text: `Listing created at ${ton(s.price)} GRAM. Lock the item to go live.`,
-                actions: [<button key="f" className="btn sm" onClick={async () => send(await lockMsg({ address: s.cfg.nft, name: n }, meA, i.c.address))}>Finish</button>,
+                actions: [<button key="f" className="btn sm" onClick={async () => send(await lockMsg({ address: s.cfg.nft, name: n }, meA, i.c.address, s.price))}>Finish</button>,
                     <button key="c" className="ghost sm" onClick={() => send(cancelListingMsg(i.c.address, n))}>Cancel</button>] });
-            else if (!s.closed) rows.push({ key: k, seg: 'listings', item: i, title: n, badge: 'Live', tone: 'green', action: false,
-                text: `${ton(s.price)} GRAM${i.c.createdAt ? ` · listed ${ago(i.c.createdAt)}` : ''}`,
-                actions: [<button key="c" className="ghost sm" onClick={() => send(cancelListingMsg(i.c.address, n))}>Cancel listing</button>] });
+            else if (!s.closed) {
+                const renew = sellerRenewalNote(domains[k], now);
+                rows.push({ key: k, seg: 'listings', item: i, title: n, badge: renew ? renew.badge : 'Live', tone: renew ? 'amber' : 'green', action: !!renew,
+                    text: `${ton(s.price)} GRAM${i.c.createdAt ? ` · listed ${ago(i.c.createdAt)}` : ''}${renew ? `. ${renew.text}` : ''}`,
+                    actions: [<button key="c" className={renew ? 'btn sm' : 'ghost sm'} onClick={() => send(cancelListingMsg(i.c.address, n))}>Cancel listing</button>] });
+            }
             else {
                 const sold = !!s.nftTo && !s.nftTo.equals(meA);
                 rows.push({ key: k, seg: 'history', item: i, title: n, badge: sold ? 'Sold' : 'Cancelled', tone: 'grey', action: false, flow: sold ? 'sold' : undefined,

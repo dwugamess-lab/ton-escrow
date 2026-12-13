@@ -318,6 +318,20 @@ describe('locked messages: what the server cannot get away with (item 60)', () =
         expect(r2.problems[0].reason).toMatch(/replayed/);
     });
 
+    it('the same locked message sent twice at the same moment is stored once (whole-system review, 13 Dec 2026)', async () => {
+        const { sA } = await ready();
+        await sA.send('first');
+        await sA.send('race me');
+        const env2 = (await bob.rows(chatId))[1].envelope;
+        // Make the second one "not yet stored" again, then post it twice in parallel.
+        db.prepare('DELETE FROM messages WHERE chat_id = ? AND seq = 2').run(chatId);
+        db.prepare('UPDATE locked_counters SET counter = counter - 1 WHERE chat_id = ?').run(chatId);
+        const both = await Promise.all([1, 2].map(() => call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope: env2 })));
+        expect(both.map((r) => r.status).sort()).toEqual([200, 400]);
+        expect(both.find((r) => r.status === 400)!.data.code).toBe('locked-replay');
+        expect((db.prepare('SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?').get(chatId) as any).n).toBe(2);
+    });
+
     it('server refuses: the same envelope twice, plain text in a locked chat, wrong chat, stale keys, junk', async () => {
         const { a1, sA, sB } = await ready();
         await sA.send('hello');
@@ -687,6 +701,15 @@ describe('old messages from before end-to-end encryption (item 64)', () => {
         expect(await convertLegacy(env, now())).toBe(0); // not before the date
         const health = await (await server.fetch(new Request('https://chat.example/health'), env)).json() as any;
         expect(health.legacyChatsLeft).toBe(1);
+        // The count reads the whole messages table and /health needs no sign-in: kept 5 minutes, so a loop can't
+        // burn the database's daily read allowance (security review, 13 Dec 2026).
+        const health2 = async () => ((await (await server.fetch(new Request('https://chat.example/health'), env)).json()) as any).legacyChatsLeft;
+        await env.DB.prepare(`UPDATE meta SET value = ? WHERE key = 'legacy_left'`).bind(`${now()}|42`).run();
+        expect(await health2()).toBe(42); // fresh: the kept answer, no table scan
+        await env.DB.prepare(`UPDATE meta SET value = ? WHERE key = 'legacy_left'`).bind(`${now() - 301}|42`).run();
+        expect(await health2()).toBe(1); // older than 5 minutes: counted again
+        const row = await env.DB.prepare(`SELECT value FROM meta WHERE key = 'legacy_left'`).first() as any;
+        expect(row.value).toMatch(/^\d+\|1$/);
     });
 
     it('after the date: plain sending is refused (410) and old messages move into a labelled section only the person can open', async () => {
@@ -719,6 +742,23 @@ describe('old messages from before end-to-end encryption (item 64)', () => {
         // the chain check still links through the moved messages; the list shows a neutral preview
         expect((await call(alice.tg, 'GET', `/api/chats/${chatId}/verify`)).data.ok).toBe(true);
         expect((await call(alice.tg, 'GET', '/api/chats')).data.chats[0].preview).toBe('Older message');
+    });
+
+    it('a message the server cannot decrypt is never wiped: the chat is left as it is (whole-system review, 13 Dec 2026)', async () => {
+        await plainChat();
+        await alice.addDevice('A phone');
+        env.LEGACY_CONVERT_AFTER = String(now() - 1);
+        const good = env.MSG_KEY;
+        env.MSG_KEY = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString('base64'); // wrong key
+        expect(await convertLegacy(env, now())).toBe(0);
+        let rows = db.prepare('SELECT iv, ciphertext FROM messages').all() as any[];
+        expect(rows.length).toBe(3);
+        expect(rows.every((r) => r.iv !== 'moved' && r.ciphertext !== '')).toBe(true); // nothing lost
+        expect(db.prepare('SELECT COUNT(*) AS n FROM legacy_sections').get()).toEqual({ n: 0 });
+        env.MSG_KEY = good;                     // key fixed: the next run converts it
+        expect(await convertLegacy(env, now())).toBe(1);
+        rows = db.prepare('SELECT iv, ciphertext FROM messages').all() as any[];
+        expect(rows.every((r) => r.iv === 'moved' && r.ciphertext === '')).toBe(true);
     });
 
     it('once MSG_KEY is gone (LEGACY_DONE), the server never decrypts anything', async () => {
