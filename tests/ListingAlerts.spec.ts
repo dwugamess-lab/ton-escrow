@@ -370,6 +370,17 @@ describe('listing alerts: the summaries', () => {
         expect(db.prepare('SELECT state FROM listings').all()).toEqual([{ state: 'no' }]);
     });
 
+    it('a busy stretch (more than one page of new listings) is read in full (whole-system review, 13 Dec 2026)', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        await server.alertsRun(env, t0);                  // first run: only marks where to start
+        const firstIndex = nextIndex;
+        for (let i = 0; i < 70; i++) await newListing({ seenAt: t0 + 10 });
+        nextIndex = firstIndex;                           // item addresses have room for a limited number of indexes
+        await server.alertsRun(env, t0 + 900);
+        expect((db.prepare('SELECT COUNT(*) AS n FROM listings').get() as any).n).toBe(70);
+        expect(reads.filter((r) => r === 'page').length).toBeGreaterThanOrEqual(1);
+    });
+
     it('one listing row it cannot handle is dropped, and the checks after it still run (whole-system review, 13 Dec 2026)', async () => {
         const t0 = Math.floor(Date.now() / 1000);
         await server.alertsRun(env, t0);

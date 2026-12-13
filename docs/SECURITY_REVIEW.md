@@ -14,6 +14,10 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 14 Dec 2026
+- **Eight-AI cross-check, more fixes.** On a busy day, new-listing alerts and the daily sales recap now read older
+  pages of registry activity instead of skipping the listings and trades in between.
+
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
   and Meta AI are reading all the code line by line, in parts, with Claude; it is not finished yet. Fixed so far from
@@ -524,6 +528,7 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-18 | Low | A report on a locked chat ran its signature checks before the 20-a-day limit and could read a very long stretch of the chat | Fixed: limit first, and at most 201 rows are read. (found by Perplexity, ChatGPT) |
 | W-19 | Low | New-listing alerts accepted item kinds like "toString" and then silently sent nothing | Fixed: only the four real kinds are accepted. Test: `tests/ListingAlerts.spec.ts` (found by Perplexity) |
 | W-20 | Low | New-listing alerts: one listing row the checker could not handle stopped every later check in each run, so alerts could stall | Fixed: that one listing is dropped and the rest continue. Test: `tests/ListingAlerts.spec.ts` (found by Gemini, Perplexity) |
+| W-21 | Low | New-listing alerts and the sales recap read only the newest 50 registry transactions per run, so on a busy stretch the listings and trades in between were skipped for good | Fixed: up to 4 older pages are read in the same run. Test: `tests/ListingAlerts.spec.ts` (found by ChatGPT, Gemini, Perplexity, DeepSeek) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
