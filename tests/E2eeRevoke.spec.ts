@@ -3,6 +3,7 @@
 // toncenter v3 and tonapi v2 (not yet checked against the live services: part of item 66).
 import { Address, Cell } from '@ton/core';
 import { MAINNET_PROVIDERS } from '../app/src/e2ee/peer';
+import { fetchWithRetries, MAX_ATTEMPTS } from '../app/src/e2ee/retryFetch';
 import { MAX_PAGES, REVOKE_PREFIX, RevocationError, revokeComment, revokePayloadBoc, scanRevocations } from '../app/src/e2ee/revoke';
 
 const WALLET = Address.parseRaw('0:' + 'a1'.repeat(32)).toRawString();
@@ -96,5 +97,52 @@ describe('on-chain device removal (item 61)', () => {
         const txs: T[] = [];
         for (let i = 0; i < (MAX_PAGES + 1) * 100; i++) txs.push({ lt: 10 + i, utime: 2000, to: OTHER });
         await expect(scan(fakeChain(txs))).rejects.toThrow(/too many transactions/);
+    });
+
+    // Item 66 phone test (13 Dec): the seller phone showed "Can't check removed devices right now
+    // (toncenter 429)" because the check called toncenter with no key, no queue and no retry.
+    describe('busy providers (429) are retried, not treated as a safety stop', () => {
+        const deps = (fetchFn: (u: string) => Promise<Response>) => {
+            const sleeps: number[] = []; let slots = 0;
+            return { d: { fetch: fetchFn, slot: async () => { slots++; }, sleep: async (ms: number) => { sleeps.push(ms); } }, sleeps, slots: () => slots };
+        };
+        const busyFirst = (n: number, status = 429) => {
+            const f = fakeChain([{ lt: 5, utime: 2000, to: REVOKE, comment: revokeComment(K1) }]);
+            const left = new Map<string, number>();
+            return async (url: string) => {
+                const k = url.startsWith(v3) ? 'tc' : 'ta';
+                const used = left.get(k) ?? 0;
+                if (used < n) { left.set(k, used + 1); return new Response('slow down', { status }); }
+                return f.fetchFn(url);
+            };
+        };
+
+        it('a scan whose providers say "too busy" twice still finds the removal', async () => {
+            const { d, sleeps } = deps(busyFirst(2));
+            const r = await scanRevocations((u, i) => fetchWithRetries(d, u, i), MAINNET_PROVIDERS, WALLET, REVOKE.toString(), 1000);
+            expect([...r.keys()]).toEqual([K1]);
+            expect(sleeps.length).toBe(4); // 2 busy answers from each provider, each followed by a pause
+        });
+
+        it('a provider that stays busy still stops the chat visibly, after a few tries', async () => {
+            const { d, slots } = deps(busyFirst(99));
+            await expect(scanRevocations((u, i) => fetchWithRetries(d, u, i), MAINNET_PROVIDERS, WALLET, REVOKE.toString(), 1000))
+                .rejects.toThrow(/Can't check removed devices right now \((toncenter|tonapi) 429\)/);
+            expect(slots()).toBeLessThanOrEqual(2 * MAX_ATTEMPTS);
+        });
+
+        it('waits its turn before every request, and does not retry real errors (404) or good answers', async () => {
+            let n = 0;
+            const { d, sleeps, slots } = deps(async () => { n++; return new Response('no', { status: 404 }); });
+            expect((await fetchWithRetries(d, 'https://toncenter.com/x')).status).toBe(404);
+            expect([n, slots(), sleeps.length]).toEqual([1, 1, 0]);
+        });
+
+        it('retries a dropped connection, then gives up with the error', async () => {
+            let n = 0;
+            const { d } = deps(async () => { n++; throw new Error('offline'); });
+            await expect(fetchWithRetries(d, 'https://tonapi.io/x')).rejects.toThrow('offline');
+            expect(n).toBe(MAX_ATTEMPTS);
+        });
     });
 });
