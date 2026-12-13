@@ -53,6 +53,8 @@ const deviceName = () => {
 
 /** How long a message must stay missing before the warning shows (item 66 test 10). */
 export const MISSING_AFTER_MS = 15_000;
+/** A safety stop checks again by itself after this long (item 66 chain-down check). */
+export const STOPPED_RETRY_MS = 30_000;
 
 export function useLocked(api: () => ChatClient, chat: ChatDetail | null, walletProof: (payload: string) => Promise<WalletProof>,
     sendTx?: (to: string, gram: string, payloadBoc: string) => Promise<void>) {
@@ -311,6 +313,14 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     }, [chat?.me, walletProof, sendTx]);
 
     const reload = useCallback(() => start(false).catch((e) => setState({ phase: 'stopped', text: stopText(e) })), [start]);
+    // Item 66 chain-down check: a safety stop (chain services busy or down) used to stay until the
+    // person left and reopened the chat. Now it checks again by itself every 30 s and has a button.
+    // Retrying runs every check again from the start, so it never skips one.
+    useEffect(() => {
+        if (state.phase !== 'stopped') return;
+        const t = setTimeout(reload, STOPPED_RETRY_MS);
+        return () => clearTimeout(t);
+    }, [state, reload]);
     return { state, active, send, show, reportItems, listMyDevices, removeWithWallet, setup, restoreWithCode, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, reload, device: () => dev.current, me: chat?.me ?? '' };
 }
 
@@ -379,7 +389,7 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
             {v.waiting.map((t, i) => <div key={'w' + i} className="bubble me waitingb"><span className="btext">{t}</span><span className="btime">Waiting for {other} to turn on locked chat</span></div>)}
             {s.phase === 'loading' && <div className="sysline">Checking locked chat on this device…</div>}
             {s.phase === 'unsupported' && <div className="lockcard small">{s.text}</div>}
-            {s.phase === 'stopped' && <div className="stopcard small" role="alert"><b>Locked chat stopped for safety.</b><div>{s.text}</div></div>}
+            {s.phase === 'stopped' && <div className="stopcard small" role="alert"><b>Locked chat stopped for safety.</b><div>{s.text}</div><div className="muted2">It checks again by itself every 30 seconds.</div><div><button className="ghost sm" onClick={v.reload}>Try again now</button></div></div>}
             {s.phase === 'pending' && (
                 <div className="lockcard small">
                     <b>This device is waiting for safety.</b>
