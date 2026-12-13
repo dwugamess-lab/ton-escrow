@@ -675,12 +675,14 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const bot = env.BOT_USERNAME || 'TwinsealBot';
         const cq = u?.callback_query;
         if (cq && typeof cq.id === 'string' && Number.isSafeInteger(cq.from?.id)) {
-            if (!(await allow(env, `bot:${cq.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
+            // Stopping always works, even over the reply limit: only the reply is skipped (whole-system review, 13 Dec 2026).
+            const replyOk = await allow(env, `bot:${cq.from.id}`, LIMITS.bot.n, LIMITS.bot.per);
+            if (cq.data === STOP_DATA) await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(cq.from.id).run();
+            if (cq.data === RECAP_STOP) await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(cq.from.id).run();
+            if (!replyOk) return ok();
             if (cq.data === STOP_DATA) {
-                await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(cq.from.id).run();
                 await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id, show_alert: true, text: 'New-listing alerts are off. You can turn them on again in the app: Market → Alerts.' });
             } else if (cq.data === RECAP_STOP) {
-                await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(cq.from.id).run();
                 await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id, show_alert: true, text: 'The daily sales recap is off. You can turn it on again in the app: Market → Alerts.' });
             } else {
                 await tgCall(env, 'answerCallbackQuery', { callback_query_id: cq.id });
@@ -690,7 +692,21 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         const msg = u?.message;
         if (msg?.chat?.type !== 'private' || !Number.isSafeInteger(msg.from?.id) || msg.chat.id !== msg.from.id || typeof msg.text !== 'string') return ok();
         const cmd = /^\/(start|stop|visits)(?:@\w+)?(?:\s|$)/i.exec(msg.text.trim())?.[1]?.toLowerCase();
-        if (!cmd || !(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
+        if (!cmd) return ok();
+        if (cmd === 'stop') {
+            // As above: /stop always stops; only the reply counts against the limit.
+            const a = await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(msg.from.id).run();
+            const r = await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(msg.from.id).run();
+            if (!(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
+            await tgCall(env, 'sendMessage', {
+                chat_id: msg.from.id,
+                text: a.meta.changes || r.meta.changes
+                    ? 'New-listing alerts and the daily sales recap are off. You can turn them on again in the app: Market → Alerts. (Messages from people you chat with still arrive.)'
+                    : 'You have no new-listing alerts or daily recap on.',
+            });
+            return ok();
+        }
+        if (!(await allow(env, `bot:${msg.from.id}`, LIMITS.bot.n, LIMITS.bot.per))) return ok();
         if (cmd === 'visits') {
             // Private website visitor count (item 50): only the owner (secret REPORTS_TO) gets numbers.
             const owner = ownerId(env.REPORTS_TO);
@@ -700,13 +716,6 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                     ? `Website visit numbers go only to the Twinseal owner. Owner: save ${msg.from.id} (your Telegram user ID) as the secret REPORTS_TO on the twinseal-chat worker in Cloudflare, then send /visits again.`
                     : 'This command is only for the Twinseal team.';
             await tgCall(env, 'sendMessage', { chat_id: msg.from.id, text, disable_web_page_preview: true });
-        } else if (cmd === 'stop') {
-            const a = await env.DB.prepare('DELETE FROM listing_alerts WHERE tg_id = ?').bind(msg.from.id).run();
-            const r = await env.DB.prepare('DELETE FROM sales_recap WHERE tg_id = ?').bind(msg.from.id).run();
-            await tgCall(env, 'sendMessage', {
-                chat_id: msg.from.id,
-                text: a.meta.changes || r.meta.changes ? 'All Twinseal alerts are off. You can turn them on again in the app: Market → Alerts.' : 'You have no Twinseal alerts on.',
-            });
         } else {
             await tgCall(env, 'sendMessage', {
                 chat_id: msg.from.id, disable_web_page_preview: true,

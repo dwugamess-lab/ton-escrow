@@ -422,7 +422,21 @@ describe('listing alerts: the bot webhook', () => {
         expect(db.prepare('SELECT tg_id FROM listing_alerts').all()).toEqual([{ tg_id: 802 }]);
         expect(await tgUpdate({ message: { chat: { id: 802, type: 'private' }, from: { id: 802 }, text: '/stop' } })).toBe(200);
         expect(db.prepare('SELECT COUNT(*) AS n FROM listing_alerts').get()).toEqual({ n: 0 });
-        expect(sendsTo(802)[0].body.text).toMatch(/alerts are off/);
+        expect(sendsTo(802)[0].body.text).toMatch(/alerts and the daily sales recap are off/);
+        expect(sendsTo(802)[0].body.text).toMatch(/Messages from people you chat with still arrive/);
+    });
+
+    it('stopping works even over the reply limit (whole-system review, 13 Dec 2026)', async () => {
+        await on(806);
+        tgCalls.length = 0;
+        for (let i = 0; i < 12; i++) await tgUpdate({ message: { chat: { id: 806, type: 'private' }, from: { id: 806 }, text: '/start' } });
+        expect(sendsTo(806)).toHaveLength(10);                      // limit used up
+        expect(await tgUpdate({ message: { chat: { id: 806, type: 'private' }, from: { id: 806 }, text: '/stop' } })).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM listing_alerts WHERE tg_id = 806').get()).toEqual({ n: 0 });
+        expect(sendsTo(806)).toHaveLength(10);                      // no extra reply, but stopped
+        await on(806);
+        expect(await tgUpdate({ callback_query: { id: 'cb9', from: { id: 806 }, data: STOP_DATA } })).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM listing_alerts WHERE tg_id = 806').get()).toEqual({ n: 0 });
     });
 
     it('answers /start with a welcome, ignores groups and other text, and limits replies', async () => {
