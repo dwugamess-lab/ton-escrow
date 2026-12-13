@@ -464,6 +464,8 @@ function Main() {
     const { request: send, sheet, status, clearStatus } = useSend(me, () => { setTimeout(reload, 3000); setTimeout(reload, 12000); });
     const nfts = useMemo(() => items.map((i) => i.st.s.cfg.nft).concat(linked ? [linked.st.s.cfg.nft] : []), [items, linked]);
     const names = useNames(nfts);
+    // Keep the names and gift pictures with the snapshot too, so the next open shows them at once.
+    useEffect(() => { if (ready && names.size) saveSnapshot(); }, [ready, names]);
     const sales = useMemo(() => items.filter((i) => i.st.kind === 'sale' && i.st.s.active && !i.st.s.closed), [items]);
     const checks = useChecks(ready ? sales : []); // no checks (so no Buy) on the last visit's copy
     const rec = useRecord(items);
