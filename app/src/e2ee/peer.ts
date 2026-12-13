@@ -145,7 +145,12 @@ export type PeerEnv = {
     keyCache?: Map<string, string>; // wallet → key, for this session
     /** Revocation address (item 61): when set, devices removed on-chain are read from the blockchain too. */
     revokeAddress?: string;
+    /** Recent on-chain removal scans (wallet → result), so opening and sending don't re-read the chain each time. */
+    revocationCache?: Map<string, { at: number; since: number; removed: Map<string, number> }>;
 };
+
+/** How long one on-chain removal scan is reused (ms). A removal takes about this long to settle on-chain anyway. */
+export const REVOCATION_CACHE_MS = 60_000;
 
 /** Checks one wallet approval of one entry. */
 export async function checkWalletApproval(env: PeerEnv, wallet: string, se: StoredEntry): Promise<boolean> {

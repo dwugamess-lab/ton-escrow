@@ -19,7 +19,7 @@ import { AccountKey, Network, OpenedMessage, e2eeReady, fromB64, openMessage, pa
 import { ackSignedBytes } from './envelope';
 import { CryptoFns, LogState, StoredEntry, b64url, canonical, fromB64url, parseEntry } from './keylog';
 import { messageFlags } from './flags';
-import { CheckResult, Notice, PeerCheckError, PeerEnv, Pin, checkPeerLog } from './peer';
+import { CheckResult, Notice, PeerCheckError, PeerEnv, Pin, REVOCATION_CACHE_MS, checkPeerLog } from './peer';
 import type { DeviceHandle } from './keystore';
 import { scanRevocations } from './revoke';
 import type { RootChecker } from './rootcheck';
@@ -111,8 +111,15 @@ export class LockedChat {
         let revoked: Map<string, number> | undefined;
         if (this.o.peerEnv.revokeAddress) {
             const since = Math.max(0, (reply.entries[0]?.at ?? 0) - 86400);
+            const cache = this.o.peerEnv.revocationCache;
+            const hit = cache?.get(this.o.peer);
+            const nowMs = this.now() * 1000;
             try {
-                revoked = await scanRevocations(this.o.peerEnv.fetch, this.o.peerEnv.providers, this.o.peer, this.o.peerEnv.revokeAddress, since);
+                if (hit && hit.since <= since && nowMs - hit.at < REVOCATION_CACHE_MS && nowMs >= hit.at) revoked = hit.removed;
+                else {
+                    revoked = await scanRevocations(this.o.peerEnv.fetch, this.o.peerEnv.providers, this.o.peer, this.o.peerEnv.revokeAddress, since);
+                    cache?.set(this.o.peer, { at: nowMs, since, removed: revoked });
+                }
             } catch (e) {
                 throw new PeerCheckError(e instanceof Error ? e.message : "Can't check removed devices right now.", 'unavailable');
             }
@@ -264,8 +271,13 @@ export class LockedChat {
             this.addToGraph(hash, h.seen.map(b64url));
             out.messages.push({ seq: row.seq, mine: fromMe, text: opened.text, at: row.at, hash, device, ...messageFlags(opened.text), flags });
         }
-        out.missing = [...this.referenced].filter((x) => !this.known.has(x));
+        out.missing = this.missingNow();
         return out;
+    }
+
+    /** Messages that later messages point to but that never reached this device. */
+    missingNow(): string[] {
+        return [...this.referenced].filter((x) => !this.known.has(x));
     }
 
     /**

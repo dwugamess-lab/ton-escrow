@@ -51,6 +51,9 @@ const deviceName = () => {
     return 'This device';
 };
 
+/** How long a message must stay missing before the warning shows (item 66 test 10). */
+export const MISSING_AFTER_MS = 15_000;
+
 export function useLocked(api: () => ChatClient, chat: ChatDetail | null, walletProof: (payload: string) => Promise<WalletProof>,
     sendTx?: (to: string, gram: string, payloadBoc: string) => Promise<void>) {
     const serverOn = E2EE_ON && !!chat && chat.lockedChat !== undefined && !!chat.me && !!chat.otherRaw;
@@ -187,34 +190,64 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         try { await api().keyFinish(); await start(false); } catch (e) { setState({ phase: 'stopped', text: chatErrorText(e) }); }
     }, [start]);
 
-    // Open new locked rows whenever the chat refreshes.
+    // Open new locked rows whenever the chat refreshes. Runs ONE AT A TIME, in order (item 66 test 10:
+    // a slow run was cancelled by the next refresh and two runs overlapped, which could open a message
+    // twice and show a false "missing" warning).
+    const chatRef = useRef(chat);
+    chatRef.current = chat;
+    const queue = useRef<Promise<void>>(Promise.resolve());
+    // Hashes the other side says they saw that we don't have yet, with when we first noticed. A message
+    // can be on its way for a moment (it is still being opened, or arrives on the next refresh), so the
+    // warning shows only when one stays missing for MISSING_AFTER_MS. A held-back message stays missing.
+    const missingSince = useRef(new Map<string, number>());
+    const updateMissing = useCallback((hashes: string[]) => {
+        const now = Date.now();
+        const m = missingSince.current;
+        for (const h of [...m.keys()]) if (!hashes.includes(h)) m.delete(h);
+        for (const h of hashes) if (!m.has(h)) m.set(h, now);
+        setMissing([...m.values()].filter((t) => now - t >= MISSING_AFTER_MS).length);
+    }, []);
+    const checkMissing = useCallback(async (s: LockedChat, graphMissing: string[]) => {
+        const { C } = await import('../e2ee/client');
+        const acks = await s.checkAcks(chatRef.current?.acks ?? [], C);
+        updateMissing([...new Set([...graphMissing, ...acks.missing])]);
+    }, [updateMissing]);
+
     useEffect(() => {
         const s = session.current;
         if (state.phase !== 'ready' || !s || !chat) return;
-        const rows = chat.messages.filter((m) => m.locked && m.envelope && !done.current.has(m.seq));
-        if (!rows.length && !(chat.acks?.length) && !waiting.length) return;
-        let cancelled = false;
-        (async () => {
-            const r = await s.receive(rows.map((m) => ({ id: m.id, seq: m.seq, mine: m.mine, envelope: m.envelope!, at: m.at })));
-            if (cancelled) return;
+        queue.current = queue.current.then(async () => {
+            const c = chatRef.current;
+            if (!c || session.current !== s) return;
+            const rows = c.messages.filter((m) => m.locked && m.envelope && !done.current.has(m.seq));
+            if (!rows.length && !(c.acks?.length) && !waiting.length) return;
             for (const m of rows) done.current.add(m.seq);
-            const { C } = await import('../e2ee/client');
-            const acks = await s.checkAcks(chat.acks ?? [], C);
+            const r = await s.receive(rows.map((m) => ({ id: m.id, seq: m.seq, mine: m.mine, envelope: m.envelope!, at: m.at })));
             setOpened((old) => {
                 const n = new Map(old);
                 for (const m of r.messages) n.set(m.seq, { id: String(m.seq), seq: m.seq, mine: m.mine, text: m.text, at: m.at, hasLink: m.hasLink, hasAddress: m.hasAddress, locked: true, lockedFlags: m.flags });
                 for (const p of r.problems) n.set(p.seq, { id: String(p.seq), seq: p.seq, mine: false, text: '', at: 0, hasLink: false, locked: true, problem: problemText(p.reason) });
                 return n;
             });
-            setMissing(new Set([...r.missing, ...acks.missing]).size);
-            if (s.notices.length) setNotices((n) => [...n, ...s.notices.splice(0).map((x) => noticeLine(x, chat.role))]);
+            await checkMissing(s, r.missing);
+            if (s.notices.length) setNotices((n) => [...n, ...s.notices.splice(0).map((x) => noticeLine(x, c.role))]);
             const newest = rows.filter((m) => !m.mine).reduce((a, m) => Math.max(a, m.seq), 0);
             if (newest > lastAckFor.current) { lastAckFor.current = newest; s.sendAck().catch(() => { /* next time */ }); }
             // The other person may have set up keys since we wrote: send what was waiting, unchanged.
             if ((await s.waiting()).length) { await s.flushWaiting().catch(() => 0); setWaiting(await s.waiting()); }
-        })().catch((e) => setState({ phase: 'stopped', text: stopText(e) }));
-        return () => { cancelled = true; };
+        }).catch((e) => setState({ phase: 'stopped', text: stopText(e) }));
     }, [state.phase, chat?.messages.length, chat?.acks?.length, waiting.length]);
+
+    // Look again every 10 s, so a "missing" warning appears (or goes away) even when nothing new arrives.
+    useEffect(() => {
+        if (state.phase !== 'ready') return;
+        const t = setInterval(() => {
+            const s = session.current;
+            if (!s) return;
+            queue.current = queue.current.then(() => checkMissing(s, s.missingNow())).catch(() => { /* next time */ });
+        }, 10_000);
+        return () => clearInterval(t);
+    }, [state.phase, checkMissing]);
 
     /** Send through the lock. Returns the message to show, or null when it waits for the other person's keys. */
     const send = useCallback(async (text: string): Promise<ChatMessage | null> => {

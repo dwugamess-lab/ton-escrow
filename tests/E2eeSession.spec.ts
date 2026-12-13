@@ -158,11 +158,11 @@ class Person {
             wait: async (chatId) => { await call(this.tg, 'POST', `/api/chats/${chatId}/wait`, {}); },
         };
     }
-    async session(chatId: string, peer: Person, dev: DeviceKeys, store = memStore()) {
+    async session(chatId: string, peer: Person, dev: DeviceKeys, store = memStore(), extra: { env?: Partial<PeerEnv>; now?: () => number } = {}) {
         const log = await this.log();
         const handle = softDevice(dev, sodium);
-        const peerEnv: PeerEnv = { crypto: C, domain: DOMAIN, fetch: rpcFetch as any, providers: MAINNET_PROVIDERS, keyCache: new Map() };
-        return new LockedChat({
+        const peerEnv: PeerEnv = { crypto: C, domain: DOMAIN, fetch: rpcFetch as any, providers: MAINNET_PROVIDERS, keyCache: new Map(), ...extra.env };
+        return new LockedChat({ now: extra.now,
             net: 'mainnet', chatId, me: this.w.raw, peer: peer.w.raw, device: handle,
             myLog: () => this.state(), accountKeys: await accountKeysFor(log.entries, handle),
             reloadAccountKeys: async () => accountKeysFor((await this.log()).entries, handle),
@@ -411,6 +411,88 @@ describe('more devices: join requests and older messages (item 61)', () => {
         const rB1 = await sB1.receive(fresh(await bob.rows(chatId), seenB1));
         expect(rB1.missing).toEqual([]);
         expect((await sB1.checkAcks(await acks(bob), C)).missing).toEqual([]);
+    });
+
+    it('item 66 test 10: PC removed, then joins again and writes; the seller phone that stayed open sees nothing missing', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const acks = async (p: Person) => (await call(p.tg, 'GET', `/api/chats/${chatId}`)).data.acks ?? [];
+        const fresh = (rows: ServerLockedRow[], seen: Set<number>) => rows.filter((r) => !seen.has(r.seq) && (seen.add(r.seq), true));
+        const seenA = new Set<number>(), seenB1 = new Set<number>();
+        const sA = await alice.session(chatId, bob, a1);
+        const sB1 = await bob.session(chatId, alice, b1);
+        // like the app: open new rows, check acks, ack when something new came from the other side
+        const tick = async (s: LockedChat, p: Person, seen: Set<number>) => {
+            const r = await s.receive(fresh(await p.rows(chatId), seen));
+            const a = await s.checkAcks(await acks(p), C);
+            if (r.messages.some((m) => !m.mine)) await s.sendAck();
+            return { problems: r.problems, missing: [...new Set([...r.missing, ...a.missing])], texts: r.messages.map((m) => m.text) };
+        };
+        await sB1.send('Test 1'); await tick(sA, alice, seenA);
+        await sA.send('Test 2'); await tick(sB1, bob, seenB1);
+        // PC joins (approved by the phone) and writes Test 3
+        const b2 = await bob.addDevice('B PC', { history: true });
+        const sB2 = await bob.session(chatId, alice, b2);
+        await sB2.receive(await bob.rows(chatId));
+        await sB2.send('Test 3');
+        expect((await tick(sA, alice, seenA)).missing).toEqual([]);
+        expect((await tick(sB1, bob, seenB1)).missing).toEqual([]);
+        // the phone removes the PC, new chat key without it
+        const l = await bob.log();
+        const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(b2.signPk) });
+        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'device', device: pk(b1.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(rm), b1.signSk)) } })).status).toBe(200);
+        bob.devices = bob.devices.filter((d) => d !== b2);
+        await bob.rotate({ history: true });
+        // the phones keep talking (test 9)
+        await sB1.send('Test 4');
+        let ra = await tick(sA, alice, seenA);
+        expect(ra.problems).toEqual([]);
+        await sA.send('Test 5');
+        expect(await tick(sB1, bob, seenB1)).toMatchObject({ problems: [], missing: [] });
+        // the PC joins again as a new device and writes Test 6 (test 10)
+        const b3 = await bob.addDevice('B PC again', { history: true });
+        const sB3 = await bob.session(chatId, alice, b3);
+        const r3 = await sB3.receive(await bob.rows(chatId));
+        expect(r3.problems).toEqual([]);
+        await sB3.sendAck();
+        await sB3.send('Test 6');
+        ra = await tick(sA, alice, seenA);
+        expect(ra).toMatchObject({ problems: [], missing: [] });
+        expect(ra.texts).toContain('Test 6');
+        // the seller phone, open the whole time
+        const rb = await tick(sB1, bob, seenB1);
+        expect(rb.problems).toEqual([]);
+        expect(rb.texts).toContain('Test 6');
+        expect(rb.missing).toEqual([]);
+    });
+
+    it('item 66 test 10 speed: the on-chain removal list is read once a minute, not on every open and send', async () => {
+        const a1 = await alice.addDevice('A phone');
+        await bob.addDevice('B phone');
+        let scans = 0;
+        const REVOKE = Address.parseRaw('0:' + 'ee'.repeat(32)).toString();
+        const fetchFn = async (url: string, init?: RequestInit) => {
+            if (url.includes('/transactions')) {
+                scans++;
+                return Response.json({ transactions: [] });
+            }
+            return rpcFetch(url, init);
+        };
+        let t = now();
+        const cache = new Map();
+        const s = await alice.session(chatId, bob, a1, memStore(), { env: { fetch: fetchFn as any, revokeAddress: REVOKE, revocationCache: cache }, now: () => t });
+        await s.send('one');
+        await s.send('two');
+        await s.checkPeer();
+        expect(scans).toBe(2); // one scan = one toncenter + one tonapi read
+        // another chat screen opened within the minute uses the same result
+        const s2 = await alice.session(chatId, bob, a1, memStore(), { env: { fetch: fetchFn as any, revokeAddress: REVOKE, revocationCache: cache }, now: () => t });
+        await s2.checkPeer();
+        expect(scans).toBe(2);
+        // after a minute it reads the chain again
+        t += 61;
+        await s.send('three');
+        expect(scans).toBe(4);
     });
 
     it('join requests: junk is refused and at most 3 wait at once', async () => {
