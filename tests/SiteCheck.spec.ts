@@ -288,6 +288,9 @@ describe('/check only calls a domain official when the TON DNS collection confir
         for (const opts of [undefined, { idx: true }, { crc32: true }, { idx: true, crc32: true }]) expect(bocAddress(bocOf(ITEM, opts))).toBe(ITEM);
         expect(bocAddress(bocOf('-1:' + 'ab'.repeat(32)))).toBeNull();          // masterchain: never
         expect(bocAddress('not base64 at all')).toBeNull();
+        // The real toncenter v3 answer (13 Dec 2026) for get_nft_address_by_index of foundation.ton: type 'cell', with crc32.
+        expect(bocAddress('te6cckEBAQEAJAAAQ4APG/yoUz+vZ3bBjvOr4F50bhkgWHHRv+5JgVD0A/7IdHDv33XM'))
+            .toBe('0:78DFE54299FD7B3BB60C779D5F02F3A370C902C38E8DFF724C0A87A01FF643A3');
         expect(bocAddress(beginCell().storeUint(5, 8).endCell().toBoc().toString('base64'))).toBeNull();
     });
 
