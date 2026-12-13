@@ -495,6 +495,26 @@ describe('more devices: join requests and older messages (item 61)', () => {
         expect(scans).toBe(4);
     });
 
+    it('item 66 chain-down check: with the chain services down nothing is sent, and after they come back the chat works again', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        let down = true;
+        const fetchFn = async (url: string, init?: RequestInit) => down ? new Response('down', { status: 503 }) : rpcFetch(url, init);
+        const before = (await bob.rows(chatId)).length;
+        const sA = await alice.session(chatId, bob, a1, memStore(), { env: { fetch: fetchFn as any } });
+        // fails closed with a plain reason, and nothing unchecked reaches the server
+        await expect(sA.send('while down')).rejects.toThrow(/right now/);
+        expect((await bob.rows(chatId)).length).toBe(before);
+        // services back: the app's "Try again" opens a fresh session (as Locked.tsx reload does)
+        down = false;
+        const sA2 = await alice.session(chatId, bob, a1, memStore(), { env: { fetch: fetchFn as any } });
+        await sA2.send('after it came back');
+        const sB = await bob.session(chatId, alice, b1);
+        const r = await sB.receive(await bob.rows(chatId));
+        expect(r.messages.map((m) => m.text)).toContain('after it came back');
+        expect(r.messages.map((m) => m.text)).not.toContain('while down');
+    });
+
     it('join requests: junk is refused and at most 3 wait at once', async () => {
         const bad = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: 'x', boxPk: 'y', kind: 'phone', name: 'n' } });
         expect(bad.status).toBe(400);
