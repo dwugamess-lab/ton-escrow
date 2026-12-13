@@ -183,31 +183,48 @@ async function legacyChatsLeft(env: Env, t: number): Promise<number> {
  * account key (only for people who set up locked chat), and wipe the readable copy (ciphertext emptied,
  * iv = 'moved'; the hash chain fields stay so the tamper check still links). Atomic per chat.
  */
+/**
+ * Moves one chat's old messages into sealed sections. Returns false (and changes nothing) when any old
+ * message can't be decrypted: a wrong or missing MSG_KEY must never turn the history into
+ * "[could not be read]" and then wipe the only copy (whole-system review, 13 Dec 2026). Only the rows
+ * read here are wiped, so a message saved while this ran is never lost without a copy.
+ */
+async function convertChat(env: Env, id: string, t: number): Promise<boolean> {
+    const c = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(id).first<any>();
+    const rows = (await env.DB.prepare(`SELECT id, seq, from_wallet, ciphertext, iv, created_at FROM messages WHERE chat_id = ? AND ${PLAIN} ORDER BY seq`).bind(id).all<any>()).results;
+    if (!rows.length) return false;
+    const items: LegacyItem[] = [];
+    for (const m of rows) {
+        let text: string;
+        try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch {
+            console.log('legacy convert: a message could not be decrypted, chat left as it is', id);
+            return false;
+        }
+        items.push({ seq: m.seq, from: m.from_wallet, text, at: m.created_at });
+    }
+    const stmts = [];
+    for (const wallet of c ? [c.seller, c.buyer] : []) {
+        const { state } = await loadLog(env, wallet);
+        if (!state.account) continue; // never set up locked chat: their copy ends here (they had the notice)
+        const blob = await sealLegacy(crypto.subtle, fromB64url(state.account.pk), { v: 1, chat: id, items });
+        stmts.push(env.DB.prepare('INSERT OR REPLACE INTO legacy_sections (chat_id, wallet, account_pk, blob, created_at) VALUES (?, ?, ?, ?, ?)')
+            .bind(id, wallet, state.account.pk, b64url(blob), t));
+    }
+    const lastSeq = rows[rows.length - 1].seq;
+    stmts.push(env.DB.prepare(`UPDATE messages SET ciphertext = '', iv = 'moved' WHERE chat_id = ? AND seq <= ? AND ${PLAIN}`).bind(id, lastSeq));
+    await env.DB.batch(stmts);
+    return true;
+}
+
 export async function convertLegacy(env: Env, t: number, limit = 20): Promise<number> {
     const after = legacyAfter(env);
     if (!e2eeOn(env) || env.LEGACY_DONE === '1' || after === null || t < after) return 0;
     const { results } = await env.DB.prepare(`SELECT DISTINCT chat_id FROM messages WHERE ${PLAIN} LIMIT ?`).bind(limit).all<{ chat_id: string }>();
     let done = 0;
     for (const { chat_id: id } of results) {
-        const c = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(id).first<any>();
-        const rows = (await env.DB.prepare(`SELECT id, seq, from_wallet, ciphertext, iv, created_at FROM messages WHERE chat_id = ? AND ${PLAIN} ORDER BY seq`).bind(id).all<any>()).results;
-        const items: LegacyItem[] = [];
-        for (const m of rows) {
-            let text: string;
-            try { text = await decryptText(m.ciphertext, m.iv, env.MSG_KEY); } catch { text = '[could not be read]'; }
-            items.push({ seq: m.seq, from: m.from_wallet, text, at: m.created_at });
-        }
-        const stmts = [];
-        for (const wallet of c ? [c.seller, c.buyer] : []) {
-            const { state } = await loadLog(env, wallet);
-            if (!state.account) continue; // never set up locked chat: their copy ends here (they had the notice)
-            const blob = await sealLegacy(crypto.subtle, fromB64url(state.account.pk), { v: 1, chat: id, items });
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO legacy_sections (chat_id, wallet, account_pk, blob, created_at) VALUES (?, ?, ?, ?, ?)')
-                .bind(id, wallet, state.account.pk, b64url(blob), t));
-        }
-        stmts.push(env.DB.prepare(`UPDATE messages SET ciphertext = '', iv = 'moved' WHERE chat_id = ? AND ${PLAIN}`).bind(id));
-        await env.DB.batch(stmts);
-        done++;
+        // One chat that fails must not stop the others (whole-system review, 13 Dec 2026): it stays as it is
+        // (plain sending is already closed) and is tried again on the next run.
+        try { if (await convertChat(env, id, t)) done++; } catch (e: any) { console.log('legacy convert failed', id, String(e?.message || e).slice(0, 120)); }
     }
     return done;
 }
@@ -282,11 +299,31 @@ const json = (env: Env, req: Request, data: unknown, status = 200) =>
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...cors(env, req) },
     });
 
+async function readCapped(req: Request, max: number): Promise<string> {
+    if (!req.body) return '';
+    const reader = req.body.getReader();
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > max * 4) { await reader.cancel().catch(() => {}); throw new HttpError(413, 'Request is too large'); }
+        parts.push(value);
+    }
+    const all = new Uint8Array(size);
+    let at = 0;
+    for (const p of parts) { all.set(p, at); at += p.byteLength; }
+    const text = new TextDecoder().decode(all);
+    if (text.length > max) throw new HttpError(413, 'Request is too large');
+    return text;
+}
+
 async function body(req: Request, max = MAX_BODY): Promise<any> {
     // Refuse big bodies before reading them, when the size is announced.
     if (Number(req.headers.get('Content-Length') || 0) > max) throw new HttpError(413, 'Request is too large');
-    const text = await req.text();
-    if (text.length > max) throw new HttpError(413, 'Request is too large');
+    // A body sent without a size (chunked) is read only up to the limit, never whole (whole-system review, 13 Dec 2026).
+    const text = await readCapped(req, max);
     try { return JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'Bad request'); }
 }
 

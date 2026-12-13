@@ -730,6 +730,23 @@ describe('old messages from before end-to-end encryption (item 64)', () => {
         expect((await call(alice.tg, 'GET', '/api/chats')).data.chats[0].preview).toBe('Older message');
     });
 
+    it('a message the server cannot decrypt is never wiped: the chat is left as it is (whole-system review, 13 Dec 2026)', async () => {
+        await plainChat();
+        await alice.addDevice('A phone');
+        env.LEGACY_CONVERT_AFTER = String(now() - 1);
+        const good = env.MSG_KEY;
+        env.MSG_KEY = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString('base64'); // wrong key
+        expect(await convertLegacy(env, now())).toBe(0);
+        let rows = db.prepare('SELECT iv, ciphertext FROM messages').all() as any[];
+        expect(rows.length).toBe(3);
+        expect(rows.every((r) => r.iv !== 'moved' && r.ciphertext !== '')).toBe(true); // nothing lost
+        expect(db.prepare('SELECT COUNT(*) AS n FROM legacy_sections').get()).toEqual({ n: 0 });
+        env.MSG_KEY = good;                     // key fixed: the next run converts it
+        expect(await convertLegacy(env, now())).toBe(1);
+        rows = db.prepare('SELECT iv, ciphertext FROM messages').all() as any[];
+        expect(rows.every((r) => r.iv === 'moved' && r.ciphertext === '')).toBe(true);
+    });
+
     it('once MSG_KEY is gone (LEGACY_DONE), the server never decrypts anything', async () => {
         await plainChat();
         env.LEGACY_DONE = '1';
