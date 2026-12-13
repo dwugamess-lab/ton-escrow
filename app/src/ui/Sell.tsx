@@ -225,7 +225,6 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
     }, [initialItem?.toString(), me]);
     const [hours, setHours] = useState('24');
     const [err, setErr] = useState('');
-    const [startedAt, setStartedAt] = useState(0);
     const origin = useGiftOrigin(picked?.address);
     const [originAck, setOriginAck] = useState(false);
     useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
