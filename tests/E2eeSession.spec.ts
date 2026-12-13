@@ -318,6 +318,20 @@ describe('locked messages: what the server cannot get away with (item 60)', () =
         expect(r2.problems[0].reason).toMatch(/replayed/);
     });
 
+    it('the same locked message sent twice at the same moment is stored once (whole-system review, 13 Dec 2026)', async () => {
+        const { sA } = await ready();
+        await sA.send('first');
+        await sA.send('race me');
+        const env2 = (await bob.rows(chatId))[1].envelope;
+        // Make the second one "not yet stored" again, then post it twice in parallel.
+        db.prepare('DELETE FROM messages WHERE chat_id = ? AND seq = 2').run(chatId);
+        db.prepare('UPDATE locked_counters SET counter = counter - 1 WHERE chat_id = ?').run(chatId);
+        const both = await Promise.all([1, 2].map(() => call(alice.tg, 'POST', `/api/chats/${chatId}/messages`, { envelope: env2 })));
+        expect(both.map((r) => r.status).sort()).toEqual([200, 400]);
+        expect(both.find((r) => r.status === 400)!.data.code).toBe('locked-replay');
+        expect((db.prepare('SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?').get(chatId) as any).n).toBe(2);
+    });
+
     it('server refuses: the same envelope twice, plain text in a locked chat, wrong chat, stale keys, junk', async () => {
         const { a1, sA, sB } = await ready();
         await sA.send('hello');

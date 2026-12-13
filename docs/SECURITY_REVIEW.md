@@ -15,11 +15,13 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 13 Dec 2026
-- **Whole-system review, AI cross-check (parts 1-5).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral and
+- **Whole-system review, AI cross-check (parts 1-6).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral and
   Meta AI read the contracts and the first part of the chat server line by line. Two chat-server fixes came out of
   it: the one-time move of old (pre-locked-chat) messages now never wipes a message it could not read, and only wipes
   the messages it actually copied; a request sent in pieces without a size is read only up to the size limit; and the
-  bot's /stop and "Stop alerts" always switch alerts off, even for someone who has hit the bot's reply limit.
+  bot's /stop and "Stop alerts" always switch alerts off, even for someone who has hit the bot's reply limit; locked
+  chat's "no plain message after a locked one" and "each locked message only once" rules now hold even for two
+  messages sent at the same moment; and a report is checked against the daily report limit before any other work.
 - **Whole-system review, part 1.** Everything that changed since the chat review (gifts, .ton domains, alerts,
   the .ton check, the visitor count, the faster market, locked chat's links to the rest) was read again by Claude,
   together with the contracts, the helper bot and the GitHub jobs. Three things were fixed, each with a test;
@@ -518,6 +520,8 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-14 | Medium | Old-message move (switch-on day of locked chat): a message the server could not decrypt became "[could not be read]" and the original was then wiped; a message saved while the move ran could be wiped without a copy; one failing chat stopped the rest | Fixed: a chat with any unreadable message is left untouched, only the rows copied are wiped, each chat is tried on its own. Test: `tests/E2eeSession.spec.ts` (found by ChatGPT, DeepSeek, Perplexity, Gemini) |
 | W-15 | Low | Chat server read a request body sent without a size in full before checking the 16 KB limit | Fixed: reading stops at the limit. Test: `tests/ChatServer.spec.ts` (found by ChatGPT, Gemini, DeepSeek, Perplexity) |
 | W-16 | Low | Bot /stop and the Stop alerts button did nothing once a person hit the bot's hourly reply limit; /stop said "All Twinseal alerts are off" though chat message alerts continue | Fixed: stopping always happens, only the reply is limited; clearer wording. Test: `tests/ListingAlerts.spec.ts` (found by ChatGPT, Perplexity, DeepSeek) |
+| W-17 | Medium | Locked chat (only on for test accounts): the "locked" mark and the per-device message counter were saved in a second step after the message, so two requests at the same moment could store a plain message after the first locked one, or the same locked message twice | Fixed: both rules are part of the same database statement as the message itself. Test: `tests/E2eeSession.spec.ts` (found by ChatGPT, Gemini, Perplexity) |
+| W-18 | Low | A report on a locked chat ran its signature checks before the 20-a-day limit and could read a very long stretch of the chat | Fixed: limit first, and at most 201 rows are read. (found by Perplexity, ChatGPT) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 

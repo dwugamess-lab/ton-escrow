@@ -1172,30 +1172,40 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                         `INSERT INTO messages (id, chat_id, seq, from_wallet, ciphertext, iv, body_hash, prev_hash, hash, created_at)
                          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
                          WHERE (SELECT COUNT(*) FROM messages WHERE from_wallet = ?4 AND created_at > ?10 - 60) < ?11
-                           AND (SELECT COUNT(*) FROM messages WHERE from_wallet = ?4 AND created_at > ?10 - ${DAY}) < ?12`,
-                    ).bind(msgId, id, seq, w, ciphertext, iv, bodyHash, prevHash, hash, t, perMinute, perDay),
+                           AND (SELECT COUNT(*) FROM messages WHERE from_wallet = ?4 AND created_at > ?10 - ${DAY}) < ?12
+                           -- In the same statement (whole-system review, 13 Dec 2026): no plain message after a locked one,
+                           -- and a locked message's counter must be new, even when two requests race.
+                           AND (?13 = 1 OR NOT EXISTS (SELECT 1 FROM locked_chats WHERE chat_id = ?2))
+                           AND (?13 = 0 OR NOT EXISTS (SELECT 1 FROM locked_counters WHERE chat_id = ?2 AND device = ?14 AND counter >= ?15))`,
+                    ).bind(msgId, id, seq, w, ciphertext, iv, bodyHash, prevHash, hash, t, perMinute, perDay,
+                        lockedInfo ? 1 : 0, lockedInfo?.device ?? '', lockedInfo?.counter ?? 0),
                     env.DB.prepare('UPDATE chats SET last_at = ?1 WHERE id = ?2 AND EXISTS (SELECT 1 FROM messages WHERE id = ?3)').bind(t, id, msgId),
                     env.DB.prepare(
                         `INSERT INTO reads (chat_id, wallet, last_seq) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?4)
                          ON CONFLICT(chat_id, wallet) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)`,
                     ).bind(id, w, seq, msgId),
+                    ...(lockedInfo ? [
+                        env.DB.prepare('INSERT INTO locked_chats (chat_id, since) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?3) ON CONFLICT(chat_id) DO NOTHING').bind(id, t, msgId),
+                        env.DB.prepare(`INSERT INTO locked_counters (chat_id, device, counter) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?4)
+                            ON CONFLICT(chat_id, device) DO UPDATE SET counter = MAX(counter, excluded.counter)`).bind(id, lockedInfo.device, lockedInfo.counter, msgId),
+                    ] : []),
                 ]);
             } catch (e: any) {
                 if (!String(e?.message).includes('UNIQUE')) throw e; // someone else took this place in the chat; retry
                 continue;
             }
             if (!(await env.DB.prepare('SELECT 1 AS x FROM messages WHERE id = ?').bind(msgId).first())) {
+                // Not saved: a parallel request locked the chat, sent this same locked message, or used up the limit.
+                if (!lockedInfo && (await env.DB.prepare('SELECT 1 AS x FROM locked_chats WHERE chat_id = ?').bind(id).first())) {
+                    throw new HttpError(400, 'This chat is locked. Update Twinseal to keep writing.', 'locked-only');
+                }
+                if (lockedInfo && (await env.DB.prepare('SELECT 1 AS x FROM locked_counters WHERE chat_id = ? AND device = ? AND counter >= ?').bind(id, lockedInfo.device, lockedInfo.counter).first())) {
+                    throw new HttpError(400, 'This locked message was already sent (or is out of order)', 'locked-replay');
+                }
                 await limited(); // a parallel request used up the limit
                 throw new HttpError(429, 'Slow down a little, then try again');
             }
-            if (lockedInfo) {
-                await env.DB.batch([
-                    env.DB.prepare('INSERT INTO locked_chats (chat_id, since) VALUES (?, ?) ON CONFLICT(chat_id) DO NOTHING').bind(id, t),
-                    env.DB.prepare(`INSERT INTO locked_counters (chat_id, device, counter) VALUES (?1, ?2, ?3)
-                        ON CONFLICT(chat_id, device) DO UPDATE SET counter = MAX(counter, excluded.counter)`).bind(id, lockedInfo.device, lockedInfo.counter),
-                    env.DB.prepare('DELETE FROM locked_waiting WHERE chat_id = ? AND wallet = ?').bind(id, w),
-                ]);
-            }
+            if (lockedInfo) await env.DB.prepare('DELETE FROM locked_waiting WHERE chat_id = ? AND wallet = ?').bind(id, w).run();
             later(ctx, alert(env, id, o));
             return { id: msgId, seq, at: t, ...(lockedInfo ? { locked: true } : messageFlags(msg)) };
         }
@@ -1225,6 +1235,9 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
         } else if (act === 'report') {
             const { reason, locked } = await body(req, MAX_REPORT_BODY);
             const t = now();
+            // The daily cap first, before any signature checks (whole-system review, 13 Dec 2026).
+            const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > ?').bind(w, t - DAY).first<{ n: number }>();
+            if ((recent?.n ?? 0) >= 20) throw new HttpError(429, 'Too many reports today');
             // Locked chat (item 63): the reporter shows the messages themselves; each one is checked
             // against its sender's own signature before anything is stored. No master key exists.
             let lockedData: string | null = null;
@@ -1232,8 +1245,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 if (!e2eeOn(env)) throw new HttpError(404, 'Not found');
                 const seqs = Array.isArray(locked) ? locked.map((x: any) => x?.seq).filter((x: unknown) => Number.isSafeInteger(x)) as number[] : [];
                 if (!seqs.length || seqs.length > REPORT_MAX_MESSAGES) throw new HttpError(400, `A report holds 1 to ${REPORT_MAX_MESSAGES} messages`);
-                const { results } = await env.DB.prepare(`SELECT seq, from_wallet, ciphertext, created_at FROM messages WHERE chat_id = ? AND iv = 'e2ee' AND seq BETWEEN ? AND ? ORDER BY seq`)
-                    .bind(id, Math.min(...seqs), Math.max(...seqs)).all();
+                const { results } = await env.DB.prepare(`SELECT seq, from_wallet, ciphertext, created_at FROM messages WHERE chat_id = ? AND iv = 'e2ee' AND seq BETWEEN ? AND ? ORDER BY seq LIMIT ${REPORT_MAX_MESSAGES + 1}`)
+                    .bind(id, Math.min(...seqs), Math.max(...seqs)).all(); // more than allowed = a gap, refused below
                 try {
                     const checked = await checkLockedReport(env, { chatId: id, items: locked, rows: results as any[] });
                     lockedData = JSON.stringify({ v: 1, ...checked, note: 'Each message was checked against its sender\'s signature. This proves who wrote them, not that nothing else was said.' });
@@ -1241,8 +1254,6 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                     throw new HttpError(e?.status ?? 400, e?.message ?? 'Bad report', e?.code);
                 }
             }
-            const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > ?').bind(w, t - DAY).first<{ n: number }>();
-            if ((recent?.n ?? 0) >= 20) throw new HttpError(429, 'Too many reports today');
             // One report per chat per person per day is enough; a repeat is accepted but not stored again.
             const reportId = newId();
             const r = await env.DB.prepare(
