@@ -1,6 +1,6 @@
 # Internal security review (pre-audit)
 
-Date: 2026-12-03, last updated 2026-12-11 (day-by-day security updates) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
+Date: 2026-12-03, last updated 2026-12-13 (whole-system review) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
 
 **This is an internal review by the developer, not an independent audit.** It combines free scanner
 results, a TON audit checklist pass, seven rounds of review (the last by five AI systems: Claude, ChatGPT,
@@ -13,6 +13,37 @@ Every change that makes Twinseal safer, by day, newest first. Dates are Singapor
 change went live. Days with no security change are left out. Each entry is short; the full details are in the
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
+
+### 13 Dec 2026
+- **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
+  and Meta AI are reading all the code line by line, in parts, with Claude; it is not finished yet. Fixed so far from
+  their findings, each with a test: the one-time move of old (pre-locked-chat) messages never wipes a message it could
+  not read, and only wipes the messages it actually copied; locked chat's "no plain message after a locked one" and
+  "each locked message only once" rules hold even for two messages sent at the same moment; a request sent in pieces
+  without a size is read only up to the size limit; reports are checked against the daily limit first; the bot's /stop
+  and "Stop alerts" always switch alerts off; and one bad listing can no longer stall new-listing alerts.
+- **Whole-system review, part 1.** Everything that changed since the chat review (gifts, .ton domains, alerts,
+  the .ton check, the visitor count, the faster market, locked chat's links to the rest) was read again by Claude,
+  together with the contracts, the helper bot and the GitHub jobs. Three things were fixed, each with a test;
+  the eight-AI cross-check follows. See "Whole-system review (13 Dec 2026)" below.
+- **Whole-system review, part 2 (Claude's line-by-line pass of all code).** Offers now check that an item's
+  collection really confirms it before showing it as verified, so a copy that only claims to be a Telegram username,
+  number, gift or .ton domain gets the "unverified" warning and the extra tick box. The sell flow locks an item only into
+  the listing made in that same flow and shows the listing price on the lock step. In deal chat, Start escrow ignores
+  proposals from removed devices or out of order, waits 3 seconds after the price changes, and warns when the price is
+  above the listing. The free .ton check asks the TON DNS collection to confirm an item before calling it official, and
+  stops writing counters once its limit is reached. The helper bot closes only offers and deals its registry really
+  created, whatever its saved state says. A public status page keeps its count for 5 minutes. GitHub jobs: the hosting
+  token reaches only the steps that need it; the scan jobs skip install scripts. New safety tip on the website and in
+  chat: never send an item or GRAM by hand to an address someone gives you.
+- **.ton sellers are reminded to renew.** A listing can't renew a .ton domain for its seller, and TON DNS lets anyone
+  auction a domain whose yearly renewal is overdue. From 90 days before the renewal, My trades now asks the seller to
+  cancel and list again (that renews it), and says plainly what happens otherwise. The listing screen says so too.
+- **Fair use of the free .ton check.** The website now makes at most 40 fresh blockchain lookups a minute and 5,000 a
+  day in total, so made-up names can't use up its blockchain service key. Answers already looked up are not limited.
+  Only two counters are kept, never names or who asked.
+- **Safer helper bot jobs.** The GitHub jobs that hold a wallet's secret words (the helper bot, the daily key check and
+  the testnet deploy) now install libraries without running the libraries' own install scripts.
 
 ### 12 Dec 2026
 - **Free .ton check on the website.** At twinseal-home.pages.dev/check anyone can type a .ton name, or paste an NFT
@@ -460,3 +491,39 @@ Same server, same limits and the same switches (`CHAT_PAUSED`, `ALERTS`) as the 
 | Fake "sales" to make the market look busy | Only trades the registry deployed (our code, at the address code + data give), with our registry and the derived address re-checked when read. Counted only when the server saw the trade open and then closed with the item sent to the buyer (listing bought, offer accepted, deal paid); trades that closed before the server saw them open are ignored. The item must be in an allowed collection that confirms it. Someone can still buy their own item from a second wallet: that is a real on-chain trade, and the recap counts it like the app's on-chain record does. |
 | Exposing buyers or sellers | The message holds only item names (from the item's own on-chain name), prices and a total. No wallet, no Telegram name. |
 | Spam / free plan | Off by default, confirmation first, deleted when the bot is blocked, Stop button and `/stop`. Open trades are re-read about once an hour, at most 8 a run, inside the 45-request budget. |
+
+## Whole-system review (13 Dec 2026)
+
+Scope: the whole system and how its parts connect, with the most attention on what changed since the deal chat
+review of 11 Dec: Telegram gifts, .ton domains, new-listing alerts and the sales recap, the trade counter, the free
+.ton check (`site/_worker.js`), the private visitor count, the market snapshot (PR #91), and where locked chat
+touches the rest of the app and the chat server. The contracts have not changed since review round 7; they were
+checked again against the new item types. Locked chat's own cryptography has its own review (item 67).
+Reviewed by Claude at commit `0325bed`; the eight-AI cross-check (Claude, ChatGPT, Gemini, Grok, DeepSeek,
+Perplexity, Mistral, Meta AI) follows and its result will be added here. This is an AI review, not a professional audit.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| W-1 | Medium | A .ton domain locked in a listing can't be renewed by the listing contract, and TON DNS lets anyone start an auction for a domain whose yearly renewal is overdue. A domain left unsold in a listing for a year could be taken from its seller. Buyers were already protected (buying stops 60 days before the renewal) and the listing screen mentioned it once | Fixed: My trades reminds the seller from 90 days before ("Renew soon", then "Renew now", "Renewal overdue", "In an auction") with the Cancel listing button; the listing screen says a listing can't renew it. Tests: `tests/TonDomains.spec.ts` |
+| W-2 | Low | The free .ton check had no limit of its own: anyone could send endless made-up names, each costing up to 5 blockchain requests with the website's key, and so slow the check and anything sharing that key | Fixed: at most 40 fresh lookups a minute and 5,000 a day for the whole site; cached answers unlimited; a plain "try again in a few minutes" page (not cached, not counted); counters hold no names. The chat server's daily clean-up deletes old day counters. Tests: `tests/SiteCheck.spec.ts`, `tests/SiteVisits.spec.ts` |
+| W-3 | Low | GitHub jobs that hold a wallet's secret words (helper bot, daily key check, testnet deploy) ran libraries' own install scripts in the same job | Fixed: `npm ci --ignore-scripts` (checked: the contract build, ts-node and tsx all work without them). A test checks every such job, that no workflow runs fork code with secrets, and that every action is pinned to a commit. Test: `tests/WorkflowSafety.spec.ts` |
+| W-4 | Info | The public trade counter counts any completed trade, so someone could raise it by trading with themselves (it costs network fees) | Accepted: the website already says "A start, not proof" and that the count includes our own test trades |
+| W-5 | Info | The website's visitor and check counters share the chat server's database | Accepted for now: the website code only adds to its own counters, with fixed queries, and both are deployed from the same reviewed code. A separate database is an option later |
+| W-6 | High | Offers trusted the collection an item reports about itself (or the one a listing names): a copy claiming a vetted collection showed as "Twinseal-verified" on the offer confirm screen | Fixed: `confirmedCollection` asks the collection (`get_nft_address_by_index`); only a confirmed item is labelled verified, the offer uses the item's real collection, anything else gets the unverified tick box. Same for the deposit confirm screen. Test: `tests/OfferVerify.spec.ts` |
+| W-7 | Medium | Sell step 4 could pick an older, unfinished listing of the same item (maybe at another price) and lock the item into it; the lock screen did not show the price | Fixed: only the listing with this flow's price, created after signature 1; "Listing price" line on every lock screen. Test: `tests/OfferVerify.spec.ts` |
+| W-8 | Medium | Chat "Start escrow" used the newest proposal, which could change just before a tap, and also used proposals flagged as from a removed device or out of order (whose warnings were not shown on proposal cards) | Fixed: flagged proposals are never used and show their warning; the button waits 3 s after the price changes; buyers are warned when the price is above the listing. Test: `tests/OfferVerify.spec.ts` |
+| W-9 | Medium | The .ton check trusted the indexer's collection and code fields, so a copy deployed with the DNS item code could be shown as "Official" | Fixed: the TON DNS collection must name the same item for its index, or the page shows an error, never "official". Test: `tests/SiteCheck.spec.ts` |
+| W-10 | Medium | Over the lookup limit, the website still wrote two counter rows per request, so a flood could use up the shared database's daily write allowance | Fixed: once a limit is hit, that worker stops writing until the minute or day is over. Test: `tests/SiteCheck.spec.ts` |
+| W-11 | Medium | The helper bot trusted its saved state file (restored from the GitHub cache) for which contracts to close; a poisoned cache could make it send close messages to other contracts or stop finding new offers | Fixed: it closes only a contract whose address it rebuilds from our registry and the terms the contract reports, and starts over if the saved position is ahead of the chain. Test: `tests/WorkflowSafety.spec.ts` |
+| W-12 | Low | The Telegram hosting token was visible to the whole testnet deploy job, including the install and build; the scan jobs ran install scripts | Fixed: the token is given only to the two steps that use it; scans use `npm ci --ignore-scripts`. Test: `tests/WorkflowSafety.spec.ts` |
+| W-13 | Low | `/health` on the chat server (no sign-in) counted old messages over the whole table on every call once the switch date is set | Fixed: kept for 5 minutes. Test: `tests/E2eeSession.spec.ts` |
+| W-14 | Medium | Old-message move (switch-on day of locked chat): a message the server could not decrypt became "[could not be read]" and the original was then wiped; a message saved while the move ran could be wiped without a copy; one failing chat stopped the rest | Fixed: a chat with any unreadable message is left untouched, only the rows copied are wiped, each chat is tried on its own. Test: `tests/E2eeSession.spec.ts` (found by ChatGPT, DeepSeek, Perplexity, Gemini) |
+| W-15 | Low | Chat server read a request body sent without a size in full before checking the 16 KB limit | Fixed: reading stops at the limit. Test: `tests/ChatServer.spec.ts` (found by ChatGPT, Gemini, DeepSeek, Perplexity) |
+| W-16 | Low | Bot /stop and the Stop alerts button did nothing once a person hit the bot's hourly reply limit; /stop said "All Twinseal alerts are off" though chat message alerts continue | Fixed: stopping always happens, only the reply is limited; clearer wording. Test: `tests/ListingAlerts.spec.ts` (found by ChatGPT, Perplexity, DeepSeek) |
+| W-17 | Medium | Locked chat (only on for test accounts): the "locked" mark and the per-device message counter were saved in a second step after the message, so two requests at the same moment could store a plain message after the first locked one, or the same locked message twice | Fixed: both rules are part of the same database statement as the message itself. Test: `tests/E2eeSession.spec.ts` (found by ChatGPT, Gemini, Perplexity) |
+| W-18 | Low | A report on a locked chat ran its signature checks before the 20-a-day limit and could read a very long stretch of the chat | Fixed: limit first, and at most 201 rows are read. (found by Perplexity, ChatGPT) |
+| W-19 | Low | New-listing alerts accepted item kinds like "toString" and then silently sent nothing | Fixed: only the four real kinds are accepted. Test: `tests/ListingAlerts.spec.ts` (found by Perplexity) |
+| W-20 | Low | New-listing alerts: one listing row the checker could not handle stopped every later check in each run, so alerts could stall | Fixed: that one listing is dropped and the rest continue. Test: `tests/ListingAlerts.spec.ts` (found by Gemini, Perplexity) |
+
+Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
+

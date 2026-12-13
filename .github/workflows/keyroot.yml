@@ -40,8 +40,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # --ignore-scripts: no library's own install script runs in a job that later holds a wallet's
+      # secret words (security review 13 Dec 2026). Everything this job uses works without them.
       - if: steps.check.outputs.ready == 'true'
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: Post today's key root
         if: steps.check.outputs.ready == 'true'
         env:

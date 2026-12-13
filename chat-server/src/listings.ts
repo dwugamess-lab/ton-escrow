@@ -51,7 +51,7 @@ export function parseChoice(b: any): AlertChoice | string {
     if (!Array.isArray(b?.kinds) || b.kinds.length === 0 || b.kinds.length > 4) return 'Choose at least one kind of item';
     let kinds = 0;
     for (const k of b.kinds) {
-        if (typeof k !== 'string' || !(k in KIND)) return 'Unknown kind of item';
+        if (typeof k !== 'string' || !Object.prototype.hasOwnProperty.call(KIND, k)) return 'Unknown kind of item'; // not 'toString' etc. (review, 13 Dec 2026)
         kinds |= KIND[k as KindName];
     }
     let maxPrice: bigint | null = null;
@@ -208,7 +208,12 @@ async function verify(d: RunDeps, t: number): Promise<{ listed: number; dropped:
         let v: Verdict;
         try { v = await checkListing(d.reads, Address.parseRaw(r.address), d.registry, d.collections); } catch (e) {
             if (e instanceof ChainUnavailable) break; // try again next run, decide nothing
-            throw e;
+            // Anything else (a row or an answer we can't handle) drops only this listing, so one bad row
+            // can't stop every later check and alert (whole-system review, 13 Dec 2026).
+            console.log('listing check failed', r.address.slice(0, 12), String((e as any)?.message || e).slice(0, 120));
+            await d.db.prepare('UPDATE listings SET state = \'no\' WHERE address = ?').bind(r.address).run();
+            dropped++;
+            continue;
         }
         if (v.ok) {
             await d.db.prepare('UPDATE listings SET state = \'ok\', nft = ?2, kind = ?3, label = ?4, price = ?5, ready_at = ?6 WHERE address = ?1')
