@@ -602,6 +602,19 @@ describe('daily key check through the chat server (item 62)', () => {
         expect(sA.rootState.level).toBe('warn');
     });
 
+    it('a stale daily check also holds texts that were waiting for the other person (item 67 review, P4-X1)', async () => {
+        const a1 = await alice.addDevice('A');
+        const sA = await alice.session(chatId, bob, a1);
+        expect(await sA.send('waiting text')).toEqual({ state: 'waiting' });
+        await bob.addDevice('B');
+        (sA as any).o.root = { check: async () => ({ level: 'block', root: null, text: 'The daily security check on the blockchain is more than 3 days old. Sending is paused for safety until it is fresh again.' }) };
+        await expect(sA.flushWaiting()).rejects.toThrow(/more than 3 days old/);
+        expect(await sA.waiting()).toEqual(['waiting text']);           // still on the phone, nothing sent
+        expect(db.prepare("SELECT COUNT(*) AS n FROM messages WHERE iv = 'e2ee'").get()).toEqual({ n: 0 });
+        (sA as any).o.root = { check: async () => ({ level: 'ok', root: null }) };
+        expect(await sA.flushWaiting()).toBe(1);
+    });
+
     it('everything about the daily check is off when the switch is off', async () => {
         env.E2EE = '0';
         expect(await makeDailyRoot(env, now())).toBeNull();
@@ -658,6 +671,20 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         const [fromOther] = await sA2.reveal(await alice.rows(other));
         expect((await report([...items.slice(0, 3), { ...fromOther, seq: items[3].seq }])).data.error).toMatch(/does not match/);
         expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 0 });
+    });
+
+    it('a huge gap is refused before any rows are read; a repeat report the same day still keeps its messages (item 67 review)', async () => {
+        const { items } = await chatWithMessages();
+        const far = { ...items[3], seq: 10_000_000 };
+        expect((await report([items[0], far])).data.error).toMatch(/leaves out locked messages/);
+        // first a plain report, then the same person shares the messages: the messages are not lost
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'scam' })).status).toBe(200);
+        expect((await report(items)).status).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM reports').get()).toEqual({ n: 1 });
+        const kept = db.prepare('SELECT report_id, data FROM report_messages').all() as any[];
+        expect(kept.length).toBe(1);
+        expect(kept[0].report_id).toBe((db.prepare('SELECT id FROM reports').get() as any).id);
+        expect(JSON.parse(kept[0].data).items.length).toBe(4);
     });
 
     it('a plain report (nothing shared) still works on a locked chat; sharing is refused when locked chat is off', async () => {

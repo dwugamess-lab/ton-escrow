@@ -21,6 +21,15 @@ export const ROOT_WARN_SECONDS = 48 * 3600;
 export const ROOT_BLOCK_SECONDS = 72 * 3600;
 /** How far back apps read the publisher wallet's transactions for the newest root. */
 export const ROOT_SCAN_SECONDS = 5 * 86400;
+/**
+ * Roots are numbered 1, 2, 3... at most one per 20 hours, starting after 1 Dec 2025. So a root dated
+ * `time` can't honestly have a number above maxRootN(time). Apps ignore a higher one: a hacked server
+ * (or a mistake) can't post n = 9,999,999,999, have every app pin it and make every later honest root
+ * look like a rollback (item 67 review, P7-X1).
+ */
+export const ROOT_EPOCH = 1764547200;          // 2025-12-01 00:00 UTC, before locked chat existed
+export const ROOT_MIN_GAP = 20 * 3600;         // the chat server makes a root at most every 20 h (keys.ts ROOT_EVERY)
+export const maxRootN = (time: number) => Math.max(0, Math.floor((time - ROOT_EPOCH) / ROOT_MIN_GAP)) + 1;
 
 export class KeyRootError extends Error {
     constructor(message: string, public kind: 'rollback' | 'mismatch' | 'missing' | 'stale' | 'bad-proof' | 'unavailable' = 'bad-proof') { super(message); }
@@ -145,7 +154,7 @@ export function newestRoot(comments: { comment: string | null; ok: boolean; utim
         if (!t.ok || !t.comment) continue;
         const r = parseRootComment(t.comment);
         // the root can't claim to be from the future of the transaction that carries it
-        if (!r || r.net !== net || r.time > t.utime + 300) continue;
+        if (!r || r.net !== net || r.time > t.utime + 300 || r.n > maxRootN(r.time)) continue;
         if (!best || r.n > best.n) best = r;
     }
     return best;
@@ -193,6 +202,40 @@ export async function checkLogAgainstRoot(c: CryptoFns, net: Net, wallet: string
     if (!step || step.hash !== head) {
         throw new KeyRootError(`${whose} security keys on Twinseal's server don't match the daily check on the blockchain. Chat stopped for safety.`, 'mismatch');
     }
+}
+
+/**
+ * Is `file` a sane NEXT root after the newest one on the blockchain? The publisher job refuses to post
+ * otherwise (item 67 review, P7-X1 / F32): the number must grow by one per day at most, the time later and
+ * recent, and no wallet's newest step may go backwards compared with the previous map. `posted` = the
+ * newest root on the blockchain (null if none yet), `prevMap` = the map of root posted.n.
+ */
+export function checkNextRoot(file: { n: number; time: number; count: number; map: Record<string, string> }, posted: RootRecord | null,
+    prevMap: Record<string, string> | null, now: number): string[] {
+    const problems: string[] = [];
+    if (!Number.isSafeInteger(file.n) || file.n < 1) problems.push(`bad root number ${file.n}`);
+    if (file.n > maxRootN(file.time)) problems.push(`root number ${file.n} is too high for its date`);
+    if (!Number.isSafeInteger(file.time) || file.time > now + 300 || file.time < now - 36 * 3600) problems.push(`root time ${file.time} is not recent`);
+    if (posted === null) {
+        if (file.n !== 1) problems.push(`nothing is on the blockchain yet, so the first root must be #1, not #${file.n}`);
+    } else {
+        // A missed day is fine (the server makes one root a day either way), but the number may grow by
+        // at most one per 20 hours since the last posted root.
+        const most = posted.n + Math.max(1, Math.floor((file.time - posted.time) / ROOT_MIN_GAP));
+        if (file.n <= posted.n || file.n > most) problems.push(`the next root must be #${posted.n + 1} to #${most}, the server offers #${file.n}`);
+        if (file.time <= posted.time) problems.push('the new root is not newer than the one on the blockchain');
+        if (prevMap === null) problems.push(`the map of root #${posted.n} is not available to compare`);
+        else {
+            for (const [k, v] of Object.entries(prevMap)) {
+                const now2 = file.map[k];
+                const oldSeq = Number(v.split(':')[0]);
+                if (now2 === undefined) { problems.push(`wallet ${k.slice(0, 12)}… disappeared from the map`); continue; }
+                const newSeq = Number(now2.split(':')[0]);
+                if (newSeq < oldSeq || (newSeq === oldSeq && now2 !== v)) problems.push(`wallet ${k.slice(0, 12)}… went back or changed history (${v} -> ${now2})`);
+            }
+        }
+    }
+    return problems;
 }
 
 /** The public checker: does this map file really give the root that was posted? Lists problems found. */

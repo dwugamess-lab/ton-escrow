@@ -307,6 +307,26 @@ describe('key log: wallet approvals (item 58)', () => {
         expect((await call(ALICE, 'POST', '/api/keys/pending/finish', {})).status).toBe(404);
     });
 
+    it('a "Stop it" that lands while the waiting device is being finished wins (item 67 review, P8-X1)', async () => {
+        const { head } = await firstDevice();
+        const t2 = addEntry(2, head, dev(), 'Thief');
+        const r = await post(t2, await walletAuth(t2));
+        expect(r.data.pending).toBe(true);
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 25 * 3600 * 1000);
+        // finish() reads the waiting row, then replays the log: the owner's other device stops it right then.
+        const real = env.DB.prepare;
+        let raced = false;
+        env.DB = { ...env.DB, prepare: (sql: string) => {
+            if (!raced && /SELECT \* FROM key_log WHERE wallet/.test(sql)) { raced = true; db.prepare('DELETE FROM key_pending WHERE wallet = ?').run(alice.raw); }
+            return real(sql);
+        } };
+        const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
+        expect(raced).toBe(true);
+        expect(fin.status).toBe(409);
+        expect(fin.data.error).toMatch(/stopped/);
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.seq).toBe(1); // the stopped device never joined
+    });
+
     it('a waiting device that no longer fits the log is dropped when finished', async () => {
         const { head } = await firstDevice();
         const t2 = addEntry(2, head, dev(), 'Late');

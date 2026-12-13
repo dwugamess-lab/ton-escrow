@@ -8,6 +8,7 @@
 import { Address, comment, internal, toNano } from '@ton/core';
 import { TonClient } from '@ton/ton';
 import { rootComment } from '../app/src/e2ee/keyroot';
+import { checkNextRoot } from '../app/src/e2ee/keyroot';
 import { C, DEFAULT_SERVER, Net, checkPublishedMap, fetchRootFile, onChainRoot } from './keyRootLib';
 import { openBotWallet, rpc } from './wallet';
 
@@ -24,9 +25,16 @@ async function main() {
     const endpoint = net === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
     const client = new TonClient({ endpoint, apiKey: process.env.TONCENTER_KEY || undefined });
     const w = await openBotWallet(client, process.env.KEYROOT_MNEMONIC!, net === 'testnet', rpc);
-    const posted = await onChainRoot(net, Address.parse(w.address).toRawString());
+    // 30 days back: after a long outage the job must still find the last posted root (a gap is refused below).
+    const posted = await onChainRoot(net, Address.parse(w.address).toRawString(), 30);
     if (posted && posted.n >= file.n) { console.log(`Root #${posted.n} is already on the blockchain. Nothing to do.`); return; }
-    if (posted && file.n !== posted.n + 1) console.log(`Note: skipping from #${posted.n} to #${file.n} (the job missed a day).`);
+    // Never trust the server's root number: it may grow by at most one a day, must be newer, and no wallet may go
+    // backwards compared with the last posted map (item 67 review: a huge number would stop locked chat
+    // for everyone, because apps refuse a lower number later).
+    const prev = posted ? await fetchRootFile(server, posted.n) : null;
+    if (prev && (prev.root !== posted!.root || (await checkPublishedMap(C, prev, posted)).length)) throw new Error(`REFUSING to post: the server's map for root #${posted!.n} doesn't match the blockchain`);
+    const next = checkNextRoot(file, posted, prev ? prev.map : null, Math.floor(Date.now() / 1000));
+    if (next.length) throw new Error('REFUSING to post this root:\n - ' + next.join('\n - ') + '\nThe owner must look at the chat server before the daily check can continue.');
     if (w.balance < toNano('0.05')) console.log('WARNING: publisher wallet is low on GRAM, please top it up.');
 
     const text = rootComment(file);

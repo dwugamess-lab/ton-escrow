@@ -1171,7 +1171,11 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 if (!e2eeOn(env)) throw new HttpError(404, 'Not found');
                 const seqs = Array.isArray(locked) ? locked.map((x: any) => x?.seq).filter((x: unknown) => Number.isSafeInteger(x)) as number[] : [];
                 if (!seqs.length || seqs.length > REPORT_MAX_MESSAGES) throw new HttpError(400, `A report holds 1 to ${REPORT_MAX_MESSAGES} messages`);
-                const { results } = await env.DB.prepare(`SELECT seq, from_wallet, ciphertext, created_at FROM messages WHERE chat_id = ? AND iv = 'e2ee' AND seq BETWEEN ? AND ? ORDER BY seq`)
+                // A report covers one unbroken stretch, so the stretch can't be longer than the report: refuse a
+                // huge gap BEFORE reading rows (item 67 review, P9-X1: seq 1 and seq 10,000,000 made the server
+                // load every locked message in between).
+                if (Math.max(...seqs) - Math.min(...seqs) + 1 > REPORT_MAX_MESSAGES) throw new HttpError(400, 'The report leaves out locked messages in the middle. Report a whole stretch of the chat.');
+                const { results } = await env.DB.prepare(`SELECT seq, from_wallet, ciphertext, created_at FROM messages WHERE chat_id = ? AND iv = 'e2ee' AND seq BETWEEN ? AND ? ORDER BY seq LIMIT ${REPORT_MAX_MESSAGES + 1}`)
                     .bind(id, Math.min(...seqs), Math.max(...seqs)).all();
                 try {
                     const checked = await checkLockedReport(env, { chatId: id, items: locked, rows: results as any[] });
@@ -1190,6 +1194,15 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             ).bind(reportId, id, w, cleanText(String(reason ?? '')).slice(0, 500), t).run();
             if (r.meta.changes && lockedData) {
                 await env.DB.prepare('INSERT INTO report_messages (report_id, chat_id, data, created_at) VALUES (?, ?, ?, ?)').bind(reportId, id, lockedData, t).run();
+            } else if (!r.meta.changes && lockedData) {
+                // A repeat report the same day: if today's report has no messages yet, these checked messages are
+                // kept with it (item 67 review, P9-C1: they used to be dropped while the app said it was sent).
+                const today = await env.DB.prepare(`SELECT id FROM reports WHERE chat_id = ? AND reporter = ? AND created_at > ? ORDER BY created_at DESC LIMIT 1`)
+                    .bind(id, w, t - DAY).first<{ id: string }>();
+                const kept = today ? await env.DB.prepare('SELECT COUNT(*) AS n FROM report_messages WHERE report_id = ?').bind(today.id).first<{ n: number }>() : null;
+                if (today && !(kept?.n)) {
+                    await env.DB.prepare('INSERT OR IGNORE INTO report_messages (report_id, chat_id, data, created_at) VALUES (?, ?, ?, ?)').bind(today.id, id, lockedData, t).run();
+                }
             }
             const owner = String(env.REPORTS_TO || '').trim();
             if (r.meta.changes && /^\d+$/.test(owner) && env.BOT_TOKEN) {

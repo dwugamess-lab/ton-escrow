@@ -213,7 +213,20 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
             await kdb(env).prepare('DELETE FROM key_pending WHERE wallet = ? AND hash = ?').bind(m.wallet, p.hash).run();
             throw d.fail(409, 'This new device was stopped or your keys changed while it waited. Add it again.', 'key-conflict');
         }
-        await append(env, m.wallet, { seq: p.seq, hash: p.hash, entry: p.entry, auth: p.auth, at: t });
+        // Only if it is STILL waiting: a "Stop it" from another device that lands between the read above
+        // and this write must win (item 67 review, P8-X1). The insert runs only while the waiting row exists.
+        const db = kdb(env);
+        try {
+            await db.batch([
+                db.prepare(`INSERT INTO key_log (wallet, seq, hash, entry, auth, at) SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                    WHERE EXISTS (SELECT 1 FROM key_pending WHERE wallet = ?1 AND hash = ?3)`).bind(m.wallet, p.seq, p.hash, p.entry, p.auth, t),
+                db.prepare('DELETE FROM key_pending WHERE wallet = ? AND hash = ?').bind(m.wallet, p.hash),
+            ]);
+        } catch {
+            throw d.fail(409, 'Your keys changed on another device at the same moment. Reload and try again.', 'key-conflict');
+        }
+        const inLog = await db.prepare('SELECT 1 AS x FROM key_log WHERE wallet = ? AND seq = ? AND hash = ?').bind(m.wallet, p.seq, p.hash).first();
+        if (!inLog) throw d.fail(409, 'This new device was stopped or your keys changed while it waited. Add it again.', 'key-conflict');
         return { ok: true, seq: p.seq, hash: p.hash };
     }
 

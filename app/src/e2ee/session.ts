@@ -168,6 +168,8 @@ export class LockedChat {
     }
 
     private async sealAndSend(text: string, peer: LogState): Promise<{ state: 'sent'; seq: number }> {
+        // Every way out (a new text AND waiting texts) stops while the daily check is too old (item 67 review, P4-X1).
+        if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
         const mine = await this.o.myLog();
         if (!mine.account) throw new PeerCheckError('Set up locked chat on this device first.', 'invalid');
         if (mine.account.stale) throw new PeerCheckError('A device was removed, so your chat key is being renewed. Close and reopen this chat, then send again.', 'invalid');

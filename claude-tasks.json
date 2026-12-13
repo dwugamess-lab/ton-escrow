@@ -483,7 +483,8 @@
       "id": 67,
       "task": "E2EE chat, public words and review (only after item 66 passes): app first-open note, safety page \"no forward secrecy\" line, website line \"End-to-end encrypted deal chat. Only you and the other person can read it. Not independently audited yet.\", FAQ, README, security log entry, X post draft for the owner's OK; 6-AI review of the finished code (findings fixed with tests). Never \"audited\" or \"fully secure\"; banned words anonymous, untraceable, fully private, first, only",
       "test": "Website and app screenshots at phone and desktop width checked; no banned words; 6-AI review recorded in docs/SECURITY_REVIEW.md; npm test passes; app build passes",
-      "done": false
+      "done": false,
+      "note": "13 Dec: deep 8-AI line-by-line review running (11 parts + whole-picture pass; notes in project files review67/). First fixes in this PR (locked chat still switched off for everyone): root number can't jump (P7-X1/F32), 'Stop it' vs finish race (P8-X1), report range cap + repeat report keeps evidence (P9-X1/P9-C1), stale daily check also holds waiting texts (P4-X1). Held: F31 (wallet-remove 24 h wait) until all 8 debate it. done stays false."
     },
     {
       "id": 68,
