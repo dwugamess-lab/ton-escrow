@@ -11,10 +11,11 @@
     <!-- Only our own bundle and Telegram's official script may run: blocks injected
          or third-party scripts even if a dependency or a page parameter is abused. -->
     <meta http-equiv="Content-Security-Policy" content="script-src 'self' https://telegram.org 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'; form-action 'none'" />
+    <script src="/boot.js"></script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div id="boot" style="padding:40vh 24px 0;text-align:center;color:#8a99a8;font:15px/1.45 system-ui,-apple-system,sans-serif">Opening Twinseal…</div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
