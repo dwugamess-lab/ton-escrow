@@ -97,7 +97,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         try {
             const c = await import('../e2ee/client');
             await c.removeThisDevice(api(), v.me, v.device()!);
-        } catch (e) { setError(e instanceof Error && /^A device removal is waiting/.test(e.message) ? e.message : chatErrorText(e)); setBusy(false); return; }
+        } catch (e) { setError(e instanceof Error && /^(A device removal is waiting|This device is removed from locked chat)/.test(e.message) ? e.message : e instanceof Error && !('status' in e) ? 'Nothing was removed. Check your connection and try again.' : chatErrorText(e)); setBusy(false); return; }
         // Its keys are gone: no list to refresh here. The chat screen shows the set-up card again.
         setConfirm(null); setBusy(false); v.reload(); onClose();
     };

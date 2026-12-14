@@ -510,15 +510,20 @@ export async function removeThisDevice(api: ChatClient, me: string, device: Devi
     const self = b64url(device.signer.signPk);
     const mine = state.devices.get(self);
     if (mine && !mine.removed) {
+        // This device may have seen the backup code: mark it BEFORE the step, and stop if that can't be saved
+        // (round 4, ChatGPT). Other devices also see the removal in the log (checkBackupExposure).
+        await markBackupExposed();
         const now = Math.floor(Date.now() / 1000);
         const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'remove', time: now, target: self });
         const sig = await device.signer.signRaw(entrySigMessage(entry));
         await api.keyStep(entry, { by: 'device', device: self, sig: b64url(sig) });
-        // This device may have seen the backup code: the other devices ask for a new one (C3).
-        await markBackupExposed().catch(() => false);
     }
-    await forgetThisDevice(keystoreEnv());
+    // Strict: if a key can't be deleted, the marker stays and the person is told (round 4, ChatGPT).
+    try { await forgetThisDevice(keystoreEnv(), true); } catch {
+        throw new Error(REMOVED_KEYS_LEFT);
+    }
 }
+export const REMOVED_KEYS_LEFT = "This device is removed from locked chat, but its keys couldn't be deleted here. Tap \"Set up as a new device\" on the chat screen to replace them, or clear Telegram's data for this app.";
 
 /**
  * Lost every trusted device and a lost or stolen one is still in the log (it could keep stopping new
