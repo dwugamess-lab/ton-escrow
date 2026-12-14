@@ -9,6 +9,7 @@
 
 import { Address, beginCell } from '@ton/core';
 import type { FetchLike, Providers } from './peer';
+import { KEY32_RE } from './keylog';
 
 export const REVOKE_PREFIX = 'twinseal-revoke v1 ';
 export const REVOKE_GRAM = '0.01';
@@ -20,7 +21,7 @@ export class RevocationError extends Error {}
 export type Tx = { lt: string; utime: number; to: string | null; comment: string | null; ok: boolean };
 
 export function revokeComment(deviceSignPk: string): string {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(deviceSignPk)) throw new RevocationError('bad device key');
+    if (!KEY32_RE.test(deviceSignPk)) throw new RevocationError('bad device key');
     return REVOKE_PREFIX + deviceSignPk;
 }
 
@@ -91,7 +92,7 @@ export function revocationsIn(txs: Tx[], revokeAddress: string): Map<string, num
     for (const t of txs) {
         if (!t.ok || t.to !== target || !t.comment || !t.comment.startsWith(REVOKE_PREFIX)) continue;
         const key = t.comment.slice(REVOKE_PREFIX.length).trim();
-        if (!/^[A-Za-z0-9_-]{43}$/.test(key)) continue;
+        if (!KEY32_RE.test(key)) continue;
         if (!m.has(key) || m.get(key)! > t.utime) m.set(key, t.utime);
     }
     return m;

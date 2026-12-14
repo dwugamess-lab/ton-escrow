@@ -73,3 +73,9 @@ export const pinKey = (wallet: string | null | undefined, chatId: string): strin
     try { if (wallet) w = Address.parse(wallet).toRawString(); } catch { w = '?'; }
     return `${w}|${chatId}`;
 };
+
+/**
+ * The chat sign-in code is exactly 48 hex characters (24 random bytes, chat-server newId() twice). Locked-chat device
+ * approvals are 96 hex characters (nonce + step hash), so the two can never be swapped (item 67 review, H5).
+ */
+export const isLoginPayload = (p: unknown): p is string => typeof p === 'string' && /^[0-9a-f]{48}$/.test(p);

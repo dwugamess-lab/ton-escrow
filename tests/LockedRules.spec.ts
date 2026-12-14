@@ -1,6 +1,6 @@
 // Item 67 review, parts 10-11 (all 8 AIs agreed the fix list in rounds 1-3).
 import { buildReport, ChatError } from '../app/src/chatCore';
-import { clampReadyAt, hadLog, isTamperStop, keyTag, LOG_GONE_TEXT, MAX_PENDING_WAIT_S, pendingIsDevice, rememberLog, stopText, uniqueDevices, pinKey } from '../app/src/ui/lockedRules';
+import { clampReadyAt, hadLog, isTamperStop, keyTag, LOG_GONE_TEXT, MAX_PENDING_WAIT_S, pendingIsDevice, rememberLog, stopText, uniqueDevices, pinKey, isLoginPayload } from '../app/src/ui/lockedRules';
 
 describe('report stretch with gaps (D3)', () => {
     const rows = [1, 2, 3, 4, 5].map((seq) => ({ seq }));
@@ -85,5 +85,42 @@ describe('chat pins per wallet (item 67 N8)', () => {
         expect(pinKey(a.toString(), 'c1')).not.toBe(pinKey(a.toString(), 'c2'));
         expect(pinKey('', 'c1')).toBe('?|c1');
         expect(pinKey('junk', 'c1')).toBe('?|c1');
+    });
+});
+
+describe('one spelling per key (item 67 M10)', () => {
+    it('accepts only the canonical base64url of 32 bytes', () => {
+        const { KEY32_RE, b64url } = require('../app/src/e2ee/keylog');
+        for (let i = 0; i < 64; i++) {
+            const k = b64url(new Uint8Array(32).fill(i * 4 + 1));
+            expect(KEY32_RE.test(k)).toBe(true);
+            // the same 32 bytes with the unused low bits of the last character set: refused
+            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+            const last = alphabet.indexOf(k[42]);
+            for (let extra = 1; extra < 4; extra++) expect(KEY32_RE.test(k.slice(0, 42) + alphabet[last + extra])).toBe(false);
+        }
+        expect(KEY32_RE.test('A'.repeat(43))).toBe(true);
+        expect(KEY32_RE.test('A'.repeat(44))).toBe(false);
+    });
+});
+
+describe('scam-link check sees through invisible characters (item 67 M8)', () => {
+    it('finds links hidden with bidi controls, tags, other format characters and ideographic dots', () => {
+        const { messageFlags } = require('../app/src/e2ee/flags');
+        for (const t of ['t‮.me/scam', 'scam⁦.com', 'pay at scam‎.xyz', 'evil\u{E0041}.com', 'www。scam。com', 'go to scam­.io', 'x⁩y.ru']) {
+            expect([t, messageFlags(t).hasLink]).toEqual([t, true]);
+        }
+        expect(messageFlags('see you at 5. ok').hasLink).toBe(false);
+        expect(messageFlags('Hello, is it still for sale?')).toEqual({ hasLink: false, hasAddress: false });
+    });
+});
+
+describe('sign-in code vs device approval (item 67 H5)', () => {
+    it('accepts only the 48-hex sign-in code, never a 96-hex device approval', () => {
+        const { walletPayload } = require('../app/src/e2ee/keylog');
+        expect(isLoginPayload('ab'.repeat(24))).toBe(true);
+        expect(isLoginPayload(walletPayload('a'.repeat(32), 'b'.repeat(64)))).toBe(false);
+        expect(isLoginPayload('AB'.repeat(24))).toBe(false);
+        expect(isLoginPayload(undefined)).toBe(false);
     });
 });

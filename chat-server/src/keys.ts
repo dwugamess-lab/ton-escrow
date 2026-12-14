@@ -16,7 +16,7 @@ import {
 } from '../../app/src/e2ee/keylog';
 import { TonProof, checkTonProofShape, rawAddress, verifyTonProof, hex } from './lib';
 import { ackSignedBytes, innerSignedBytes, outerSignedBytes, parseEnvelope, KIND_TEXT } from '../../app/src/e2ee/envelope';
-import { b64url, canonical } from '../../app/src/e2ee/keylog';
+import { KEY32_RE, b64url, canonical } from '../../app/src/e2ee/keylog';
 import type { ChainReads } from './chain';
 import { leafKey, leafValue, makeProof, mapRoot } from '../../app/src/e2ee/keyroot';
 
@@ -263,7 +263,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         if (!(await d.allow(env, `kreq:${m.tg.id}`, 10, 3600))) throw d.fail(429, 'Too many requests. Wait an hour.');
         const { card } = await d.body(req);
         const c = card ?? {};
-        const ok = typeof c.signPk === 'string' && /^[A-Za-z0-9_-]{43}$/.test(c.signPk) && typeof c.boxPk === 'string' && /^[A-Za-z0-9_-]{43}$/.test(c.boxPk)
+        const ok = typeof c.signPk === 'string' && KEY32_RE.test(c.signPk) && typeof c.boxPk === 'string' && KEY32_RE.test(c.boxPk)
             && (c.kind === 'phone' || c.kind === 'desktop') && typeof c.name === 'string' && c.name.length >= 1 && c.name.length <= 40 && !/[\u0000-\u001f\u007f]/.test(c.name);
         if (!ok) throw d.fail(400, 'Bad device');
         const t = d.now();
@@ -407,7 +407,7 @@ export async function checkAck(env: KeysEnv, a: { ack: unknown; sig: unknown; ch
     let o: any;
     try { o = JSON.parse(a.ack); } catch { throw fail('Bad read receipt'); }
     if (!o || canonical(o) !== a.ack || o.v !== 1 || o.chat !== a.chatId || o.wallet !== a.wallet || typeof o.device !== 'string'
-        || !Array.isArray(o.seen) || o.seen.length > 8 || o.seen.some((x: unknown) => typeof x !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(x))
+        || !Array.isArray(o.seen) || o.seen.length > 8 || o.seen.some((x: unknown) => typeof x !== 'string' || !KEY32_RE.test(x))
         || !Number.isSafeInteger(o.time)) throw fail('Bad read receipt');
     const { state } = await loadLog(env, a.wallet);
     const d = state.devices.get(o.device);

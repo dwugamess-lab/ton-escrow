@@ -165,7 +165,12 @@ export function splitWalletPayload(payload: string): { nonce: string; hash: stri
 
 // ---------- strict parsing ----------
 
-const KEY32 = (s: unknown) => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s);
+/**
+ * A 32-byte value in base64url, the ONE canonical spelling (item 67 review, M10): 43 characters and the last one
+ * must leave its two unused bits at zero, so one key can't be written 4 ways and slip past text comparisons.
+ */
+export const KEY32_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const KEY32 = (s: unknown) => typeof s === 'string' && KEY32_RE.test(s);
 const RAW_ADDR = /^-?[0-9]+:[0-9a-f]{64}$/;
 
 function onlyKeys(o: Record<string, unknown>, allowed: string[], what: string) {

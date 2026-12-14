@@ -17,7 +17,7 @@
 
 import { AccountKey, Network, OpenedMessage, e2eeReady, fromB64, openMessage, parseEnvelope, sealMessage, toB64 } from './core';
 import { ackSignedBytes } from './envelope';
-import { CryptoFns, LogState, StoredEntry, b64url, canonical, fromB64url, parseEntry } from './keylog';
+import { CryptoFns, KEY32_RE, LogState, StoredEntry, b64url, canonical, fromB64url, parseEntry } from './keylog';
 import { messageFlags } from './flags';
 import { CheckResult, Notice, PeerCheckError, PeerEnv, Pin, REVOCATION_CACHE_MS, checkPeerLog } from './peer';
 import type { DeviceHandle } from './keystore';
@@ -359,7 +359,7 @@ export class LockedChat {
             const d = this.peerState?.devices.get(o?.device);
             if (!d || o.chat !== this.o.chatId || o.wallet !== this.o.peer) { bad++; continue; }
             // Shape first (item 67 review, F14): a list of up to 8 message hashes, nothing else.
-            if (!Array.isArray(o.seen) || o.seen.length > 8 || !o.seen.every((h: unknown) => typeof h === 'string' && /^[A-Za-z0-9_-]{43}$/.test(h))) { bad++; continue; }
+            if (!Array.isArray(o.seen) || o.seen.length > 8 || !o.seen.every((h: unknown) => typeof h === 'string' && KEY32_RE.test(h))) { bad++; continue; }
             let ok = false;
             try { ok = await c.ed25519Verify(fromB64url(a.sig), ackSignedBytes(a.ack), fromB64url(o.device)); } catch { ok = false; }
             if (!ok) { bad++; continue; }

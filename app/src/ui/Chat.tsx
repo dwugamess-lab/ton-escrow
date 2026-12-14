@@ -17,7 +17,7 @@ import {
     timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent, ChatAccess, chatAccess,
     ChatPin, applyPin, pinCheck, pinFrom,
 } from '../chatCore';
-import { pinKey } from './lockedRules';
+import { isLoginPayload, pinKey } from './lockedRules';
 import { nftData } from '../chain';
 
 const OWNER_CHECK_MS = 30_000;
@@ -121,6 +121,9 @@ export function useChatAuth(me: string) {
         let stopModal: (() => void) | null = null; // also removed when the wallet connects (R11)
         try {
             const { payload } = await retryUnreachable(() => chatApi().proofPayload());
+            // A sign-in code must look like one (item 67 review, H5): never let the wallet sign a locked-chat
+            // device approval (96 characters) while the person thinks they are only signing in.
+            if (!isLoginPayload(payload)) throw new Error('The chat server sent a sign-in code in the wrong format. Nothing was signed. Try again later.');
             tc.setConnectRequestParameters({ state: 'ready', value: { tonProof: payload } });
             if (tc.connected) await tc.disconnect();
             const wallet = await new Promise<any>((resolve, reject) => {
