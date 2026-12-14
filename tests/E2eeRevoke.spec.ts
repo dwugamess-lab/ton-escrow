@@ -168,6 +168,22 @@ describe('on-chain device removal (item 61)', () => {
             expect(r.status).toBe(200);
             expect(n).toBe(3);
         });
+
+        it('a request the caller cancelled is not tried again, and leaves no listener behind (whole-picture review, Meta W2)', async () => {
+            let n = 0;
+            const ctl = new AbortController();
+            const { d } = deps(async () => { n++; ctl.abort(); throw new Error('aborted'); });
+            await expect(fetchWithRetries(d, 'https://toncenter.com/x', { signal: ctl.signal })).rejects.toThrow('aborted');
+            expect(n).toBe(1);
+            const sig = new AbortController().signal;
+            let added = 0, removed = 0;
+            const add = sig.addEventListener.bind(sig), rem = sig.removeEventListener.bind(sig);
+            (sig as any).addEventListener = (...a: any[]) => { added++; return (add as any)(...a); };
+            (sig as any).removeEventListener = (...a: any[]) => { removed++; return (rem as any)(...a); };
+            const ok = deps(async () => new Response('{}', { status: 200 }));
+            await fetchWithRetries(ok.d, 'https://toncenter.com/x', { signal: sig });
+            expect([added, removed]).toEqual([1, 1]);
+        });
     });
 });
 

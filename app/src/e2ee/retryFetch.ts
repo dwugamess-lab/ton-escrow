@@ -21,17 +21,22 @@ async function withTimeout(deps: RetryDeps, url: string, init: RequestInit | und
     const ms = deps.timeoutMs ?? FETCH_TIMEOUT_MS;
     const ctl = new AbortController();
     const outer = init?.signal;
-    if (outer) { if (outer.aborted) ctl.abort(); else outer.addEventListener('abort', () => ctl.abort(), { once: true }); }
+    const stop = () => ctl.abort();
+    if (outer) { if (outer.aborted) ctl.abort(); else outer.addEventListener('abort', stop, { once: true }); }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { ctl.abort(); reject(new Error('timed out')); }, ms); });
-    try { return await Promise.race([deps.fetch(url, { ...init, signal: ctl.signal }), timeout]); } finally { clearTimeout(timer); }
+    try { return await Promise.race([deps.fetch(url, { ...init, signal: ctl.signal }), timeout]); } finally {
+        clearTimeout(timer);
+        outer?.removeEventListener('abort', stop);   // no listener left behind per attempt (whole-picture review, Meta W2)
+    }
 }
 
 export async function fetchWithRetries(deps: RetryDeps, url: string, init?: RequestInit): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
         await deps.slot();
         let r: Response | null = null;
-        try { r = await withTimeout(deps, url, init); } catch (e) { if (attempt >= MAX_ATTEMPTS) throw e; }
+        // A caller that cancelled (its own signal) is never retried: only timeouts and network failures are.
+        try { r = await withTimeout(deps, url, init); } catch (e) { if (init?.signal?.aborted || attempt >= MAX_ATTEMPTS) throw e; }
         if (r && (r.ok || !RETRY_STATUSES.has(r.status) || attempt >= MAX_ATTEMPTS)) return r;
         await deps.sleep(1500 * attempt);
     }
