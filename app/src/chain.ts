@@ -36,6 +36,8 @@ function knownCodes() {
                 [deal.init!.code.hash().toString('hex')]: 'deal',
             } as Record<string, Kind>;
         })();
+        // If it ever fails, let the next call try again instead of failing forever (Meta AI, part 12).
+        codeHashes.catch(() => { codeHashes = null; });
     }
     return codeHashes;
 }

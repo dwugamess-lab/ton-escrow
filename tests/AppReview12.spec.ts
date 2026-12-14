@@ -39,6 +39,9 @@ describe('part 12: NFT and market reads', () => {
     it('an NFT that is not set up yet (init = 0) is unreadable', () => {
         expect(src('app/src/chain.ts')).toContain('if (r.stack.readBigNumber() === 0n) return null;');
     });
+    it('a failed code-hash setup is retried, not cached', () => {
+        expect(src('app/src/chain.ts')).toContain('codeHashes.catch(() => { codeHashes = null; });');
+    });
     it('the market scan saves its place only when it read everything new', () => {
         const c = src('app/src/chain.ts');
         expect(c).toMatch(/tx\.lt <= stop\) \{ complete = true; break pages; \}/);
