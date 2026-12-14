@@ -309,6 +309,33 @@ describe('key log: wallet approvals (item 58)', () => {
         env.E2EE_REVOKE = undefined;
     });
 
+    it('item 67 review H6: a wallet-only removal waits 24 h, unless the on-chain removal has landed', async () => {
+        const { d, head } = await firstDevice();
+        const d2 = dev();
+        const t2 = addEntry(2, head, d2, 'Laptop');
+        const r2 = await post(t2, devAuth(t2, d));
+        expect(r2.status).toBe(200);
+        const rm = entry({ seq: 3, prev: r2.data.hash, type: 'remove', target: pk(d2.signPk) });
+        env.E2EE_REVOKE = Address.parseRaw('0:' + 'ee'.repeat(32)).toString();
+        const w = await post(rm, await walletAuth(rm));
+        expect(w.status).toBe(200);
+        expect(w.data.pending).toBe(true);
+        expect(sent.some((m) => m.chat_id === ALICE && /asked to remove the device "Laptop"/.test(m.text))).toBe(true);
+        // the device being removed can't stop its own removal
+        const self = { device: pk(d2.signPk), sig: pk(sodium.crypto_sign_detached(cancelSigMessage(w.data.hash), d2.signSk)) };
+        expect((await call(ALICE, 'POST', '/api/keys/pending/cancel', self)).status).toBe(403);
+        // the transaction isn't on the chain yet: still waiting
+        expect((await call(ALICE, 'POST', '/api/keys/pending/onchain', {})).data).toEqual({ done: false, waiting: true });
+        // now it is: the removal goes in at once
+        revokedOnChain = new Map([[pk(d2.signPk), now()]]);
+        expect((await call(ALICE, 'POST', '/api/keys/pending/onchain', {})).data).toEqual({ done: true, waiting: false });
+        const log = await call(ALICE, 'GET', '/api/keys/' + alice.raw);
+        expect(log.data.seq).toBe(3);
+        expect(log.data.pending).toBeFalsy();
+        revokedOnChain = new Map();
+        env.E2EE_REVOKE = undefined;
+    });
+
     it('an existing device can stop a waiting wallet-only device; any device step also stops it', async () => {
         const { d, head } = await firstDevice();
         const t2 = addEntry(2, head, dev(), 'Thief');

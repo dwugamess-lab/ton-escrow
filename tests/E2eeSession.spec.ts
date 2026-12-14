@@ -66,7 +66,10 @@ const reads = {
     nftAddressByIndex: async (_c: Address, i: bigint) => { for (const [raw, info] of nfts) if (info.index === i) return Address.parseRaw(raw); return null; },
     codeHash: async () => null, saleState: async () => null, dealState: async () => null,
     publicKey: async (a: Address) => pubkeys.get(a.toRawString()) ?? null,
+    revocations: async () => onChainRevoked,
 } as unknown as ChainReads;
+/** Device keys the wallet "removed on-chain" (a wallet removal with one of these is instant, item 67 review H6). */
+let onChainRevoked = new Map<string, number>();
 const botSent: any[] = [];
 const server = createServer(() => reads, { fetch: async (_u, init) => { botSent.push(JSON.parse(String(init.body))); return new Response('{"ok":true}'); } });
 
@@ -184,9 +187,10 @@ beforeAll(async () => {
 beforeEach(async () => {
     db = new DatabaseSync(':memory:');
     db.exec(readFileSync(__dirname + '/../chat-server/schema.sql', 'utf8'));
+    onChainRevoked = new Map();
     env = {
         DB: d1(db), BOT_TOKEN: BOT, MSG_KEY: Buffer.alloc(32, 7).toString('base64'), TON_NETWORK: 'mainnet', FRONTEND_DOMAIN: DOMAIN,
-        FRONTEND_ORIGINS: ORIGIN, REGISTRY: addr('11').toString(), COLLECTIONS: COLLECTION.toString(), CHAT_ANY_ITEM: '1', E2EE: '1',
+        FRONTEND_ORIGINS: ORIGIN, REGISTRY: addr('11').toString(), COLLECTIONS: COLLECTION.toString(), CHAT_ANY_ITEM: '1', E2EE: '1', E2EE_REVOKE: Address.parseRaw('0:' + 'ee'.repeat(32)).toString(),
         BOT_USERNAME: 'TwinsealBot',
     };
     botSent.length = 0;
@@ -513,6 +517,7 @@ describe('more devices: join requests and older messages (item 61)', () => {
         const refused = await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'device', device: pk(b1.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(rm), b1.signSk)) } });
         expect(refused.status).toBe(400);
         expect(refused.data.error).toMatch(/use the wallet/);
+        onChainRevoked = new Map([[pk(b2.signPk), now()]]); // the app sends the on-chain removal first: no 24 h wait
         const rmNonce = (await call(bob.tg, 'GET', '/api/keys/nonce')).data.nonce;
         expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(bob.w, walletPayload(rmNonce, await entryHash(rm, C))) } })).status).toBe(200);
         bob.devices = bob.devices.filter((d) => d !== b2);
@@ -792,6 +797,7 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 5000);
         const l = await bob.log();
         const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(bob.devices[0].signPk) });
+        onChainRevoked = new Map([[pk(bob.devices[0].signPk), now()]]);
         const n = (await call(bob.tg, 'GET', '/api/keys/nonce')).data.nonce;
         expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(bob.w, walletPayload(n, await entryHash(rm, C))) } })).status).toBe(200);
         // Alice reads again (her app now knows the device was removed) and reports: all four texts go in
@@ -938,6 +944,13 @@ describe('lost all devices and a thief keeps one (item 61 follow-up)', () => {
         // ...so Alice removes the stolen phone with her wallet: instant
         const l2 = await alice.log();
         const rm = canonical({ v: 1, net: 'mainnet', wallet: alice.w.raw, seq: l2.seq + 1, prev: l2.head, type: 'remove', time: now(), target: pk(stolen.signPk) });
+        // a wallet-only removal waits 24 h (H6), and the stolen phone can't stop its own removal...
+        const n1 = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        const slow = await call(alice.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(n1, await entryHash(rm, C))) } });
+        expect(slow.data.pending).toBe(true);
+        expect((await cancel(stolen, slow.data.hash)).status).toBe(403);
+        // ...but with the on-chain removal transaction it is instant
+        onChainRevoked = new Map([[pk(stolen.signPk), now()]]);
         const n2 = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
         const r = await call(alice.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(n2, await entryHash(rm, C))) } });
         expect(r.status).toBe(200);

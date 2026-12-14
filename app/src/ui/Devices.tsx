@@ -53,7 +53,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         setBusy(true); setError(''); setNote('');
         try { await f(); } catch (e) {
             setError(e instanceof Error && /closed|reject|cancel/i.test(e.message) ? 'The wallet did not send anything. Check the list before you try again.'
-                : e instanceof Error && /^Removing "/.test(e.message) ? e.message : chatErrorText(e));
+                : e instanceof Error && /^(Removing "|The removal is on the blockchain)/.test(e.message) ? e.message : chatErrorText(e));
             setBusy(false);
             return;
         }
@@ -73,7 +73,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         let r: { backupReset: boolean };
         try { r = await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx, v.walletProof); } catch (e) {
             // The wallet may already have sent the 0.01 GRAM before a later step failed (round 3, Perplexity).
-            if (e instanceof Error && /closed|reject|cancel|noproof/i.test(e.message)) throw e;
+            if (e instanceof Error && (/closed|reject|cancel|noproof/i.test(e.message) || /^The removal is on the blockchain/.test(e.message))) throw e;
             throw new Error(`Removing "${d.name}" didn't finish. If your wallet showed a transaction, it was probably sent. Try again from this device within a day: it finishes the removal without asking you to pay again.`);
         }
         if (r.backupReset) setNote(`"${d.name}" might know your backup code. Make a new code below. Your old backup stays until the new one is saved.`);

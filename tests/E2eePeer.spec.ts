@@ -169,8 +169,9 @@ describe('wallet approvals checked by the peer (item 59)', () => {
         expect(await checkWalletApproval(noNet, w.raw, tooLate)).toBe(false);
         const fromFuture = { ...log.entries[0], at: T0 - 7200 };
         expect(await checkWalletApproval(noNet, w.raw, fromFuture)).toBe(false);
-        // any other wallet step must still be within an hour
-        expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'remove' }), at: T0 + 7200 }, T0)).toBe(false);
+        // a wallet-only removal can wait 24 h too (item 67 review, H6); any other wallet step must be within an hour
+        expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'remove' }), at: T0 + 25 * 3600 }, T0)).toBe(true);
+        expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'account' }), at: T0 + 7200 }, T0)).toBe(false);
         expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'remove' }), at: T0 + 600 }, T0)).toBe(true);
         expect(walletProofTimeOk({ entry: 'junk', at: T0 }, T0)).toBe(false);
     });

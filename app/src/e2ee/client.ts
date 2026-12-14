@@ -360,6 +360,22 @@ async function payRemovalOnce(target: string, sendTx: (to: string, gram: string,
 }
 
 /**
+ * After a wallet-approved removal step: when the server keeps it waiting (its 24 h rule for wallet-only removals,
+ * item 67 review H6) because the on-chain transaction hadn't landed yet, ask it to look again for up to ~2 minutes.
+ * Returns true once the removal is in the log.
+ */
+async function landRemoval(api: ChatClient, r: { pending: boolean }, wait = (ms: number) => new Promise((res) => setTimeout(res, ms))): Promise<boolean> {
+    if (!r.pending) return true;
+    if (!REVOKE_ADDRESS) return false;
+    for (let i = 0; i < 12; i++) {
+        await wait(10_000);
+        try { if ((await api.keyPendingOnChain()).done) return true; } catch { /* try again */ }
+    }
+    return false;
+}
+export const REMOVAL_SLOW = 'The removal is on the blockchain, so your other devices and the people you chat with already treat that device as removed. Twinseal\'s list will catch up: open Devices again in a few minutes.';
+
+/**
  * Remove a device: first the on-chain transaction from the person's own wallet (sendTx asks TON
  * Connect; the person pays about 0.01 GRAM plus network fee), then the log step, then a new account key
  * so the removed device can't read anything new.
@@ -384,8 +400,9 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
             if (!walletProof) throw new Error('Removing this device needs your wallet to approve it.');
             const { nonce } = await api.keyNonce();
             const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
-            await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+            const r = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
             byWallet = true;
+            if (!(await landRemoval(api, r))) throw new Error(REMOVAL_SLOW); // paid mark kept: a retry won't pay again
         }
         markPaid(target, false);
         await newAccountGeneration(api, me, device);
@@ -399,7 +416,8 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
 /**
  * Lost every trusted device and a lost or stolen one is still in the log (it could keep stopping new
  * devices)? The WALLET removes it: the on-chain transaction (when removal is switched on), then a
- * wallet-approved remove step. Instant; a new account key follows as soon as one of your devices is active.
+ * wallet-approved remove step. Instant once the transaction is on the blockchain (without it, a wallet-only removal
+ * waits 24 h: item 67 review, H6); a new account key follows as soon as one of your devices is active.
  */
 export async function removeWithWallet(api: ChatClient, me: string, target: string,
     walletProof: (payload: string) => Promise<WalletProof>, sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
@@ -409,7 +427,8 @@ export async function removeWithWallet(api: ChatClient, me: string, target: stri
     const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'remove', time: now, target });
     const { nonce } = await api.keyNonce();
     const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
-    await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    const step = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    if (!(await landRemoval(api, step))) throw new Error(REMOVAL_SLOW); // paid mark kept: a retry won't pay again
     markPaid(target, false);
 }
 

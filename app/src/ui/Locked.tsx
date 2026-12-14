@@ -403,7 +403,7 @@ function LostDevices({ v }: { v: LockedView }) {
                     <div className="devmain"><b className="ellipsis">{d.name}</b><span className="small muted">{d.kind === 'desktop' ? 'Computer' : 'Phone'} · key {keyTag(d.signPk)} · added {new Date(d.addedAt * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span></div>
                     <button className="ghost small" disabled={!!busy} onClick={async () => {
                         setBusy(d.signPk); setError('');
-                        try { await v.removeWithWallet(d.signPk); } catch (e) { setError(e instanceof Error && /closed|noproof|reject/i.test(e.message) ? 'The wallet did not approve. Check the list before you try again.' : chatErrorText(e)); } finally { setBusy(''); }
+                        try { await v.removeWithWallet(d.signPk); } catch (e) { setError(e instanceof Error && /closed|noproof|reject/i.test(e.message) ? 'The wallet did not approve. Check the list before you try again.' : e instanceof Error && /^The removal is on the blockchain/.test(e.message) ? e.message : chatErrorText(e)); } finally { setBusy(''); }
                     }}>{busy === d.signPk ? 'Waiting for wallet…' : 'Remove'}</button>
                 </div>
             ))}

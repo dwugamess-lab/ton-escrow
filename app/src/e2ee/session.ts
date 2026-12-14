@@ -188,7 +188,7 @@ export class LockedChat {
         return this.sealAndSend(text, peer.state);
     }
 
-    private async sealAndSend(text: string, peer: LogState): Promise<{ state: 'sent'; seq: number; envelope: string }> {
+    private async sealAndSend(text: string, peer: LogState, beforeSend?: () => Promise<void>): Promise<{ state: 'sent'; seq: number; envelope: string }> {
         // Every way out (a new text AND waiting texts) stops while the daily check is too old (item 67 review, P4-X1).
         if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
         const mine = await this.o.myLog();
@@ -208,6 +208,7 @@ export class LockedChat {
             recipients: [fromB64url(mine.account.pk), fromB64url(peer.account!.pk)],
         });
         const env64 = toB64(envelope);
+        if (beforeSend) await beforeSend();
         const r = await this.o.transport.send(this.o.chatId, env64);
         this.addToGraph(b64url(hash), []);
         // The envelope goes back too, so the screen can tell its own row from one the server swapped in
@@ -241,8 +242,8 @@ export class LockedChat {
         if (was) await this.o.store.set(this.sendingKey(), '');
         let sent = 0;
         while (box.length) {
-            await this.o.store.set(this.sendingKey(), box[0]);
-            await this.sealAndSend(box[0], peer.state);
+            // Marked just before it leaves: a stop BEFORE this (e.g. the daily check is too old) is not a maybe-sent.
+            await this.sealAndSend(box[0], peer.state, () => this.o.store.set(this.sendingKey(), box[0]));
             box.shift();
             sent++;
             await this.saveOutbox(box);

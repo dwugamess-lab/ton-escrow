@@ -159,9 +159,11 @@ export const PENDING_KEPT = 7 * 24 * 3600;
 export function walletProofTimeOk(se: { entry: string; at: number }, timestamp: number): boolean {
     const age = se.at - timestamp;
     if (age < -3600) return false; // from the future
-    let isAdd = false;
-    try { isAdd = JSON.parse(se.entry)?.type === 'add'; } catch { return false; }
-    return age <= (isAdd ? WALLET_ADD_WAIT + PENDING_KEPT + 3600 : 3600);
+    // Every wallet-only step that can wait 24 h (a new device, bringing back an expired one, and a removal: item 67
+    // review, H6) goes into the log only when someone taps Finish, so its proof can be older by that much.
+    let waits = false;
+    try { waits = ['add', 'renew', 'remove'].includes(JSON.parse(se.entry)?.type); } catch { return false; }
+    return age <= (waits ? WALLET_ADD_WAIT + PENDING_KEPT + 3600 : 3600);
 }
 
 /** Checks one wallet approval of one entry. */

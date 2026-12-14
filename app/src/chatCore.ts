@@ -162,6 +162,7 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         keyNonce: () => call<{ nonce: string }>('GET', '/api/keys/nonce'),
         keyStep: (entry: string, auth: unknown) => call<{ pending: boolean; seq: number; hash: string; readyAt?: number }>('POST', '/api/keys', { entry, auth }),
         keyFinish: () => call<{ ok: true }>('POST', '/api/keys/pending/finish', {}),
+        keyPendingOnChain: () => call<{ done: boolean; waiting: boolean }>('POST', '/api/keys/pending/onchain', {}),
         keyRequest: (card: { signPk: string; boxPk: string; kind: string; name: string }) => call<{ ok: true; expiresAt: number }>('POST', '/api/keys/request', { card }),
         keyRequests: () => call<{ requests: { card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }; at: number }[] }>('GET', '/api/keys/requests'),
         legacy: (id: string) => call<{ label: string; section: { accountPk: string; blob: string } | null }>('GET', `/api/chats/${encodeURIComponent(id)}/legacy`),
