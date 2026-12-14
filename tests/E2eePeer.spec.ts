@@ -7,6 +7,8 @@ import { Address, beginCell, storeStateInit } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { e2eeReady, deriveDeviceKeys, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
+import { PENDING_KEPT, walletProofTimeOk } from '../app/src/e2ee/peer';
+import { WALLET_ADD_WAIT } from '../app/src/e2ee/keylog';
 import {
     CERT_SECONDS, GENESIS, StoredEntry, b64url, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns,
 } from '../app/src/e2ee/keylog';
@@ -160,8 +162,17 @@ describe('wallet approvals checked by the peer (item 59)', () => {
         const log = await new LogBuilder(w).add(dev(), 'wallet', T0, { stateInit: true });
         const moved = { ...log.entries[0], hash: 'cd'.repeat(32) };
         expect(await checkWalletApproval(noNet, w.raw, moved)).toBe(false);
-        const late = { ...log.entries[0], at: T0 + 7200 };
-        expect(await checkWalletApproval(noNet, w.raw, late)).toBe(false);
+        // a wallet-only new device is stored when the person taps Finish after the 24 h wait (F3): accepted
+        const afterWait = { ...log.entries[0], at: T0 + 25 * 3600 };
+        expect(await checkWalletApproval(noNet, w.raw, afterWait)).toBe(true);
+        const tooLate = { ...log.entries[0], at: T0 + WALLET_ADD_WAIT + PENDING_KEPT + 2 * 3600 };
+        expect(await checkWalletApproval(noNet, w.raw, tooLate)).toBe(false);
+        const fromFuture = { ...log.entries[0], at: T0 - 7200 };
+        expect(await checkWalletApproval(noNet, w.raw, fromFuture)).toBe(false);
+        // any other wallet step must still be within an hour
+        expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'remove' }), at: T0 + 7200 }, T0)).toBe(false);
+        expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'remove' }), at: T0 + 600 }, T0)).toBe(true);
+        expect(walletProofTimeOk({ entry: 'junk', at: T0 }, T0)).toBe(false);
     });
 
     it('a server that invents a device for someone is caught', async () => {

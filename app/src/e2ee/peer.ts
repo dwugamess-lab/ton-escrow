@@ -17,7 +17,7 @@
 import { Address, Cell, contractAddress, loadStateInit } from '@ton/core';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import {
-    CryptoFns, KeyLogError, LogState, StoredEntry, TonProofLike, activeDevices, replayLog, splitWalletPayload,
+    CryptoFns, KeyLogError, LogState, StoredEntry, TonProofLike, WALLET_ADD_WAIT, activeDevices, replayLog, splitWalletPayload,
 } from './keylog';
 
 export class PeerCheckError extends Error {
@@ -152,6 +152,18 @@ export type PeerEnv = {
 /** How long one on-chain removal scan is reused (ms). A removal takes about this long to settle on-chain anyway. */
 export const REVOCATION_CACHE_MS = 60_000;
 
+/** The server keeps a waiting wallet-only device this long after it became ready (chat-server cleanup). */
+export const PENDING_KEPT = 7 * 24 * 3600;
+
+/** Is a wallet proof's time right for when the server stored this entry? */
+export function walletProofTimeOk(se: { entry: string; at: number }, timestamp: number): boolean {
+    const age = se.at - timestamp;
+    if (age < -3600) return false; // from the future
+    let isAdd = false;
+    try { isAdd = JSON.parse(se.entry)?.type === 'add'; } catch { return false; }
+    return age <= (isAdd ? WALLET_ADD_WAIT + PENDING_KEPT + 3600 : 3600);
+}
+
 /** Checks one wallet approval of one entry. */
 export async function checkWalletApproval(env: PeerEnv, wallet: string, se: StoredEntry): Promise<boolean> {
     if (se.auth.by !== 'wallet') return false;
@@ -162,7 +174,10 @@ export async function checkWalletApproval(env: PeerEnv, wallet: string, se: Stor
     try { parts = splitWalletPayload(p.payload); } catch { return false; }
     if (parts.hash !== se.hash) return false;
     // The proof must be from around when the server got the entry (the server can't move a proof to a later step: its payload names the step).
-    if (Math.abs(p.timestamp - se.at) > 3600) return false;
+    // A wallet-only new device goes into the log only after its 24 h wait, when the person taps Finish (the
+    // server keeps the waiting row up to 7 more days), so its proof is older by that much (item 67 review, F3:
+    // before, everyone refused that person's whole key log after the wait).
+    if (!walletProofTimeOk(se, p.timestamp)) return false;
     let key = stateInit ? keyFromStateInit(wallet, stateInit) : null;
     if (!key) {
         key = env.keyCache?.get(wallet) ?? null;

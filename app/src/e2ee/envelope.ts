@@ -204,7 +204,13 @@ export type ParsedEnvelope = {
 };
 
 /** Read an envelope's public parts without any keys. Throws on any malformed byte. */
+/** No real envelope comes near this (largest text bucket + signature + seals + header); refused before parsing (item 67 review, P1-C2). */
+export const MAX_ENVELOPE_BYTES = 16_384;
+/** The encrypted body is the padded text plus a small fixed overhead; anything bigger is refused. */
+export const MAX_BODY_BYTES = PAD_BUCKETS[PAD_BUCKETS.length - 1] + 1024;
+
 export function parseEnvelope(envelope: Uint8Array): ParsedEnvelope {
+    if (envelope.length > MAX_ENVELOPE_BYTES) throw new Error('envelope too big');
     const r = new Reader(envelope);
     const header = readHeader(r);
     const headerBytes = envelope.subarray(0, r.offset);
@@ -218,6 +224,7 @@ export function parseEnvelope(envelope: Uint8Array): ParsedEnvelope {
     const nonce = r.take(NONCE_BYTES).slice();
     const aadEnd = r.offset;
     const bodyLen = r.u32();
+    if (bodyLen > MAX_BODY_BYTES) throw new Error('body too big');
     const body = r.take(bodyLen).slice();
     const unsignedEnd = r.offset;
     const outerSig = r.take(64).slice();

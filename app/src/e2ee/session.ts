@@ -280,10 +280,10 @@ export class LockedChat {
         return out;
     }
 
-    /** Messages that later messages point to but that never reached this device. */
     /** Has this device received or sent the message with this hash? */
     knows(hash: string): boolean { return this.known.has(hash); }
 
+    /** Messages that later messages point to but that never reached this device. */
     missingNow(): string[] {
         return [...this.referenced].filter((x) => !this.known.has(x));
     }

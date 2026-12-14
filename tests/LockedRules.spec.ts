@@ -66,3 +66,10 @@ describe('locked chat rules', () => {
         expect(keyTag('ab-cd_ef12')).toBe('ABCDEF');
     });
 });
+
+import { parseEnvelope, MAX_ENVELOPE_BYTES } from '../app/src/e2ee/envelope';
+describe('envelope size cap (item 67 review, P1-C2)', () => {
+    it('a huge envelope is refused before parsing', () => {
+        expect(() => parseEnvelope(new Uint8Array(MAX_ENVELOPE_BYTES + 1))).toThrow(/too big/);
+    });
+});
