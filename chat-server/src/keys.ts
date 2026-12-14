@@ -208,6 +208,8 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
         const p = await kdb(env).prepare('SELECT * FROM key_pending WHERE wallet = ?').bind(m.wallet).first() as PendingRow | null;
         if (!p) throw d.fail(404, 'Nothing is waiting');
+        // Only the Telegram account that started the wait can finish it (item 67 review, L18).
+        if (Number(p.tg_id) !== Number(m.tg.id)) throw d.fail(403, 'This new device was started from another Telegram account. Finish it there, or add it again here.', 'key-other-account');
         const t = d.now();
         if (t < p.ready_at) throw d.fail(409, `Still waiting for safety. Try again in about ${Math.ceil((p.ready_at - t) / 3600)} hours.`, 'key-waiting');
         const { state } = await loadLog(env, m.wallet);

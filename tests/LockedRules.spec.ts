@@ -1,6 +1,6 @@
 // Item 67 review, parts 10-11 (all 8 AIs agreed the fix list in rounds 1-3).
 import { buildReport, ChatError } from '../app/src/chatCore';
-import { clampReadyAt, hadLog, isTamperStop, keyTag, LOG_GONE_TEXT, MAX_PENDING_WAIT_S, pendingIsDevice, rememberLog, stopText, uniqueDevices } from '../app/src/ui/lockedRules';
+import { clampReadyAt, hadLog, isTamperStop, keyTag, LOG_GONE_TEXT, MAX_PENDING_WAIT_S, pendingIsDevice, rememberLog, stopText, uniqueDevices, pinKey } from '../app/src/ui/lockedRules';
 
 describe('report stretch with gaps (D3)', () => {
     const rows = [1, 2, 3, 4, 5].map((seq) => ({ seq }));
@@ -71,5 +71,19 @@ import { parseEnvelope, MAX_ENVELOPE_BYTES } from '../app/src/e2ee/envelope';
 describe('envelope size cap (item 67 review, P1-C2)', () => {
     it('a huge envelope is refused before parsing', () => {
         expect(() => parseEnvelope(new Uint8Array(MAX_ENVELOPE_BYTES + 1))).toThrow(/too big/);
+    });
+});
+
+describe('chat pins per wallet (item 67 N8)', () => {
+    it('keys a pin by the wallet (any spelling) and the chat', () => {
+        const { Address } = require('@ton/core');
+        const a = new Address(0, Buffer.alloc(32, 1));
+        const b = new Address(0, Buffer.alloc(32, 2));
+        expect(pinKey(a.toString(), 'c1')).toBe(pinKey(a.toRawString(), 'c1'));
+        expect(pinKey(a.toString({ bounceable: false }), 'c1')).toBe(pinKey(a.toRawString(), 'c1'));
+        expect(pinKey(a.toString(), 'c1')).not.toBe(pinKey(b.toString(), 'c1'));
+        expect(pinKey(a.toString(), 'c1')).not.toBe(pinKey(a.toString(), 'c2'));
+        expect(pinKey('', 'c1')).toBe('?|c1');
+        expect(pinKey('junk', 'c1')).toBe('?|c1');
     });
 });

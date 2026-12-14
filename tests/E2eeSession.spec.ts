@@ -258,6 +258,19 @@ describe('locked messages: two people, two devices each (item 60)', () => {
         expect((await call(bob.tg, 'GET', `/api/chats/${chatId}/verify`)).data.ok).toBe(true);
     });
 
+    it('three sends at the same moment from one device all arrive, with new counters (item 67 H10)', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const sA = await alice.session(chatId, bob, a1);
+        const sB = await bob.session(chatId, alice, b1);
+        const sent = await Promise.all([sA.send('one'), sA.send('two'), sA.send('three')]);
+        expect(sent.map((x) => x.state)).toEqual(['sent', 'sent', 'sent']);
+        const r = await sB.receive(await bob.rows(chatId));
+        expect(r.problems).toEqual([]);
+        expect(r.messages.map((m) => m.text)).toEqual(['one', 'two', 'three']);
+        expect(r.messages.every((m) => m.flags.length === 0)).toBe(true);
+    });
+
     it('a new device on the other side shows a "security key changed" notice before the next send', async () => {
         const a1 = await alice.addDevice('A phone');
         const b1 = await bob.addDevice('B phone');
@@ -451,7 +464,9 @@ describe('more devices: join requests and older messages (item 61)', () => {
         await sB2.send('Test 3');
         expect((await tick(sA, alice, seenA)).missing).toEqual([]);
         expect((await tick(sB1, bob, seenB1)).missing).toEqual([]);
-        // the phone removes the PC, new chat key without it
+        // the phone removes the PC a few seconds later, new chat key without it
+        const realNow = Date.now.bind(Date);
+        const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 5000);
         const l = await bob.log();
         const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(b2.signPk) });
         expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'device', device: pk(b1.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(rm), b1.signSk)) } })).status).toBe(200);
@@ -473,6 +488,12 @@ describe('more devices: join requests and older messages (item 61)', () => {
         ra = await tick(sA, alice, seenA);
         expect(ra).toMatchObject({ problems: [], missing: [] });
         expect(ra.texts).toContain('Test 6');
+        // a report made later still carries Test 3: its PC was active when it was sent (N3 uses the removal time)
+        const sAlater = await alice.session(chatId, bob, a1);
+        const all = await alice.rows(chatId);
+        await sAlater.receive(all);
+        expect((await sAlater.reveal(all)).map((x) => x.text)).toEqual(expect.arrayContaining(['Test 3', 'Test 6']));
+        clock.mockRestore();
         // the seller phone, open the whole time
         const rb = await tick(sB1, bob, seenB1);
         expect(rb.problems).toEqual([]);
@@ -647,6 +668,9 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         await sA.send('No, only escrow.');
         await sB.send('Then send 50 GRAM first as a deposit');
         const rows = await alice.rows(chatId);
+        // the app always reads (and checks) the rows before a report; reveal shares only rows receive accepted (N3)
+        expect(await sA.reveal(rows)).toEqual([]);
+        await sA.receive(rows);
         return { sA, rows, items: await sA.reveal(rows) };
     }
     const report = (items: unknown) => call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'asked to pay outside', locked: items });
@@ -682,7 +706,9 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         const sB2 = await bob.session(other, alice, bob.devices[0]);
         await sB2.send('Then send 50 GRAM first as a deposit');
         const sA2 = await alice.session(other, bob, alice.devices[0]);
-        const [fromOther] = await sA2.reveal(await alice.rows(other));
+        const otherRows = await alice.rows(other);
+        await sA2.receive(otherRows);
+        const [fromOther] = await sA2.reveal(otherRows);
         expect((await report([...items.slice(0, 3), { ...fromOther, seq: items[3].seq }])).data.error).toMatch(/does not match/);
         expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 0 });
     });

@@ -251,7 +251,8 @@ export function parseAuth(a: unknown): KeyAuth {
 
 // ---------- state ----------
 
-export type DeviceState = { card: DeviceCard; addedSeq: number; addedAt: number; expires: number; removed: boolean; byWallet: boolean };
+export type DeviceState = { card: DeviceCard; addedSeq: number; addedAt: number; expires: number; removed: boolean; byWallet: boolean;
+    /** When it was removed (log time, or the on-chain time if earlier). */ removedAt?: number };
 
 export type LogState = {
     net: Net;
@@ -343,6 +344,7 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
             const t = s.devices.get(e.target!);
             if (!t || t.removed) throw bad('device is not in this log');
             t.removed = true;
+            t.removedAt = at;
             if (s.account?.sealedTo?.includes(e.target!)) s.account.stale = true;
             break;
         }
@@ -387,7 +389,7 @@ export async function replayLog(net: Net, wallet: string, entries: StoredEntry[]
     // Removed on-chain = removed, whatever the log says.
     if (revoked) for (const k of revoked.keys()) {
         const d = s.devices.get(k);
-        if (d) d.removed = true;
+        if (d) { d.removed = true; d.removedAt = Math.min(d.removedAt ?? Infinity, revoked.get(k)!); }
         if (s.account?.sealedTo?.includes(k)) s.account.stale = true;
     }
     return s;

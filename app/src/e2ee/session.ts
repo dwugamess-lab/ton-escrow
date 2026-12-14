@@ -82,6 +82,7 @@ export type SessionOpts = {
 
 export class LockedChat {
     private known = new Set<string>();     // message hashes received or sent (b64url)
+    private reportable = new Set<string>(); // hashes receive() accepted from a device active at that time (N3)
     private heads = new Set<string>();     // newest messages nobody has referred to yet
     private referenced = new Set<string>();
     private ids = new Set<string>();       // message ids seen (replay check)
@@ -143,6 +144,20 @@ export class LockedChat {
         return r;
     }
 
+    private queue: Promise<unknown> = Promise.resolve();
+    /**
+     * One send or flush at a time for this chat on this device (item 67 H10/N4): two sends at once could take the
+     * same counter (the server then refuses one), and two tabs flushing could send a waiting text twice. Across tabs
+     * the browser's Web Locks are used when it has them.
+     */
+    private serial<T>(fn: () => Promise<T>): Promise<T> {
+        const locks = (globalThis as any).navigator?.locks;
+        const run = () => (locks?.request ? locks.request(`twinseal-locked:${this.o.chatId}`, fn) as Promise<T> : fn());
+        const p = this.queue.then(run, run);
+        this.queue = p.catch(() => undefined);
+        return p;
+    }
+
     private async nextCounter(): Promise<number> {
         const cur = Number((await this.o.store.get(this.counterKey())) ?? '0') || 0;
         const next = cur + 1;
@@ -151,7 +166,10 @@ export class LockedChat {
     }
 
     /** Send one text. Returns 'waiting' when the other person has no locked-chat keys yet (the text waits on this phone). */
-    async send(text: string): Promise<{ state: 'sent'; seq: number; envelope: string } | { state: 'waiting' }> {
+    send(text: string): Promise<{ state: 'sent'; seq: number; envelope: string } | { state: 'waiting' }> {
+        return this.serial(() => this.sendNow(text));
+    }
+    private async sendNow(text: string): Promise<{ state: 'sent'; seq: number; envelope: string } | { state: 'waiting' }> {
         await e2eeReady();
         const peer = await this.checkPeer();
         if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
@@ -204,7 +222,8 @@ export class LockedChat {
     async waiting(): Promise<string[]> { return this.outbox(); }
 
     /** If the other person now has keys, send every waiting text, in order, unchanged. Returns how many went. */
-    async flushWaiting(): Promise<number> {
+    flushWaiting(): Promise<number> { return this.serial(() => this.flushNow()); }
+    private async flushNow(): Promise<number> {
         const box = await this.outbox();
         if (!box.length) return 0;
         const peer = await this.checkPeer();
@@ -274,6 +293,9 @@ export class LockedChat {
             const hash = b64url(opened.hash);
             if (flags.includes('replayed')) { out.problems.push({ seq: row.seq, reason: 'this message was sent again (replayed)' }); continue; }
             this.addToGraph(hash, h.seen.map(b64url));
+            // Only rows the server's report check will also accept go into a report (item 67, N3): one row from
+            // a removed or expired device would make Twinseal refuse the WHOLE report.
+            if ((!ds.removed || (ds.removedAt !== undefined && row.at < ds.removedAt)) && ds.expires > row.at) this.reportable.add(hash);
             out.messages.push({ seq: row.seq, mine: fromMe, text: opened.text, at: row.at, hash, device, ...messageFlags(opened.text), flags });
         }
         out.missing = this.missingNow();
@@ -291,7 +313,8 @@ export class LockedChat {
     /**
      * For a scam report (item 63): open these rows again and return what the reporter will show
      * Twinseal: the text, plus the sender's own signature over it. No side effects on this session.
-     * Rows this device can't open are left out (the report then covers only the newest rows it can).
+     * Rows this device can't open, or that receive() did not accept cleanly (removed or expired sender device),
+     * are left out; the report marks them as gaps.
      */
     async reveal(rows: ServerLockedRow[]): Promise<{ seq: number; text: string; kind: number; innerSig: string }[]> {
         await e2eeReady();
@@ -303,6 +326,7 @@ export class LockedChat {
                 const acc = this.o.accountKeys.find((k) => p.seals.some((s) => b64url(s.accountPk) === b64url(k.pk)));
                 if (!acc) continue;
                 const o = openMessage(bytes, acc, { network: this.o.net, chatId: this.o.chatId, wallets: [this.o.me, this.o.peer] });
+                if (!this.reportable.has(b64url(o.hash))) continue; // goes as a marked gap instead (N3)
                 out.push({ seq: row.seq, text: o.text, kind: o.kind, innerSig: b64url(o.innerSig) });
             } catch { /* not readable here */ }
         }

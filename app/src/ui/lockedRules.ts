@@ -1,4 +1,5 @@
 // Locked chat rules without React or build settings, so tests can load them (item 67 review, parts 10-11).
+import { Address } from '@ton/core';
 import { chatErrorText } from '../chatCore';
 
 /** A device approved with the wallet only waits 24 h; a server time further away than this is not believed (D11). */
@@ -65,3 +66,10 @@ export function uniqueDevices<T extends { signPk: string }>(rows: T[]): { rows: 
     for (const d of rows) { if (seen.has(d.signPk)) continue; seen.add(d.signPk); out.push(d); }
     return { rows: out, repeated: rows.length - out.length };
 }
+
+/** Pins are kept per wallet AND chat (item 67 N8): switching the chat wallet on this phone must not look like tampering. */
+export const pinKey = (wallet: string | null | undefined, chatId: string): string => {
+    let w = '?';
+    try { if (wallet) w = Address.parse(wallet).toRawString(); } catch { w = '?'; }
+    return `${w}|${chatId}`;
+};

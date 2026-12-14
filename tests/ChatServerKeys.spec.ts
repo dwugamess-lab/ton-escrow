@@ -278,6 +278,13 @@ describe('key log: wallet approvals (item 58)', () => {
         expect(early.data.error).toMatch(/Still waiting/);
         const later = Date.now() + 24 * 3600 * 1000 + 1000;
         jest.spyOn(Date, 'now').mockReturnValue(later);
+        // started from another Telegram account: refused (L18)
+        const realTg = (db.prepare('SELECT tg_id FROM key_pending').get() as any).tg_id;
+        db.prepare('UPDATE key_pending SET tg_id = ?').run(realTg + 1);
+        const other = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
+        expect(other.status).toBe(403);
+        expect(other.data.error).toMatch(/another Telegram account/);
+        db.prepare('UPDATE key_pending SET tg_id = ?').run(realTg);
         const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
         expect(fin.status).toBe(200);
         expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.seq).toBe(2);

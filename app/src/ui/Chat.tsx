@@ -17,6 +17,7 @@ import {
     timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent, ChatAccess, chatAccess,
     ChatPin, applyPin, pinCheck, pinFrom,
 } from '../chatCore';
+import { pinKey } from './lockedRules';
 import { nftData } from '../chain';
 
 const OWNER_CHECK_MS = 30_000;
@@ -67,7 +68,7 @@ const markLinked = () => { try { localStorage.setItem(LINKED_KEY, '1'); } catch 
 const usedChatHere = () => { try { return localStorage.getItem(LINKED_KEY) === '1'; } catch { return false; } };
 
 // Locked chat pins (item 67 review, parts 10-11 debate D2 + R4): kept on this phone per chat id.
-const PINS_KEY = 'twinseal_chat_pins_v1';
+const PINS_KEY = 'twinseal_chat_pins_v2'; // v2: keyed by wallet + chat id (N8)
 const MAX_PINS = 500;
 /** The saved pins; null when the saved list is damaged (it is never quietly treated as "no pins"). */
 function readPins(): Record<string, ChatPin> | null {
@@ -464,6 +465,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const feed = useRef<HTMLDivElement>(null);
     const [pinErr, setPinErr] = useState('');
     const pinRef = useRef<ChatPin | undefined>(undefined);
+    useEffect(() => { pinRef.current = undefined; }, [me]); // another wallet: its own pin (N8)
     /** Check a server answer against this chat's pin; null (and a stop) when it changed (D2 + R4). */
     const accept = useCallback((d: ChatDetail): ChatDetail | null => {
         let pins = pinRef.current ? null : readPins();
@@ -474,13 +476,13 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
             setPinErr("Locked chat stopped: this device's saved chat checks were damaged and were reset. Nothing was sent. Close the chat and open it again; if the other person's wallet looks different from before, don't trust it.");
             return null;
         }
-        const pin = pinRef.current ?? pins?.[d.id];
+        const pin = pinRef.current ?? pins?.[pinKey(me, d.id)];
         let why = pinCheck(pin, d);
         if (!why && d.me && me && !sameAddr(d.me, me)) why = "Locked chat stopped: the server named a different wallet for you. Nothing was sent.";
         if (why) { setPinErr(why); return null; }
         const next = pinFrom(d, pin);
         pinRef.current = next;
-        savePin(d.id, next);
+        savePin(pinKey(me, d.id), next);
         return applyPin(d, next);
     }, [me]);
     const id = chat?.id ?? (target.kind === 'id' ? target.id : null);
