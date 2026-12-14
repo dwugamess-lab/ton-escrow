@@ -144,5 +144,13 @@ describe('on-chain device removal (item 61)', () => {
             await expect(fetchWithRetries(d, 'https://tonapi.io/x')).rejects.toThrow('offline');
             expect(n).toBe(MAX_ATTEMPTS);
         });
+
+        it('a request that never answers times out and is tried again (item 67 review, P3-C4)', async () => {
+            let n = 0;
+            const { d } = deps(async () => { n++; return n < 3 ? new Promise<Response>(() => { /* hangs */ }) : new Response('{}', { status: 200 }); });
+            const r = await fetchWithRetries({ ...d, timeoutMs: 20 }, 'https://toncenter.com/x');
+            expect(r.status).toBe(200);
+            expect(n).toBe(3);
+        });
     });
 });

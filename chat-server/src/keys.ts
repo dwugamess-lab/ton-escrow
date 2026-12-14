@@ -53,7 +53,12 @@ export const KEY_LIMITS = {
 };
 
 export const e2eeOn = (env: KeysEnv) => env.E2EE === '1';
-const net = (env: KeysEnv) => ((env.TON_NETWORK || 'testnet') === 'mainnet' ? 'mainnet' : 'testnet') as 'mainnet' | 'testnet';
+// No silent default (item 67 review): a missing or misspelt TON_NETWORK stops locked chat instead of quietly
+// checking keys against the wrong network.
+const net = (env: KeysEnv): 'mainnet' | 'testnet' => {
+    if (env.TON_NETWORK === 'mainnet' || env.TON_NETWORK === 'testnet') return env.TON_NETWORK;
+    throw Object.assign(new Error('Locked chat is not set up on this server (network)'), { status: 503 });
+};
 const kdb = (env: KeysEnv) => env.KEYS_DB ?? env.DB;
 
 type Row = { wallet: string; seq: number; hash: string; entry: string; auth: string; at: number };
