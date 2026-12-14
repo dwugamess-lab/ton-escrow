@@ -13,7 +13,7 @@ export type Overview = { devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash
 /** code/groups/step: a new code being made (not saved until the person types two groups back, item 67 review C3).
  *  exposed: a removed device may know the current code; the old backup stays until a new one is saved. */
 export type Backup = { on: boolean | null; available?: boolean; exposed?: boolean; code?: string; groups?: [number, number]; step?: 'show' | 'confirm' };
-export type Confirm = { kind: 'approve'; join: JoinRow } | { kind: 'remove'; device: DeviceRow }
+export type Confirm = { kind: 'approve'; join: JoinRow } | { kind: 'remove'; device: DeviceRow } | { kind: 'leave'; only: boolean }
     | { kind: 'stop'; hash: string; name: string; removal?: boolean } | { kind: 'backupOff' } | null;
 
 
@@ -91,6 +91,16 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         }
         if (r.backupReset) setNote(`"${d.name}" might know your backup code. Make a new code below. Your old backup stays until the new one is saved.`);
     });
+    /** This device takes itself out: no wallet, no transaction; the devices it paired stay (round 3, Perplexity). */
+    const leave = async () => {
+        setBusy(true); setError(''); setNote('');
+        try {
+            const c = await import('../e2ee/client');
+            await c.removeThisDevice(api(), v.me, v.device()!);
+        } catch (e) { setError(e instanceof Error && /^A device removal is waiting/.test(e.message) ? e.message : chatErrorText(e)); setBusy(false); return; }
+        // Its keys are gone: no list to refresh here. The chat screen shows the set-up card again.
+        setConfirm(null); setBusy(false); v.reload(); onClose();
+    };
     const stopWaiting = (hash: string) => run(async () => {
         const c = await import('../e2ee/client');
         await c.stopWaitingDevice(api(), v.device()!, hash);
@@ -112,15 +122,15 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         setBackup({ on: false, available: true });
     });
     return <DevicesView o={o} error={error} note={note} busy={busy} confirm={confirm} setConfirm={setConfirm} hidden={hidden}
-        onDecline={(k) => setHidden((h) => new Set(h).add(k))} declined={hidden.size > 0} onApprove={approve} onPairCode={showCode} onRemove={remove} onStop={stopWaiting} onClose={onClose}
+        onDecline={(k) => setHidden((h) => new Set(h).add(k))} declined={hidden.size > 0} onApprove={approve} onPairCode={showCode} onRemove={remove} onLeave={leave} onStop={stopWaiting} onClose={onClose}
         backup={backup} onBackupOn={backupOn} onBackupOff={backupOff} onCodeSaved={() => setBackup((b) => ({ ...b, step: 'confirm' }))}
         onBackupSave={backupSave} onShowCode={() => setBackup((b) => ({ ...b, step: 'show' }))} onBackupDrop={() => { setError(''); setBackup((b) => ({ ...b, code: undefined, groups: undefined, step: undefined })); }} />;
 }
 
 /** The sheet itself, without loading (also used by the screenshot check). */
-export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onPairCode, onRemove, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved, onBackupSave, onShowCode, onBackupDrop }: {
+export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onPairCode, onRemove, onLeave, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved, onBackupSave, onShowCode, onBackupDrop }: {
     o: Overview | null; error: string; note?: string; busy: boolean; confirm: Confirm; setConfirm: (c: Confirm) => void; hidden: Set<string>; declined?: boolean;
-    onDecline: (signPk: string) => void; onApprove: (j: JoinRow) => void; onPairCode?: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onStop: (hash: string) => void; onClose: () => void;
+    onDecline: (signPk: string) => void; onApprove: (j: JoinRow) => void; onPairCode?: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onLeave?: () => void; onStop: (hash: string) => void; onClose: () => void;
     backup: Backup; onBackupOn: () => void; onBackupOff: () => void; onCodeSaved: () => void;
     onBackupSave?: (typed: [string, string]) => void; onShowCode?: () => void; onBackupDrop?: () => void;
 }) {
@@ -186,6 +196,7 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                                     <b className="ellipsis">{d.name}</b>
                                     <span className="small muted">{kindWord(d.kind)} · key {keyTag(d.signPk)} · added {day(d.addedAt)}{d.thisDevice ? ' · this device' : ''}</span>
                                 </div>
+                                {d.thisDevice && onLeave && <button className="ghost small" disabled={busy} onClick={() => setConfirm({ kind: 'leave', only: devs.rows.length <= 1 })}>Remove this device</button>}
                                 {!d.thisDevice && o.canRemove && <button className="ghost small" disabled={busy} onClick={() => setConfirm({ kind: 'remove', device: d })}>Remove</button>}
                             </li>
                         ))}
@@ -228,6 +239,15 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                         {confirm.device.leavesNone && <div>No device will be left in locked chat. To use it again, you'll set up a device and approve it with your wallet.</div>}
                         <div>Your wallet sends 0.01 GRAM plus a small network fee to Twinseal's removal address. That record on the blockchain is what makes the removal stick, even if our server were hacked. It's public, like every transaction. The removed device can't read new locked messages.</div>
                         <div className="row left"><button className="btn" disabled={busy} onClick={() => onRemove(confirm.device)}>{busy ? 'Waiting for your wallet…' : 'Remove'}</button>
+                            <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button></div>
+                    </div>
+                )}
+                {confirm?.kind === 'leave' && (
+                    <div className="lockcard small" role="alertdialog" aria-label="Remove this device">
+                        <b>Remove this device from locked chat?</b>
+                        <div>Do this before you give away or stop using this {kindWord(devs.rows.find((r) => r.thisDevice)?.kind ?? 'phone').toLowerCase()}. It forgets its chat keys, so it can't open any locked message after this. Devices you paired from it keep working. No wallet and no GRAM needed.</div>
+                        {confirm.only && <div><b>This is your only device.</b> Locked chat stops for your wallet until you set up a device again and approve it with your wallet. Older locked messages can only come back with your backup code.</div>}
+                        <div className="row left"><button className="btn" disabled={busy} onClick={onLeave}>{busy ? 'Removing…' : 'Remove this device'}</button>
                             <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button></div>
                     </div>
                 )}

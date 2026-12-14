@@ -446,19 +446,24 @@ export async function loadDevice(env: KeystoreEnv, opts: { create: boolean }): P
     return opts.create ? { state: 'unsupported', reason: 'no-storage' } : { state: 'none' };
 }
 
-/** After a wipe (or to replace this device): forget the old marker and secrets, make new keys. */
-export async function startNewDevice(env: KeystoreEnv): Promise<LoadResult> {
-    await e2eeReady();
+/** Forget this device's keys and marker (after it removed itself, or before new keys are made). */
+export async function forgetThisDevice(env: KeystoreEnv): Promise<void> {
     // Secrets first, marker last (item 67 review, Meta part 5): if the app stops half way, the marker still
     // says keys existed, so the next start reports a wipe instead of quietly bringing back old keys.
-    const phone = isPhone(env.tg) && hasSecureStorage(env.tg);
-    if (phone) {
+    if (isPhone(env.tg) && hasSecureStorage(env.tg)) {
         try { await call<boolean>((cb) => env.tg!.SecureStorage!.removeItem(seedKeyName(env), cb)); } catch { /* ignore */ }
     }
     if (env.db) {
         for (const k of [DB_SIGN, DB_BOX, DB_VAULT]) { try { await env.db.del(`${k}_${env.ctx.network}`); } catch { /* ignore */ } }
     }
     await env.marker.del(markerKey(env));
+}
+
+/** After a wipe (or to replace this device): forget the old marker and secrets, make new keys. */
+export async function startNewDevice(env: KeystoreEnv): Promise<LoadResult> {
+    await e2eeReady();
+    const phone = isPhone(env.tg) && hasSecureStorage(env.tg);
+    await forgetThisDevice(env);
     if (phone) {
         const r = await createPhone(env);
         if (r.state === 'ready') return r;

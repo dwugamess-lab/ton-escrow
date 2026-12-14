@@ -185,6 +185,26 @@ describe('key log: valid chain (item 58)', () => {
 });
 
 describe('key log: refused steps (item 58)', () => {
+    it('whole-picture review round 3: a device removes ITSELF with no wallet and no transaction; the phone it paired stays', async () => {
+        env.E2EE_REVOKE = addr('33').toString(); // removal switched on: still no on-chain step for leaving by yourself
+        const { d: oldPhone, head } = await firstDevice();
+        const newPhone = dev();
+        const t2 = addEntry(2, head, newPhone, 'New phone');
+        const r2 = await post(t2, devAuth(t2, oldPhone));
+        expect(r2.status).toBe(200);
+        const t3 = entry({ seq: 3, prev: r2.data.hash, type: 'remove', target: pk(oldPhone.signPk) });
+        const r3 = await post(t3, devAuth(t3, oldPhone));
+        expect(r3.status).toBe(200);
+        expect(r3.data.pending).toBeFalsy();
+        // the new phone is still active and alone: a chat key sealed only to it is accepted
+        const acc = newAccountKey();
+        const t4 = entry({ seq: 4, prev: r3.data.hash, type: 'account', account: { gen: 1, pk: pk(acc.pk), seals: [{ device: pk(newPhone.signPk), box: pk(sodium.crypto_box_seal(acc.sk, newPhone.boxPk)) }] } });
+        expect((await post(t4, devAuth(t4, newPhone))).status).toBe(200);
+        // the old phone signs nothing any more
+        const t5 = entry({ seq: 5, prev: head, type: 'renew', target: pk(oldPhone.signPk), expires: now() + CERT_SECONDS });
+        expect((await post(t5, devAuth(t5, oldPhone))).status).not.toBe(200);
+    });
+
     it('bad device signature, removed or unknown device, wrong previous hash, same number twice (fork)', async () => {
         const { d, head } = await firstDevice();
         const d2 = dev();

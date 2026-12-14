@@ -10,7 +10,7 @@ import { chainFetch } from '../throttle';
 import type { ChatClient } from '../chatCore';
 import { e2eeReady, fromB64, newAccountKey, toB64, utf8 } from './core';
 import {
-    DeviceHandle, KeystoreEnv, LoadResult, idbKeyDb, loadDevice, localMarkerStore, restorePhoneKey, startNewDevice, tgMarkerStore,
+    DeviceHandle, KeystoreEnv, LoadResult, forgetThisDevice, idbKeyDb, loadDevice, localMarkerStore, restorePhoneKey, startNewDevice, tgMarkerStore,
 } from './keystore';
 import {
     CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, approvalTree, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, walletPayload, webCryptoFns,
@@ -369,7 +369,7 @@ export async function maintain(api: ChatClient, me: string, device: DeviceHandle
  * refuses that one). 'none' = nothing waits, 'landed' = it went in now, 'waiting' = it still waits.
  * (Whole-picture review, W-B: before, nothing finished a waiting removal unless the remover kept the screen open.)
  */
-let lastOnChainCheck = 0;
+const lastOnChainCheck = new Map<string, number>(); // per wallet (round 3, Meta)
 export async function landWaitingRemoval(api: ChatClient, me: string, device: DeviceHandle): Promise<'none' | 'landed' | 'waiting'> {
     const log = await api.keyLog(me);
     if (!log.pending || typeof log.pending.entry !== 'string') return 'none';
@@ -382,8 +382,8 @@ export async function landWaitingRemoval(api: ChatClient, me: string, device: De
         if (Number(log.pending.readyAt) <= now) { await api.keyFinish(); return 'landed'; }
         // At most once every 5 minutes from here, so routine openings don't use up the server's 30-an-hour
         // allowance that the removal screen's own polling needs (round 2, Perplexity).
-        if (REVOKE_ADDRESS && Date.now() - lastOnChainCheck > 5 * 60_000) {
-            lastOnChainCheck = Date.now();
+        if (REVOKE_ADDRESS && Date.now() - (lastOnChainCheck.get(me) ?? 0) > 5 * 60_000) {
+            lastOnChainCheck.set(me, Date.now());
             if ((await api.keyPendingOnChain()).done) return 'landed';
         }
     } catch { /* another account started it, or it was stopped: it stays as the server says */ }
@@ -459,7 +459,7 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
     if (!REVOKE_ADDRESS) throw new Error('Removing devices is not switched on yet.');
     const self = b64url(device.signer.signPk);
     // The screen never offers this; if anything asks, nothing is paid for a step that wouldn't be sent (Meta W3).
-    if (target === self) throw new Error("This device can't remove itself. Remove it from another device, or with your wallet.");
+    if (target === self) throw new Error('To take this device out, use "Remove this device" on it.');
     await payRemovalOnce(target, sendTx);
     const { state } = await myCheckedLog(api, me, device);
     let byWallet = false;
@@ -491,6 +491,33 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
         if (exposed) return { backupReset: true, byWallet };
     }
     return { backupReset: false, byWallet };
+}
+
+/**
+ * This device takes itself out (phone swap, giving a device away): a log step signed by this device only, with no
+ * wallet and no on-chain transaction. A transaction would name this device on the blockchain, and every app treats
+ * an on-chain removal as removing the devices added through it too; a device that leaves by itself keeps the
+ * devices it paired, so a new phone paired by the old one stays (whole-picture review, round 3, Perplexity).
+ * Then this device forgets its keys; your other devices make a new chat key on their next check.
+ */
+export async function removeThisDevice(api: ChatClient, me: string, device: DeviceHandle): Promise<void> {
+    await e2eeReady();
+    // A waiting wallet-only removal would be pushed out of date by any other step (W-B): finish or stop it first.
+    if (await landWaitingRemoval(api, me, device) === 'waiting') {
+        throw new Error('A device removal is waiting. Let it finish or stop it, then try again.');
+    }
+    const { state } = await myCheckedLog(api, me, device);
+    const self = b64url(device.signer.signPk);
+    const mine = state.devices.get(self);
+    if (mine && !mine.removed) {
+        const now = Math.floor(Date.now() / 1000);
+        const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'remove', time: now, target: self });
+        const sig = await device.signer.signRaw(entrySigMessage(entry));
+        await api.keyStep(entry, { by: 'device', device: self, sig: b64url(sig) });
+        // This device may have seen the backup code: the other devices ask for a new one (C3).
+        await markBackupExposed().catch(() => false);
+    }
+    await forgetThisDevice(keystoreEnv());
 }
 
 /**
