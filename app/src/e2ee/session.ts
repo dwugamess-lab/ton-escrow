@@ -151,7 +151,7 @@ export class LockedChat {
     }
 
     /** Send one text. Returns 'waiting' when the other person has no locked-chat keys yet (the text waits on this phone). */
-    async send(text: string): Promise<{ state: 'sent'; seq: number } | { state: 'waiting' }> {
+    async send(text: string): Promise<{ state: 'sent'; seq: number; envelope: string } | { state: 'waiting' }> {
         await e2eeReady();
         const peer = await this.checkPeer();
         if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
@@ -167,7 +167,7 @@ export class LockedChat {
         return this.sealAndSend(text, peer.state);
     }
 
-    private async sealAndSend(text: string, peer: LogState): Promise<{ state: 'sent'; seq: number }> {
+    private async sealAndSend(text: string, peer: LogState): Promise<{ state: 'sent'; seq: number; envelope: string }> {
         // Every way out (a new text AND waiting texts) stops while the daily check is too old (item 67 review, P4-X1).
         if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
         const mine = await this.o.myLog();
@@ -186,9 +186,12 @@ export class LockedChat {
             signer: this.o.device.signer,
             recipients: [fromB64url(mine.account.pk), fromB64url(peer.account!.pk)],
         });
-        const r = await this.o.transport.send(this.o.chatId, toB64(envelope));
+        const env64 = toB64(envelope);
+        const r = await this.o.transport.send(this.o.chatId, env64);
         this.addToGraph(b64url(hash), []);
-        return { state: 'sent', seq: r.seq };
+        // The envelope goes back too, so the screen can tell its own row from one the server swapped in
+        // at the same seq (item 67 review, parts 10-11 debate A1).
+        return { state: 'sent', seq: r.seq, envelope: env64 };
     }
 
     private async outbox(): Promise<string[]> {
@@ -278,6 +281,9 @@ export class LockedChat {
     }
 
     /** Messages that later messages point to but that never reached this device. */
+    /** Has this device received or sent the message with this hash? */
+    knows(hash: string): boolean { return this.known.has(hash); }
+
     missingNow(): string[] {
         return [...this.referenced].filter((x) => !this.known.has(x));
     }

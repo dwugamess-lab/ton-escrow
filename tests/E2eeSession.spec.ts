@@ -701,6 +701,26 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         expect(JSON.parse(kept[0].data).items.length).toBe(4);
     });
 
+    it('a message the reporter could not open goes along as a gap, never as text (item 67 review, D3)', async () => {
+        const { items } = await chatWithMessages();
+        const withGap = [items[0], { seq: items[1].seq, unreadable: true }, items[2], items[3]];
+        expect((await report(withGap)).status).toBe(200);
+        const data = JSON.parse((db.prepare('SELECT data FROM report_messages').get() as any).data);
+        expect(data.items.map((x: any) => x.unreadable ? 'GAP' : x.text)).toEqual(['Is it still for sale?', 'GAP', 'No, only escrow.', 'Then send 50 GRAM first as a deposit']);
+        expect(data.items[1].from).toBe(bob.w.raw);
+        expect(data.counterGaps).toBe(0);
+        // only gaps, or a gap with extra fields (text smuggled in), is refused
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: [{ seq: items[0].seq, unreadable: true }] })).status).toBe(400);
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: [{ seq: items[0].seq, unreadable: true, text: 'fake' }, items[1]] })).status).toBe(400);
+    });
+
+    it('repeat reports that carry messages count toward the daily cap (item 67 review)', async () => {
+        const { items } = await chatWithMessages();
+        for (let i = 0; i < 20; i++) expect((await report(items.slice(3))).status).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM reports').get()).toEqual({ n: 1 });
+        expect((await report(items.slice(3))).status).toBe(429);
+    });
+
     it('a plain report (nothing shared) still works on a locked chat; sharing is refused when locked chat is off', async () => {
         const { items } = await chatWithMessages();
         expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'just the reason' })).status).toBe(200);

@@ -153,6 +153,7 @@ const LIMITS = {
     chainTg: { n: 30, per: 60 },         // toncenter requests one Telegram account may cause per minute (a quarter of the shared budget; MAX_CHAIN_READS_PER_ACCOUNT_MINUTE)
     listingAlerts: { n: 20, per: 3600 }, // new-listing alert changes per Telegram account per hour (turning on sends one confirmation)
     bot: { n: 10, per: 3600 },           // replies to /start, /stop and button taps per Telegram account per hour
+    lockedReport: { n: 20, per: DAY },   // reports WITH locked messages per wallet per day, repeats included (their signature checks cost work)
 };
 /** The cron that runs the new-listing alerts (wrangler.toml). Any other cron is the daily clean-up. */
 export const ALERTS_CRON = '*/15 * * * *';
@@ -1243,6 +1244,9 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             let lockedData: string | null = null;
             if (locked !== undefined) {
                 if (!e2eeOn(env)) throw new HttpError(404, 'Not found');
+                // A repeat report the same day stores no new report row, so it never reached the cap above; one
+                // that carries messages still costs signature checks, so it counts here (item 67 review, W-23 follow-up).
+                if (!(await allow(env, `lrep:${w}`, LIMITS.lockedReport.n, LIMITS.lockedReport.per, t))) throw new HttpError(429, 'Too many reports today');
                 const seqs = Array.isArray(locked) ? locked.map((x: any) => x?.seq).filter((x: unknown) => Number.isSafeInteger(x)) as number[] : [];
                 if (!seqs.length || seqs.length > REPORT_MAX_MESSAGES) throw new HttpError(400, `A report holds 1 to ${REPORT_MAX_MESSAGES} messages`);
                 // A report covers one unbroken stretch, so the stretch can't be longer than the report: refuse a

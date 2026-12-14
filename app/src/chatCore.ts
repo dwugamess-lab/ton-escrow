@@ -151,7 +151,7 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         send: (id: string, text: string) => call<{ id: string; seq: number; at: number; hasLink: boolean; hasAddress?: boolean }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { text }),
         block: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/block`, {}),
         unblock: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/unblock`, {}),
-        report: (id: string, reason: string, locked?: { seq: number; text: string; kind: number; innerSig: string }[]) =>
+        report: (id: string, reason: string, locked?: ReportItem[]) =>
             call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/report`, locked ? { reason, locked } : { reason }),
         listingAlerts: () => call<ListingAlerts>('GET', '/api/listing-alerts'),
         setListingAlerts: (b: { on: false } | { on: true; every: number; kinds: AlertKind[]; maxPrice: string | null }) =>
@@ -366,3 +366,67 @@ export function lastChainEvent(trades: TradeLite[]): { text: string; at: number 
     return { text: `${EVENT_WORD[newest.kind]} at ${gramText(newest.priceNano)} GRAM, ${newest.stage.toLowerCase()}`, at: newest.createdAt };
 }
 
+
+/**
+ * Locked chat pin (item 67 review, parts 10-11 debate D2 + R4): what this phone remembers about a chat,
+ * so the server can't quietly turn a locked chat back into a plain one (by leaving out lockedChat) or
+ * swap who is in it (other wallet, role, item) between two refreshes.
+ */
+/** One locked message in a report: its text with the sender's signature, or a gap this device couldn't open (D3). */
+export type ReportItem = { seq: number; text: string; kind: number; innerSig: string } | { seq: number; unreadable: true };
+
+/**
+ * Builds a report from the newest locked rows (oldest first in the result): one unbroken stretch, as the
+ * server requires. A row this device can't open becomes a gap instead of ending the stretch (D3), so one
+ * bad row can't hide the messages before it. Stops at maxChars of text. Gaps at the old end are dropped.
+ */
+export function buildReport(rows: { seq: number }[], opened: { seq: number; text: string; kind: number; innerSig: string }[], maxChars = 350_000): { items: ReportItem[]; gaps: number } {
+    const bySeq = new Map(opened.map((g) => [g.seq, g]));
+    const out: ReportItem[] = [];
+    let chars = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+        const g = bySeq.get(rows[i].seq);
+        if (!g) { out.unshift({ seq: rows[i].seq, unreadable: true }); continue; }
+        if (chars + g.text.length > maxChars) break;
+        chars += g.text.length;
+        out.unshift(g);
+    }
+    while (out.length && 'unreadable' in out[0]) out.shift();
+    if (!out.some((x) => !('unreadable' in x))) return { items: [], gaps: 0 };
+    return { items: out, gaps: out.filter((x) => 'unreadable' in x).length };
+}
+
+export interface ChatPin { item: string; role: string; me?: string; otherRaw?: string; locked: boolean }
+
+/** Why a fresh server answer doesn't match what this phone pinned for the chat, or null when it matches. */
+export function pinCheck(pin: ChatPin | undefined, d: ChatDetail): string | null {
+    if (!pin) return null;
+    const changed = (a: string | undefined, b: string | undefined) => !!a && !!b && a !== b;
+    if (changed(pin.item, d.item) || changed(pin.role, d.role) || changed(pin.me, d.me) || changed(pin.otherRaw, d.otherRaw)) {
+        return "Locked chat stopped: this chat's details changed on the server. Nothing was sent. Close the chat and open it again; if this stays, report it.";
+    }
+    return null;
+}
+
+/** The pin after this answer: once locked, always locked; the wallets are kept the first time they are seen. */
+export function pinFrom(d: ChatDetail, old?: ChatPin): ChatPin {
+    return {
+        item: old?.item || d.item,
+        role: old?.role || d.role,
+        me: old?.me || d.me,
+        otherRaw: old?.otherRaw || d.otherRaw,
+        locked: !!old?.locked || d.lockedChat === true || d.messages.some((m) => m.locked),
+    };
+}
+
+/** The answer the screen uses: a pinned-locked chat stays locked even if the server leaves the fields out. */
+export function applyPin(d: ChatDetail, pin: ChatPin): ChatDetail {
+    if (!pin.locked) return d;
+    return { ...d, lockedChat: true, me: d.me ?? pin.me, otherRaw: d.otherRaw ?? pin.otherRaw };
+}
+
+/**
+ * Which locked rows were already opened: seq AND envelope, so a row the server swaps at a seq we
+ * already saw is opened again instead of hidden (item 67 review, parts 10-11 debate D1/A1).
+ */
+export const rowKey = (m: { seq: number; envelope?: string }) => `${m.seq}|${m.envelope ?? ''}`;

@@ -1,0 +1,67 @@
+// Locked chat rules without React or build settings, so tests can load them (item 67 review, parts 10-11).
+import { chatErrorText } from '../chatCore';
+
+/** A device approved with the wallet only waits 24 h; a server time further away than this is not believed (D11). */
+export const MAX_PENDING_WAIT_S = 25 * 3600;
+/** After this many background key steps fail in a row, the person is told (D8). */
+export const SOFT_FAIL_LIMIT = 3;
+/** At most this many "seen" hashes from the other side are tracked (D10: the list comes from the server). */
+export const MAX_ACK_HASHES = 1000;
+
+/** A server time for "ready at", kept within the real 24-hour wait (D11). */
+export const clampReadyAt = (readyAt: number, nowS = Date.now() / 1000) =>
+    Math.min(Number.isFinite(readyAt) ? readyAt : 0, Math.floor(nowS) + MAX_PENDING_WAIT_S);
+
+/** Does the waiting (pending) log entry from the server add exactly this device key? (D5: parsed, not a text search) */
+export function pendingIsDevice(entry: unknown, signPkB64: string): boolean {
+    if (typeof entry !== 'string') return false;
+    try {
+        const e = JSON.parse(entry);
+        return !!e && e.type === 'add' && typeof e.device?.signPk === 'string' && e.device.signPk === signPkB64;
+    } catch { return false; }
+}
+
+// Wallets whose security-key history this device has seen. If the server later shows an EMPTY history for
+// one of them, locked chat stops instead of quietly starting a fresh setup (D12).
+const LOGS_KEY = 'twinseal_e2ee_logs_v1';
+export function hadLog(wallet: string): boolean {
+    try { return (JSON.parse(localStorage.getItem(LOGS_KEY) || '[]') as string[]).includes(wallet); } catch { return false; }
+}
+export function rememberLog(wallet: string): void {
+    try {
+        const a = JSON.parse(localStorage.getItem(LOGS_KEY) || '[]') as string[];
+        if (!a.includes(wallet)) localStorage.setItem(LOGS_KEY, JSON.stringify([...a, wallet].slice(-50)));
+    } catch { /* private mode: no anchor */ }
+}
+export const LOG_GONE_TEXT = 'Your security-key history for this wallet is missing on the server, but this device saw it before. Locked chat stopped for safety. Nothing was sent. Contact Twinseal support before you set anything up again.';
+
+/** Did a stop come from data that failed a safety check (not from a busy network)? Those never clear by themselves (R6). */
+export function isTamperStop(e: unknown): boolean {
+    if (!e || typeof e !== 'object' || 'status' in e) return false;
+    const code = (e as any).code, msg = String((e as any).message ?? '');
+    return code === 'fork' || code === 'rollback' || code === 'root-mismatch' || code === 'log-gone'
+        || (code === 'invalid' && /failed a check|another wallet/.test(msg));
+}
+
+export function stopText(e: unknown): string {
+    // Our own safety checks carry a code and their own words. A chat server error is never shown word for
+    // word here (D14): a hacked server could put any text on the safety card.
+    if (e && typeof e === 'object' && !('status' in e) && 'code' in e && (e as any).code && typeof (e as any).message === 'string') return (e as any).message;
+    if (e && typeof e === 'object' && 'status' in e) {
+        const st = Number((e as any).status);
+        if (st === 0 || st >= 500) return chatErrorText(e);
+        return `The chat server refused a locked chat step (error ${st}). Nothing was sent. Try again in a minute.`;
+    }
+    return chatErrorText(e);
+}
+
+/** A short piece of a device's public key, so two devices with the same name can be told apart (D14). */
+export const keyTag = (signPk: string) => signPk.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase();
+
+/** The server's list with one row per device key: a repeated key is dropped and counted (R9). */
+export function uniqueDevices<T extends { signPk: string }>(rows: T[]): { rows: T[]; repeated: number } {
+    const seen = new Set<string>();
+    const out: T[] = [];
+    for (const d of rows) { if (seen.has(d.signPk)) continue; seen.add(d.signPk); out.push(d); }
+    return { rows: out, repeated: rows.length - out.length };
+}
