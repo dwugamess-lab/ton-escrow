@@ -199,7 +199,8 @@ function parseQuery(raw) {
     if (/^0:[0-9a-fA-F]{64}$/.test(t)) return { kind: 'address', address: t.toUpperCase() };
     if (/^[A-Za-z0-9_-]{48}$/.test(t) || /^[A-Za-z0-9+/]{48}$/.test(t)) {
         // 48 letters could also be a long name: if no NFT is found there, it is tried as a name.
-        const alt = /^[A-Za-z0-9-]{48}$/.test(t) ? parseQuery(t.toLowerCase() + '.ton') : null;
+        // Only all-lowercase input: a real (mixed-case) address must never turn into a name (eight-AI debate, 14 Dec 2026).
+        const alt = /^[a-z0-9-]{48}$/.test(t) ? parseQuery(t + '.ton') : null;
         return { kind: 'address', address: t, alt: alt && alt.kind === 'name' ? alt : null };
     }
     // Pasted links: tonviewer.com/foo.ton, dns.ton.org/#foo, getgems pages ending in the name...
@@ -223,17 +224,21 @@ async function domainIndex(label) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const toncenterNext = { at: 0 };
 /** One toncenter call: JSON or throws. Retries twice when the free limit says "too many requests". */
 function makeClient(env, fetchImpl = fetch) {
     const key = env && typeof env.TONCENTER_API_KEY === 'string' && env.TONCENTER_API_KEY ? env.TONCENTER_API_KEY : '';
     const base = (env && env.TONCENTER_V3) || TONCENTER;
-    let last = 0;
+    // The spacing is shared by every lookup in this copy of the worker, so many lookups at once still go out
+    // one gap apart instead of all together (eight-AI debate, 14 Dec 2026).
     const gap = key ? 120 : 1100;    // ~8 calls a second with a key, 1 a second without
     return async function call(path, body) {
         for (let attempt = 0; ; attempt++) {
-            const wait = last + gap - Date.now();
+            const at = Math.max(Date.now(), toncenterNext.at);
+            toncenterNext.at = at + gap;          // reserve this slot before waiting, so callers queue up
+            const wait = at - Date.now();
+            if (wait > 8000) throw new Error('queue full');   // too many at once: a plain "try again" page
             if (wait > 0) await sleep(wait);
-            last = Date.now();
             const headers = { Accept: 'application/json' };
             if (key) headers['X-API-Key'] = key;
             if (body) headers['Content-Type'] = 'application/json';
@@ -348,7 +353,10 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
         const items = j && Array.isArray(j.nft_items) ? j.nft_items : null;
         if (!items) throw new Error('odd answer');
         const n = items[0];
-        if (!n && q.kind === 'address' && q.alt) return lookup(q.alt, env, fetchImpl, nowSec);
+        if (!n && q.kind === 'address' && q.alt) {
+            const r = await lookup(q.alt, env, fetchImpl, nowSec);
+            return r.status === 'official' || r.status === 'other' ? { ...r, viaName: true } : r;
+        }
         if (!n) return q.kind === 'name' ? { status: 'none', name: q.name } : { status: 'notnft', address: q.address };
         const book = j.address_book || {};
         const item = rawOf(n.address);
@@ -494,7 +502,8 @@ function resultCard(r, origin) {
     rows.push(row('Past transfers', list));
     const facts = [r.inAuction ? 'in a TON DNS auction' : null, r.expiresAt && r.expiresAt > r.nowSec ? `renewal due ${day(r.expiresAt)}` : r.expiresAt ? 'renewal overdue' : null].filter(Boolean);
     const share = shareLink(`I checked ${r.name} on the blockchain with the free @TwinsealApp lookup: official .ton domain${facts.length ? ', ' + facts.join(', ') : ''}.`, /\.ton$/.test(r.name) ? pageUrl(r.name) : origin + '/check');
-    return `<article class="ckcard"><header><span class="kick">Facts from the blockchain</span><h3>${esc(r.name)}</h3></header>
+    const via = r.viaName ? `<p class="ckfine">No NFT has the address you typed, so this is the .ton name spelled the same way.</p>` : '';
+    return `<article class="ckcard"><header><span class="kick">Facts from the blockchain</span><h3>${esc(r.name)}</h3>${via}</header>
       <dl>${rows.join('')}</dl>
       <p class="ckfine">Read from the TON blockchain through toncenter.com on ${day(r.nowSec)}, ${new Date(r.nowSec * 1000).toISOString().slice(11, 16)} UTC. Dates are in UTC.</p>
       ${LIMITS}

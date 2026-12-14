@@ -382,8 +382,28 @@ describe('/check after the eight-AI debate on parts 10-11 (14 Dec 2026)', () => 
         } finally { (book as any)[OWNER] = saved; }
     });
 
-    it('48 letters in capitals are also tried as a name', () => {
-        expect(parseQuery('A'.repeat(48)).alt).toMatchObject({ kind: 'name', name: 'a'.repeat(48) + '.ton' });
+    it('only an all-lowercase 48-letter input is also tried as a name, and the page says so', async () => {
+        expect(parseQuery('A'.repeat(48)).alt).toBeNull();                 // a real mixed-case address never becomes a name
+        expect(parseQuery('a'.repeat(48)).alt).toMatchObject({ kind: 'name', name: 'a'.repeat(48) + '.ton' });
+        IDX['a'.repeat(48) + '.ton'] = await domainIndex('a'.repeat(48));
+        item = dnsItem('a'.repeat(48) + '.ton');
+        const realFetch = global.fetch;
+        (global as any).fetch = async (url: string, init: any) => (new URL(url).searchParams.get('address') === 'a'.repeat(48) ? Response.json({ nft_items: [], address_book: {} }) : fakeFetch(url, init));
+        try {
+            const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check?d=' + 'a'.repeat(48)), env, { waitUntil() {} });
+            const text = await res.text();
+            expect(text).toContain('No NFT has the address you typed, so this is the .ton name spelled the same way.');
+        } finally { global.fetch = realFetch; }
+        item = dnsItem();
+        expect((await page('?d=sexcontact.ton')).text).not.toContain('No NFT has the address you typed');
+    });
+
+    it('lookups at the same moment share one toncenter spacing in a worker copy', async () => {
+        const times: number[] = [];
+        const spy = async (url: string, init: any) => { times.push(Date.now()); return fakeFetch(url, init); };
+        await Promise.all([lookup(parseQuery('sexcontact'), env, spy), lookup(parseQuery('sexcontact'), env, spy)]);
+        times.sort((a, b) => a - b);
+        for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(100);
     });
 
     it('a bag of cells whose root is not one of its cells is refused', () => {

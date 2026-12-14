@@ -24,7 +24,8 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   longer shown as still running. Its answer pages are kept out of search engines, and its privacy line now says
   that the blockchain service it asks sees the name. After the AIs debated these fixes, the check now asks the TON DNS
   collection first which item holds a name, labels a confirmed copy as a copy, keeps its fair-use cap even when its
-  database is down, and shows raw addresses with more characters.
+  database is down, shows raw addresses with more characters, spaces out its blockchain requests even when many
+  checks arrive at once, and never treats a pasted wallet address as a name.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -552,7 +553,8 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-34 | Low-Medium | A name was looked up through the indexer, where an item copy that claims the TON DNS collection could take the real item's place (the check then only said it couldn't reach the service); a confirmed copy found by address was also shown as a connection problem | Fixed: the check asks the collection first which item holds the name and reads only that item; a copy the collection does not recognise is labelled "This is a copy, not the real domain" (Mistral, Perplexity) |
 | W-35 | Low | An official answer whose renewal date could not be read said "try again" but was cached for 5 minutes | Fixed: such answers are no longer cached (Perplexity) |
 | W-36 | Low | Raw "0:..." addresses were shortened to 6 + 6 characters, which a look-alike address can match | Fixed: raw addresses keep 8 + 8 characters (Perplexity) |
-| W-37 | Info | A 48-letter name in capitals was not also tried as a name; the address reader did not check that its root cell exists (it already failed safely); the privacy line did not mention browser history | Fixed (Gemini, DeepSeek, Mistral) |
+| W-37 | Info | A 48-letter name in capitals was not also tried as a name (reverted in W-38); the address reader did not check that its root cell exists (it already failed safely); the privacy line did not mention browser history | Fixed (Gemini, DeepSeek, Mistral) |
+| W-38 | Low-Medium | Each lookup spaced its own toncenter requests, so many fresh lookups at the same moment went out together and could hit the service's speed limit; W-37's "48 capitals as a name" also let a real mixed-case address fall back to a .ton name lookup | Fixed: one shared spacing per worker copy (queued, "try again" if the wait would pass 8 s); only all-lowercase 48-letter input is tried as a name, and the page then says "No NFT has the address you typed, so this is the .ton name spelled the same way" (ChatGPT, DeepSeek, debate round 2) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
