@@ -82,7 +82,7 @@ export type SessionOpts = {
 
 export class LockedChat {
     private known = new Set<string>();     // message hashes received or sent (b64url)
-    private reportable = new Set<string>(); // hashes receive() accepted from a device active at that time (N3)
+    private reportable = new Set<string>(); // hashes receive() accepted: opened, signed, from a device in the sender's log
     private heads = new Set<string>();     // newest messages nobody has referred to yet
     private referenced = new Set<string>();
     private ids = new Set<string>();       // message ids seen (replay check)
@@ -293,9 +293,10 @@ export class LockedChat {
             const hash = b64url(opened.hash);
             if (flags.includes('replayed')) { out.problems.push({ seq: row.seq, reason: 'this message was sent again (replayed)' }); continue; }
             this.addToGraph(hash, h.seen.map(b64url));
-            // Only rows the server's report check will also accept go into a report (item 67, N3): one row from
-            // a removed or expired device would make Twinseal refuse the WHOLE report.
-            if ((!ds.removed || (ds.removedAt !== undefined && row.at < ds.removedAt)) && ds.expires > row.at) this.reportable.add(hash);
+            // Every message this device opened and checked goes into a report WITH its text, also from a device
+            // that was removed later: Twinseal labels those, so a scammer can't pull his words out of a report by
+            // removing his device (item 67 review, C2; replaces the N3 rule).
+            this.reportable.add(hash);
             out.messages.push({ seq: row.seq, mine: fromMe, text: opened.text, at: row.at, hash, device, ...messageFlags(opened.text), flags });
         }
         out.missing = this.missingNow();
@@ -313,7 +314,7 @@ export class LockedChat {
     /**
      * For a scam report (item 63): open these rows again and return what the reporter will show
      * Twinseal: the text, plus the sender's own signature over it. No side effects on this session.
-     * Rows this device can't open, or that receive() did not accept cleanly (removed or expired sender device),
+     * Rows this device can't open, or that receive() did not accept (bad signature, unknown device, replay),
      * are left out; the report marks them as gaps.
      */
     async reveal(rows: ServerLockedRow[]): Promise<{ seq: number; text: string; kind: number; innerSig: string }[]> {
@@ -326,7 +327,7 @@ export class LockedChat {
                 const acc = this.o.accountKeys.find((k) => p.seals.some((s) => b64url(s.accountPk) === b64url(k.pk)));
                 if (!acc) continue;
                 const o = openMessage(bytes, acc, { network: this.o.net, chatId: this.o.chatId, wallets: [this.o.me, this.o.peer] });
-                if (!this.reportable.has(b64url(o.hash))) continue; // goes as a marked gap instead (N3)
+                if (!this.reportable.has(b64url(o.hash))) continue; // goes as a marked gap instead
                 out.push({ seq: row.seq, text: o.text, kind: o.kind, innerSig: b64url(o.innerSig) });
             } catch { /* not readable here */ }
         }

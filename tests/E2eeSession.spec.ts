@@ -514,7 +514,7 @@ describe('more devices: join requests and older messages (item 61)', () => {
         ra = await tick(sA, alice, seenA);
         expect(ra).toMatchObject({ problems: [], missing: [] });
         expect(ra.texts).toContain('Test 6');
-        // a report made later still carries Test 3: its PC was active when it was sent (N3 uses the removal time)
+        // a report made later still carries Test 3 (and anything else its PC signed, labelled: item 67 review, C2)
         const sAlater = await alice.session(chatId, bob, a1);
         const all = await alice.rows(chatId);
         await sAlater.receive(all);
@@ -694,7 +694,7 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         await sA.send('No, only escrow.');
         await sB.send('Then send 50 GRAM first as a deposit');
         const rows = await alice.rows(chatId);
-        // the app always reads (and checks) the rows before a report; reveal shares only rows receive accepted (N3)
+        // the app always reads (and checks) the rows before a report; reveal shares only rows receive accepted
         expect(await sA.reveal(rows)).toEqual([]);
         await sA.receive(rows);
         return { sA, rows, items: await sA.reveal(rows) };
@@ -764,6 +764,28 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         // only gaps, or a gap with extra fields (text smuggled in), is refused
         expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: [{ seq: items[0].seq, unreadable: true }] })).status).toBe(400);
         expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: [{ seq: items[0].seq, unreadable: true, text: 'fake' }, items[1]] })).status).toBe(400);
+    });
+
+    it('removing the scammer\'s device afterwards does not pull his words out of a report (item 67 review, C2)', async () => {
+        const { sA, rows } = await chatWithMessages();
+        // Bob's wallet removes the device that wrote the scam lines, a few seconds later
+        const realNow = Date.now.bind(Date);
+        const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 5000);
+        const l = await bob.log();
+        const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(bob.devices[0].signPk) });
+        const n = (await call(bob.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(bob.w, walletPayload(n, await entryHash(rm, C))) } })).status).toBe(200);
+        // Alice reads again (her app now knows the device was removed) and reports: all four texts go in
+        await sA.receive(rows);
+        const items = await sA.reveal(rows);
+        expect(items.length).toBe(4);
+        expect((await report(items)).status).toBe(200);
+        const data = JSON.parse((db.prepare('SELECT data FROM report_messages').get() as any).data);
+        expect(data.items[3].text).toBe('Then send 50 GRAM first as a deposit');
+        expect(data.items[3].deviceNote).toBeUndefined();          // it was active when the server stored it
+        expect(typeof data.items[3].removedLater).toBe('number');  // ...and the reviewer sees it was removed later
+        expect(data.items[0].removedLater).toBeUndefined();        // Alice's own device was not removed
+        clock.mockRestore();
     });
 
     it('repeat reports that carry messages count toward the daily cap (item 67 review)', async () => {

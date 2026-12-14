@@ -425,7 +425,10 @@ export const REPORT_MAX_CHARS = 400_000;
 
 export type ReportRow = { seq: number; from_wallet: string; ciphertext: string; created_at: number };
 export type ReportItem = { seq: number; text: string; kind: number; innerSig: string } | { seq: number; unreadable: true };
-export type CheckedReportItem = { seq: number; from: string; device: string; counter: number; at: number; text: string; unreadable?: true };
+export type CheckedReportItem = { seq: number; from: string; device: string; counter: number; at: number; text: string; unreadable?: true;
+    /** Labels for the reviewer, never a reason to drop signed text (item 67 review, C2): the sender's device was
+     *  removed or expired when the server stored the row, or was removed in the log later (with the log time). */
+    deviceNote?: 'removed-then' | 'expired-then'; removedLater?: number };
 
 /**
  * Check what a reporter shows Twinseal from a locked chat. For every message in the range:
@@ -493,11 +496,19 @@ export async function checkLockedReport(env: KeysEnv, a: { chatId: string; items
         const state = states.get(memoKey)!;
         const device = b64url(h.senderDevice);
         const d = state.devices.get(device);
-        if (!d || d.removed || d.expires <= row.created_at) throw fail(`Message ${row.seq} came from a device that was not active then`);
+        // A device that was never in the sender's log by then can't have written it. A removed or expired one
+        // did sign it: the text stays in the report with a label, so removing a device can't pull a scammer's
+        // words out of a report (item 67 review, C2/E3).
+        if (!d) throw fail(`Message ${row.seq} came from a device that was not in the sender's keys then`);
+        const fullKey = `${row.from_wallet}:all`;
+        if (!states.has(fullKey)) states.set(fullKey, await replayLog(net(env), row.from_wallet, logs.get(row.from_wallet)!.entries, C, trustStored));
+        const later = states.get(fullKey)!.devices.get(device);
         const prev = lastCounter.get(device);
         if (prev !== undefined && h.counter !== prev + 1) counterGaps++;
         lastCounter.set(device, h.counter);
-        out.push({ seq: row.seq, from: row.from_wallet, device, counter: h.counter, at: row.created_at, text: it.text });
+        out.push({ seq: row.seq, from: row.from_wallet, device, counter: h.counter, at: row.created_at, text: it.text,
+            ...(d.removed ? { deviceNote: 'removed-then' as const } : d.expires <= row.created_at ? { deviceNote: 'expired-then' as const } : {}),
+            ...(!d.removed && later?.removed && later.removedAt !== undefined ? { removedLater: later.removedAt } : {}) });
     }
     return { items: out, counterGaps };
 }
