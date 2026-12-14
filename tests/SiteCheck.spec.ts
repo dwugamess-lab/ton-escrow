@@ -9,9 +9,9 @@ const SITE = __dirname + '/../site/';
 const src = readFileSync(SITE + '_worker.js', 'utf8');
 const html = readFileSync(SITE + 'index.html', 'utf8');
 const mod: any = { exports: {} };
-new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY };')(mod);
+new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY, CHECKS_CAP };')(mod);
 const worker = mod.exports;
-const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY } = worker.__t;
+const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY, CHECKS_CAP } = worker.__t;
 
 const ITEM = '0:F1E336111A112CABA4666B33CB311DF529E3B1BCBDE9FE7715F2E171346729DE';
 const ITEM_F = 'EQDx4zYRGhEsq6RmazPLMR31KeOxvL3p_ncV8uFxNGcp3m59';
@@ -134,8 +134,25 @@ describe('free .ton lookup (/check)', () => {
         lastFill = '0x' + (Math.floor(Date.now() / 1000) - DNS_ONE_YEAR + 20 * 86400).toString(16);
         expect((await page('?d=sexcontact')).text).toMatch(/class="ckr warn"><dt>Renewal<\/dt><dd>Due by .*, in (19|20) days/);
         item = { ...dnsItem(), owner_address: null };
-        auction = [{ type: 'slice', value: 'x' }, { type: 'num', value: '0x' + (12n * 10n ** 9n + 5n * 10n ** 8n).toString(16) }, { type: 'num', value: '0x' + (NOW + 86400).toString(16) }];
-        expect((await page('?d=sexcontact')).text).toContain('In a TON DNS auction: highest bid 12.5 GRAM, ends 12 Dec 2026.');
+        const nowS = Math.floor(Date.now() / 1000);
+        const bidAt = (end: number) => [{ type: 'slice', value: 'x' }, { type: 'num', value: '0x' + (12n * 10n ** 9n + 5n * 10n ** 8n).toString(16) }, { type: 'num', value: '0x' + end.toString(16) }];
+        auction = bidAt(nowS + 86400);
+        expect((await page('?d=sexcontact')).text).toMatch(/In a TON DNS auction: highest bid 12\.5 GRAM, ends \d{1,2} [A-Z][a-z]{2} \d{4}\./);
+        // an auction whose time is over is not shown as still running (eight-AI cross-check, 14 Dec 2026)
+        auction = bidAt(nowS - 86400);
+        const ended = (await page('?d=sexcontact')).text;
+        expect(ended).toMatch(/A TON DNS auction ended \d{1,2} [A-Z][a-z]{2} \d{4} \(highest bid 12\.5 GRAM\) and is waiting to be closed\./);
+        expect(ended).not.toContain('In a TON DNS auction');
+    });
+
+    it('a transfer time the page cannot show is left out instead of breaking the page', async () => {
+        const realTr = transfers.slice();
+        transfers.unshift({ transaction_hash: 'HANNW9lEVp96tw0wwI0UbUuOcdMUsVhWR87fKt8usgs=', transaction_now: 9_000_000_000_000_000, transaction_aborted: false, old_owner: OLD, new_owner: OWNER });
+        try {
+            const r = await page('?d=sexcontact.ton');
+            expect(r.res.status).toBe(200);
+            expect(r.text).toContain('in the official TON DNS collection');
+        } finally { transfers.splice(0, transfers.length, ...realTr); }
     });
 
     it('names the seller when a sale contract holds the domain', async () => {
@@ -240,6 +257,13 @@ describe('free .ton lookup (/check)', () => {
             expect(checksLine(99)).toBe('');
             expect(checksLine(1234)).toContain('<b>1,234</b> checks run so far');
             expect(await countCheck(new Request('https://x/check'), {})).toBe('off');
+            // At the day's cap nothing more is written, not even by a fresh copy of the worker (its own memory).
+            const dayKey = rows.find((r) => r.key !== 'checks:total').key;
+            db.prepare('UPDATE meta SET value = ? WHERE key = ?').run(String(CHECKS_CAP), dayKey);
+            const ua = { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone)' } };
+            const T = Date.parse(dayKey.slice(7) + 'T04:00:00Z');
+            expect(await countCheck(new Request('https://x/check', ua), envDb, T)).toBe('capped');
+            expect((db.prepare("SELECT value FROM meta WHERE key = 'checks:total'").get() as any).value).toBe('2');
         } finally { global.fetch = realFetch; }
     });
 

@@ -20,7 +20,8 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   server can't read no longer stops the public trade counter and the daily sales recap for every other trade. A plain repeat of the same chat
   report on the same day is now accepted at once, without extra work for the server. On the website, the free .ton check now
   makes sure a domain's name really belongs to the item it shows, the daily write caps hold across every copy of
-  the server code, and a down chat server no longer slows the home page.
+  the server code, a down chat server no longer slows the home page, and an auction that has ended is no
+  longer shown as still running.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -539,6 +540,9 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-25 | Low | The website's daily write caps (visitor count and .ton checks) were remembered only inside each copy of the server code, so every new copy still wrote once after the cap | Fixed: the counters are read first, and nothing is written once a cap is reached, in any copy. Test: `tests/SiteVisits.spec.ts`, `tests/SiteCheck.spec.ts` (found by ChatGPT, DeepSeek, Perplexity, Mistral, Gemini, Meta AI) |
 | W-26 | Low | When the chat server was down or slow, every home-page view waited up to 2 seconds for the trade count | Fixed: a failed answer is remembered for a minute. Test: `tests/SiteCounter.spec.ts` (found by Perplexity, Meta AI) |
 | W-27 | Low | The free .ton check said a listed domain "was put there by" the wallet a sale contract names, but any contract can name anyone | Fixed: the line now says the contract claims it, and to trade only through a marketplace you know (found by Perplexity) |
+| W-28 | Low | The free .ton check counter had the same gap as W-25 (each copy of the server code could write once after the daily cap), and its cap of 20,000 checks a day (2 writes each) left too little of the free plan's daily writes for deal chat, which shares the database | Fixed: read before writing, and the cap is now 5,000 checks a day. Test: `tests/SiteCheck.spec.ts` (found by ChatGPT, DeepSeek, Mistral, Perplexity) |
+| W-29 | Low | The free .ton check still said "In a TON DNS auction" after the auction's end time had passed | Fixed: it now says the auction ended and is waiting to be closed. Test: `tests/SiteCheck.spec.ts` (found by Perplexity) |
+| W-30 | Low | An impossible transfer date from the lookup service could make the whole check page fail | Fixed: such a transfer is left out. Test: `tests/SiteCheck.spec.ts` (found by DeepSeek, Perplexity) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 

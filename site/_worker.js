@@ -370,7 +370,7 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
         const tr = await call(`/nft/transfers?item_address=${encodeURIComponent(item)}&sort=desc&limit=${MAX_TRANSFERS + 1}`);
         const tbook = (tr && tr.address_book) || {};
         const all = tr && Array.isArray(tr.nft_transfers) ? tr.nft_transfers : [];
-        const transfers = all.slice(0, MAX_TRANSFERS).filter((t) => t && !t.transaction_aborted && Number.isSafeInteger(t.transaction_now)).map((t) => ({
+        const transfers = all.slice(0, MAX_TRANSFERS).filter((t) => t && !t.transaction_aborted && Number.isSafeInteger(t.transaction_now) && t.transaction_now > 0 && t.transaction_now < 2 ** 40).map((t) => ({
             time: t.transaction_now,
             from: friendly(rawOf(t.old_owner), tbook),
             to: friendly(rawOf(t.new_owner), tbook),
@@ -452,7 +452,10 @@ function resultCard(r, origin) {
     const rows = [];
     rows.push(row('Official?', `<span class="ok">Yes.</span> Item ${addrLink(r.item)} in the official TON DNS collection ${addrLink(TON_DNS_FRIENDLY)}.`));
     if (r.inAuction || !r.owner) {
-        const auc = r.inAuction ? `In a TON DNS auction${r.bid ? `: highest bid ${gram(r.bid)} GRAM` : ''}${r.auctionEnd ? `, ends ${day(r.auctionEnd)}` : ''}.` : 'Nobody holds it right now.';
+        const ended = r.auctionEnd && r.auctionEnd <= r.nowSec;
+        const auc = !r.inAuction ? 'Nobody holds it right now.'
+            : ended ? `A TON DNS auction ended ${day(r.auctionEnd)}${r.bid ? ` (highest bid ${gram(r.bid)} GRAM)` : ''} and is waiting to be closed. The winner gets it then.`
+            : `In a TON DNS auction${r.bid ? `: highest bid ${gram(r.bid)} GRAM` : ''}${r.auctionEnd ? `, ends ${day(r.auctionEnd)}` : ''}.`;
         rows.push(row('Held by', auc, 'warn'));
     } else if (r.seller) {
         rows.push(row('Held by', `A sale contract ${addrLink(r.owner)}. The contract says it was put there by ${addrLink(r.seller)}. A sale contract can claim anyone, so trade only through a marketplace you know.`));
@@ -541,7 +544,7 @@ function checkPage(q, r, origin, typed = '', countLine = '') {
 // Bots and link previews are not counted. The owner sees the numbers in @TwinsealBot (/visits and the
 // daily line). The page shows the lifetime total only once it reaches SHOW_CHECKS_FROM.
 const SHOW_CHECKS_FROM = 100;
-const CHECKS_CAP = 20000;          // per day: after this, checks are no longer counted that day (free plan writes)
+const CHECKS_CAP = 5000;           // per day: after this, checks are no longer counted that day (free plan writes; 2 per check)
 let checksStoppedDay = '';
 let checksTotalCache = { at: 0, n: null };
 
@@ -556,6 +559,9 @@ async function countCheck(request, env, ms = Date.now()) {
         if (!ua || BOT_UA.test(ua)) return 'bot';
         const day = sgDay(ms);
         if (checksStoppedDay === day) return 'capped';
+        // Read before writing, so no copy of the worker writes once the day's cap is reached (eight-AI cross-check, 14 Dec 2026).
+        const before = await db.prepare('SELECT value FROM meta WHERE key = ?1').bind('checks:' + day).first();
+        if (before && Number(before.value) >= CHECKS_CAP) { checksStoppedDay = day; return 'capped'; }
         const add = 'INSERT INTO meta (key, value) VALUES (?1, \'1\') ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) RETURNING value';
         const row = await db.prepare(add).bind('checks:' + day).first();
         if (row && Number(row.value) >= CHECKS_CAP) checksStoppedDay = day;
