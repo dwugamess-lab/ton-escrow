@@ -457,9 +457,11 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
     sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>,
     walletProof?: (payload: string) => Promise<WalletProof>): Promise<{ backupReset: boolean; byWallet: boolean }> {
     if (!REVOKE_ADDRESS) throw new Error('Removing devices is not switched on yet.');
+    const self = b64url(device.signer.signPk);
+    // The screen never offers this; if anything asks, nothing is paid for a step that wouldn't be sent (Meta W3).
+    if (target === self) throw new Error("This device can't remove itself. Remove it from another device, or with your wallet.");
     await payRemovalOnce(target, sendTx);
     const { state } = await myCheckedLog(api, me, device);
-    const self = b64url(device.signer.signPk);
     let byWallet = false;
     if (target !== self) {
         const now = Math.floor(Date.now() / 1000);
@@ -487,7 +489,7 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
         const exposed = await markBackupExposed().catch(() => true);
         await newAccountGeneration(api, me, device);
         if (exposed) return { backupReset: true, byWallet };
-    } else markPaid(target, false);
+    }
     return { backupReset: false, byWallet };
 }
 

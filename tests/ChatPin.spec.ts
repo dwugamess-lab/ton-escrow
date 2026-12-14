@@ -41,6 +41,11 @@ describe('locked chat pin (D2 + R4)', () => {
         expect(pinCheck(pin, base({ item: 'EQother' }))).toMatch(/stopped/);
         expect(pinCheck(pin, base({ me: '0:aa', otherRaw: '0:bb' }))).toBeNull();
     });
+    it('stops when the server leaves out a pinned item or role (whole-picture review, Meta W3)', () => {
+        const pin = pinFrom(base({ lockedChat: true, me: '0:aa', otherRaw: '0:bb' }));
+        expect(pinCheck(pin, base({ item: '' }))).toMatch(/stopped/);
+        expect(pinCheck(pin, base({ role: undefined as any }))).toMatch(/stopped/);
+    });
     it('no pin yet: nothing to compare', () => {
         expect(pinCheck(undefined, base({ otherRaw: '0:cc' }))).toBeNull();
     });

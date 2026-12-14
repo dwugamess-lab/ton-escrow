@@ -415,7 +415,12 @@ export interface ChatPin { item: string; role: string; me?: string; otherRaw?: s
 export function pinCheck(pin: ChatPin | undefined, d: ChatDetail): string | null {
     if (!pin) return null;
     const changed = (a: string | undefined, b: string | undefined) => !!a && !!b && a !== b;
-    if (changed(pin.item, d.item) || changed(pin.role, d.role) || changed(pin.me, d.me) || changed(pin.otherRaw, d.otherRaw)) {
+    // The item and the role are in every answer: once pinned, one that goes missing counts as changed too, so a
+    // server can't get past this check by leaving them out (whole-picture review, Meta W3). The wallets may be
+    // left out (applyPin then uses the pinned ones).
+    const gone = (a: string | undefined, b: string | undefined) => !!a && !b;
+    if (changed(pin.item, d.item) || changed(pin.role, d.role) || gone(pin.item, d.item) || gone(pin.role, d.role)
+        || changed(pin.me, d.me) || changed(pin.otherRaw, d.otherRaw)) {
         return "Locked chat stopped: this chat's details changed on the server. Nothing was sent. Close the chat and open it again; if this stays, report it.";
     }
     return null;
