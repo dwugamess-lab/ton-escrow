@@ -378,7 +378,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         const t = setTimeout(reload, STOPPED_RETRY_MS);
         return () => clearTimeout(t);
     }, [state, reload]);
-    return { state, active, send, show, reportItems, listMyDevices, removeWithWallet, setup, restoreWithCode, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, otherWaiting, reload, device: () => dev.current, me: chat?.me ?? '' };
+    return { state, active, send, show, reportItems, listMyDevices, removeWithWallet, walletProof, setup, restoreWithCode, join, cancelJoin, restore, replace, finishPending, notices, missing, waiting, otherWaiting, reload, device: () => dev.current, me: chat?.me ?? '' };
 }
 
 /** On the waiting card: a lost or stolen device can stop new devices, so the wallet can remove it (item 61). */

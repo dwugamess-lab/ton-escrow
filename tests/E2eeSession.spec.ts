@@ -490,7 +490,12 @@ describe('more devices: join requests and older messages (item 61)', () => {
         const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 5000);
         const l = await bob.log();
         const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(b2.signPk) });
-        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'device', device: pk(b1.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(rm), b1.signSk)) } })).status).toBe(200);
+        // the phone alone can't sign it (it would be left with only itself, F2): the wallet approves the step
+        const refused = await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'device', device: pk(b1.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(rm), b1.signSk)) } });
+        expect(refused.status).toBe(400);
+        expect(refused.data.error).toMatch(/use the wallet/);
+        const rmNonce = (await call(bob.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(bob.w, walletPayload(rmNonce, await entryHash(rm, C))) } })).status).toBe(200);
         bob.devices = bob.devices.filter((d) => d !== b2);
         await bob.rotate({ history: true });
         // the phones keep talking (test 9)

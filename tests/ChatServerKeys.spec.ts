@@ -163,7 +163,7 @@ describe('key log: valid chain (item 58)', () => {
         const r4 = await post(t4, devAuth(t4, d));
         expect(r4.status).toBe(200);
         const t5 = entry({ seq: 5, prev: r4.data.hash, type: 'remove', target: pk(d2.signPk) });
-        expect((await post(t5, devAuth(t5, d))).status).toBe(200);
+        expect((await post(t5, devAuth(t5, d2))).status).toBe(200);
 
         const log = await call(EVE, 'GET', '/api/keys/' + alice.raw);
         expect(log.status).toBe(403); // must have a confirmed wallet to read

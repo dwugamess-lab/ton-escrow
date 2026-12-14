@@ -68,9 +68,9 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     const remove = (d: DeviceRow) => run(async () => {
         const c = await import('../e2ee/client');
         let r: { backupReset: boolean };
-        try { r = await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx); } catch (e) {
+        try { r = await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx, v.walletProof); } catch (e) {
             // The wallet may already have sent the 0.01 GRAM before a later step failed (round 3, Perplexity).
-            if (e instanceof Error && /closed|reject|cancel/i.test(e.message)) throw e;
+            if (e instanceof Error && /closed|reject|cancel|noproof/i.test(e.message)) throw e;
             throw new Error(`Removing "${d.name}" didn't finish. If your wallet showed a transaction, it was probably sent. Try again from this device within a day: it finishes the removal without asking you to pay again.`);
         }
         if (r.backupReset) setNote(`Your old backup code was turned off, because "${d.name}" might have it. Turn the backup on again below to get a new code.`);

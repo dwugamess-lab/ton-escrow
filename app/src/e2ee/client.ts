@@ -13,7 +13,7 @@ import {
     DeviceHandle, KeystoreEnv, LoadResult, idbKeyDb, loadDevice, localMarkerStore, restorePhoneKey, startNewDevice, tgMarkerStore,
 } from './keystore';
 import {
-    CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, b64url, canonical, entryHash, entrySigMessage, pairCode, walletPayload, webCryptoFns,
+    CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, pairCode, walletPayload, webCryptoFns,
 } from './keylog';
 import { MAINNET_PROVIDERS, PeerEnv, Pin, TESTNET_PROVIDERS, checkPeerLog } from './peer';
 import { DeviceStore, LockedChat, Transport, accountKeysFor } from './session';
@@ -316,22 +316,35 @@ async function payRemovalOnce(target: string, sendTx: (to: string, gram: string,
  * so the removed device can't read anything new.
  */
 export async function removeDevice(api: ChatClient, me: string, device: DeviceHandle, target: string,
-    sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<{ backupReset: boolean }> {
+    sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>,
+    walletProof?: (payload: string) => Promise<WalletProof>): Promise<{ backupReset: boolean; byWallet: boolean }> {
     if (!REVOKE_ADDRESS) throw new Error('Removing devices is not switched on yet.');
     await payRemovalOnce(target, sendTx);
     const { state } = await myCheckedLog(api, me, device);
-    if (target !== b64url(device.signer.signPk)) {
+    const self = b64url(device.signer.signPk);
+    let byWallet = false;
+    if (target !== self) {
         const now = Math.floor(Date.now() / 1000);
         const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'remove', time: now, target });
-        const sig = await device.signer.signRaw(entrySigMessage(entry));
-        await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
+        // This device may sign the removal only for a device added through it, and never to end up alone with
+        // its own tree; otherwise the wallet signs the step (item 67 review, F1-F3).
+        if (deviceRemoveBlock(state, self, target, now) === null) {
+            const sig = await device.signer.signRaw(entrySigMessage(entry));
+            await api.keyStep(entry, { by: 'device', device: self, sig: b64url(sig) });
+        } else {
+            if (!walletProof) throw new Error('Removing this device needs your wallet to approve it.');
+            const { nonce } = await api.keyNonce();
+            const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
+            await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+            byWallet = true;
+        }
         markPaid(target, false);
         await newAccountGeneration(api, me, device);
         // The old backup code may have been seen or saved on the removed device: turn it off, and the person makes
         // a new one (item 67 review, R15/A3). The keys themselves stay on this device.
-        if (await backupIsOn(device)) { await turnOffBackup(device); return { backupReset: true }; }
+        if (await backupIsOn(device)) { await turnOffBackup(device); return { backupReset: true, byWallet }; }
     } else markPaid(target, false);
-    return { backupReset: false };
+    return { backupReset: false, byWallet };
 }
 
 /**
