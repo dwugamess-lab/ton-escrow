@@ -249,6 +249,21 @@ describe('pinning: rollback and fork (item 59)', () => {
         expect((await checkPeerLog(e, 'mainnet', w.raw, back.entries, r.pin, T0 + 80).catch((x) => x)).code).toBe('fork');
     });
 
+    it('item 67 review M14: an OLD wallet step kept by the server can\'t overrule a newer device step', async () => {
+        const { w, e, d1, b, first } = await setup();
+        // the server kept a wallet-signed step 2 from earlier (e.g. a wallet add that was cancelled)...
+        const old = new LogBuilder(w); old.entries = [...b.entries];
+        await old.add(dev(), 'wallet', T0 + 30, { name: 'Old wallet add' });
+        // ...then the person's device took step 2 for real
+        const real = new LogBuilder(w); real.entries = [...b.entries];
+        await real.add(dev(), d1, T0 + 60, { name: 'Laptop' });
+        const pin = (await checkPeerLog(e, 'mainnet', w.raw, real.entries, first.pin, T0 + 60)).pin;
+        // later the server shows the old wallet step instead: refused, it is older than the step it replaces
+        const err = await checkPeerLog(e, 'mainnet', w.raw, old.entries, pin, T0 + 600).catch((x) => x);
+        expect(err.code).toBe('fork');
+        expect(err.message).toMatch(/old wallet approval/);
+    });
+
     it('saved keys for another wallet are refused', async () => {
         const { e, first } = await setup();
         const other = makeWallet('v4r2', 'other');

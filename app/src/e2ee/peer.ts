@@ -204,7 +204,7 @@ export type Pin = {
     seq: number;
     head: string;
     /** hash and approver of every step seen, to tell a rollback from a fork and who approved what */
-    steps: { hash: string; by: 'device' | 'wallet' }[];
+    steps: { hash: string; by: 'device' | 'wallet'; at?: number }[];
     devices: string[];       // active device keys last time
     accountGen: number;
     accountPk: string | null;
@@ -221,7 +221,7 @@ export type CheckResult = { state: LogState; pin: Pin; notices: Notice[] };
 function pinOf(state: LogState, entries: StoredEntry[], at: number): Pin {
     return {
         v: 1, wallet: state.wallet, seq: state.seq, head: state.head,
-        steps: entries.map((e) => ({ hash: e.hash, by: e.auth.by })),
+        steps: entries.map((e) => ({ hash: e.hash, by: e.auth.by, at: e.at })),
         devices: activeDevices(state, at).map((d) => d.card.signPk).sort(),
         accountGen: state.account?.gen ?? 0,
         accountPk: state.account?.pk ?? null,
@@ -245,7 +245,18 @@ export async function checkPeerLog(
             if (entries[i].hash === pinned.steps[i]?.hash) continue;
             // A split. The wallet may overrule a step that only a device approved; nothing else may.
             const mine = pinned.steps[i]?.by;
-            if (entries[i].auth.by === 'wallet' && mine === 'device') { override = i + 1; break; }
+            // The overruling step must be NEWER than the step it replaces (by the time inside the wallet-signed
+            // entry), so a server can't bring back an old wallet step it kept, e.g. a cancelled wallet add
+            // (item 67 review, M14). It builds on the same earlier head as the replaced step (the hash chain).
+            if (entries[i].auth.by === 'wallet' && mine === 'device') {
+                const was = pinned.steps[i]?.at;
+                let t = NaN;
+                try { t = Number(JSON.parse(entries[i].entry).time); } catch { /* checked below */ }
+                if (was !== undefined && !(Number.isSafeInteger(t) && t > was)) {
+                    throw new PeerCheckError("This person's security keys were changed with an old wallet approval. Chat stopped for safety.", 'fork');
+                }
+                override = i + 1; break;
+            }
             throw new PeerCheckError("This person's security keys don't match what you saw before. Chat stopped for safety.", 'fork');
         }
         if (override === null && entries.length < pinned.seq) {
