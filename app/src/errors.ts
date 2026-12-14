@@ -10,6 +10,12 @@ export function classifySendError(e: unknown): SendOutcome {
     const name = String((e as any)?.name ?? (e as any)?.constructor?.name ?? '');
     const msg = String((e as any)?.message ?? e ?? '');
     const all = name + ' ' + msg;
+    // Lost-connection errors (the bridge or the wallet's own channel failed, a timeout, the
+    // window was closed): the wallet may already have signed, whatever words the error
+    // happens to carry. So never say "Nothing was sent" for these (8-AI review, part 12).
+    if (/^(WalletTransportError|TimeoutError|TonConnectError|TonConnectUIError)$/.test(name) || /^Transaction was not sent$/.test(msg)) {
+        return { state: 'unknown', title: "We couldn't confirm whether this was sent", text: "Check My trades before trying again, so you don't pay twice." };
+    }
     if (/UserRejects|reject|declin|cancel/i.test(all)) {
         return { state: 'not_sent', title: 'Nothing was sent', text: 'You declined in your wallet. No GRAM or NFT moved. You can safely try again.' };
     }

@@ -2,6 +2,7 @@ import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuild
 import { TonClient } from '@ton/ton';
 import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionKind, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { indexFetch, throttledAdapter } from './throttle';
+import { plainLabel } from './labelText';
 import { DomainCheck, DomainStatus, domainLabel, domainTradeCheck, isTonDnsCollection } from './tonDomains';
 import { TELEMINT_MIN_BALANCE, TG_NUMBERS, TG_USERNAMES, giftImageFromUri, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor } from './telegramItems';
 import { giftOriginText } from './privacy';
@@ -45,14 +46,15 @@ function knownCodes() {
  * since: the newest registry transaction (lt) already scanned. Paging stops there, so a
  * repeat scan reads only what is new (usually one request instead of all history).
  */
-export async function scanRegistry(maxPages = 10, since: string | null = null): Promise<{ children: Child[]; newestLt: string | null }> {
-    if (!REGISTRY) return { children: [], newestLt: since };
+export async function scanRegistry(maxPages = 10, since: string | null = null): Promise<{ children: Child[]; newestLt: string | null; complete: boolean }> {
+    if (!REGISTRY) return { children: [], newestLt: since, complete: true };
     const codes = await knownCodes();
     const out: Child[] = [];
     const stop = since ? BigInt(since) : null;
     let newestLt: string | null = since;
     let lt: string | undefined;
     let hash: string | undefined;
+    let complete = false;
     pages: for (let page = 0; page < maxPages; page++) {
         // Archival nodes see the full history, but testnet toncenter often has none
         // available (HTTP 542), so fall back to a regular node.
@@ -64,7 +66,7 @@ export async function scanRegistry(maxPages = 10, since: string | null = null): 
             .catch(() => client.getTransactions(REGISTRY!, { limit: 50, lt, hash, to_lt }));
         if (page === 0 && txs.length && (newestLt === null || txs[0].lt > BigInt(newestLt))) newestLt = txs[0].lt.toString();
         for (const tx of txs) {
-            if (stop !== null && tx.lt <= stop) break pages; // already scanned on an earlier visit
+            if (stop !== null && tx.lt <= stop) { complete = true; break pages; } // already scanned on an earlier visit
             for (const m of tx.outMessages.values()) {
                 if (m.info.type !== 'internal' || !m.init?.code) continue;
                 const kind = codes[m.init.code.hash().toString('hex')];
@@ -75,12 +77,14 @@ export async function scanRegistry(maxPages = 10, since: string | null = null): 
                 }
             }
         }
-        if (txs.length < 50) break;
+        if (txs.length < 50) { complete = true; break; } // reached the registry's first transaction
         const last = txs[txs.length - 1];
         lt = last.lt.toString();
         hash = last.hash().toString('base64');
     }
-    return { children: out, newestLt };
+    // complete = false: we stopped at maxPages before reaching the last scan (or the start).
+    // The caller must then NOT save newestLt, or the unread gap would be skipped for good.
+    return { children: out, newestLt, complete };
 }
 
 export async function readState(c: Child): Promise<AnyState | null> {
@@ -124,7 +128,8 @@ export interface NftInfo { index: bigint; collection: Address | null; owner: Add
 export async function nftData(nft: Address): Promise<NftInfo | null> {
     try {
         const r = await client.runMethod(nft, 'get_nft_data');
-        r.stack.readBigNumber(); // init flag
+        // init = 0: the item is not set up yet (no real owner); treat it as unreadable.
+        if (r.stack.readBigNumber() === 0n) return null;
         const index = r.stack.readBigNumber();
         const collection = r.stack.readAddressOpt();
         const owner = r.stack.readAddress();
@@ -155,7 +160,9 @@ function nftLabel(n: any, meta: any): string {
     const fromUri = typeof uri === 'string' ? labelFromUri(uri) : null;
     if (fromUri && !fromUri.includes('#')) return fromUri;   // @username or +888 number
     const name = meta?.token_info?.[0]?.name ?? n?.content?.name;
-    if (typeof name === 'string' && name.trim()) return name.trim().slice(0, 60);
+    // Strip invisible and text-direction characters, so a made-up name can't
+    // visually reorder or hide part of itself (e.g. to look like another item).
+    if (typeof name === 'string') { const clean = plainLabel(name); if (clean) return clean; }
     if (fromUri) return fromUri;                              // gift: "Plushpepe #1081"
     return 'Item #' + String(n?.index ?? '?');
 }

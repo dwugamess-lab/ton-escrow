@@ -380,7 +380,7 @@ function Main() {
         setError('');
         try {
             // 1. Only registry transactions newer than the last scan (all of them on a first visit).
-            const scan = await scanRegistry(10, newestLt.current);
+            const scan = await scanRegistry(40, newestLt.current);
             const fresh = scan.children.filter((c) => !known.current.has(c.address.toRawString()));
             const open = [...known.current.values()].filter((i) => !i.st.s.closed).map((i) => i.c);
             // 2. Read every new and every open trade live. These decide what can be bought.
@@ -392,7 +392,9 @@ function Main() {
             }));
             const liveSet = new Set<string>();
             for (const x of live) if (x) { known.current.set(x.c.address.toRawString(), x); liveSet.add(x.c.address.toRawString()); }
-            if (!missed) newestLt.current = scan.newestLt;
+            // Save the scan point only when nothing was skipped: a trade we could not read, or
+            // history beyond this scan's page limit (then the next Refresh reads it again).
+            if (!missed && scan.complete) newestLt.current = scan.newestLt;
             // An open trade that could not be read now is left off the screen (not shown with old data).
             const show = () => order([...known.current.values()].filter((i) => i.st.s.closed || liveSet.has(i.c.address.toRawString())));
             const list = show();
@@ -400,6 +402,9 @@ function Main() {
             setReady(true);
             setUpdated(Date.now());
             saveSnapshot();
+            // Say so when the history was too long to read in one go, instead of quietly
+            // leaving older trades out (they are safe on-chain either way).
+            if (!scan.complete) setError('Only the newest trades are shown: the full history is too long to read at once. Older trades are still safe on-chain. Tap Refresh to try again.');
             // From a new-listing alert: open that listing, but only if it is on our own checked list.
             const want = itemLinkUsed ? null : startParamItem();
             if (want) {

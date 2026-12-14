@@ -25,7 +25,10 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   that the blockchain service it asks sees the name. After the AIs debated these fixes, the check now asks the TON DNS
   collection first which item holds a name, labels a confirmed copy as a copy, keeps its fair-use cap even when its
   database is down, shows raw addresses with more characters, spaces out its blockchain requests even when many
-  checks arrive at once, and never treats a pasted wallet address as a name.
+  checks arrive at once, and never treats a pasted wallet address as a name. In the app, a lost wallet connection
+  never says "Nothing was sent" any more (the wallet may have signed), the market no longer quietly leaves out older
+  trades when its history is long and says so if it can't read everything at once, an item that isn't set up yet is
+  treated as unreadable, and hidden or text-flipping characters are removed from item names.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -555,6 +558,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-36 | Low | Raw "0:..." addresses were shortened to 6 + 6 characters, which a look-alike address can match | Fixed: raw addresses keep 8 + 8 characters (Perplexity) |
 | W-37 | Info | A 48-letter name in capitals was not also tried as a name (reverted in W-38); the address reader did not check that its root cell exists (it already failed safely); the privacy line did not mention browser history | Fixed (Gemini, DeepSeek, Mistral) |
 | W-38 | Low-Medium | Each lookup spaced its own toncenter requests, so many fresh lookups at the same moment went out together and could hit the service's speed limit; W-37's "48 capitals as a name" also let a real mixed-case address fall back to a .ton name lookup | Fixed: one shared spacing per worker copy (queued, "try again" if the wait would pass 8 s); only all-lowercase 48-letter input is tried as a name, and the page then says "No NFT has the address you typed, so this is the .ton name spelled the same way" (ChatGPT, DeepSeek, debate round 2). Also: an owner field the check can't read is now an error instead of "Nobody holds it", and a copied item's collection line says "claims to be in" (Perplexity). A refused call no longer pushes the queue back for others (Perplexity, round 3) |
+| W-39 | Low-Medium | A wallet error caused by a lost connection or a timeout was matched by its words, so text like "cancel" or "invalid" in it could show "Nothing was sent" even though the wallet may already have signed (a user could then pay twice) | Fixed: lost-connection errors always say "We couldn't confirm whether this was sent. Check My trades before trying again" (ChatGPT, DeepSeek, Perplexity, Mistral) |
+| W-40 | Low-Medium | The market read at most 500 registry transactions, and a long gap since the last visit was then skipped for good, so older trades could quietly disappear from the market and My trades (the contracts and funds were never affected) | Fixed: the app reads up to 2,000, saves its place only when it has read everything new, and says when only the newest trades are shown (all seven AIs that answered) |
+| W-41 | Low | The app read an NFT's owner without checking that the item was set up | Fixed: an item that isn't set up yet is treated as unreadable (ChatGPT, Gemini, Perplexity) |
+| W-42 | Low | Item names from metadata kept invisible and text-direction characters, which can visually reorder a name | Fixed: those characters are removed before a name is shown (Gemini, Perplexity) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
