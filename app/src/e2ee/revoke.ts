@@ -102,7 +102,26 @@ export function revocationsIn(txs: Tx[], revokeAddress: string): Map<string, num
  * Devices this wallet removed on-chain since `since` (seconds). Both providers must give the same
  * answer; anything else throws RevocationError (shown as "can't check, chat stopped for safety").
  */
-export async function scanRevocations(fetchFn: FetchLike, p: Providers, wallet: string, revokeAddress: string, since: number): Promise<Map<string, number>> {
+export const DISAGREE_RETRIES = 3;
+export const DISAGREE_WAIT_MS = 2000;
+
+/**
+ * As scanOnce, but a disagreement between the two sources is checked again a few times with growing waits
+ * (one source may simply be a few seconds behind) before the hard stop (item 67 review, N6).
+ */
+export async function scanRevocations(fetchFn: FetchLike, p: Providers, wallet: string, revokeAddress: string, since: number,
+    sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<Map<string, number>> {
+    for (let i = 0; ; i++) {
+        try {
+            return await scanOnce(fetchFn, p, wallet, revokeAddress, since);
+        } catch (e) {
+            if (!(e instanceof RevocationError && /disagree/.test(e.message)) || i >= DISAGREE_RETRIES) throw e;
+            await sleep(DISAGREE_WAIT_MS * 2 ** i);
+        }
+    }
+}
+
+async function scanOnce(fetchFn: FetchLike, p: Providers, wallet: string, revokeAddress: string, since: number): Promise<Map<string, number>> {
     let a: Tx[], b: Tx[];
     try {
         [a, b] = await Promise.all([toncenterTxs(fetchFn, p.toncenter, wallet, since), tonapiTxs(fetchFn, p.tonapi, wallet, since)]);

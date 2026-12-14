@@ -46,7 +46,8 @@ function fakeChain(txs: T[], opts: { tonapiTxs?: T[]; down?: 'toncenter' | 'tona
     };
     return { fetchFn: fetchFn as any, calls };
 }
-const scan = (f: ReturnType<typeof fakeChain>, since = 1000) => scanRevocations(f.fetchFn, MAINNET_PROVIDERS, WALLET, REVOKE.toString(), since);
+const naps: number[] = [];
+const scan = (f: ReturnType<typeof fakeChain>, since = 1000) => scanRevocations(f.fetchFn, MAINNET_PROVIDERS, WALLET, REVOKE.toString(), since, async (ms) => { naps.push(ms); });
 
 describe('on-chain device removal (item 61)', () => {
     it('makes a plain text comment transaction body', () => {
@@ -85,6 +86,21 @@ describe('on-chain device removal (item 61)', () => {
         const all: T[] = [{ lt: 10, utime: 2000, to: REVOKE, comment: revokeComment(K1) }];
         await expect(scan(fakeChain(all, { tonapiTxs: [] }))).rejects.toThrow(/disagree/);
         await expect(scan(fakeChain([], { tonapiTxs: all }))).rejects.toThrow(/disagree/);
+    });
+
+    it('checks a disagreement again a few times, waiting longer each time, before stopping (item 67 N6)', async () => {
+        naps.length = 0;
+        const all: T[] = [{ lt: 10, utime: 2000, to: REVOKE, comment: revokeComment(K1) }];
+        const f = fakeChain(all, { tonapiTxs: [] });
+        await expect(scan(f)).rejects.toThrow(/disagree/);
+        expect(naps).toEqual([2000, 4000, 8000]);
+        // a source that is only behind: agrees on a later try, no stop
+        naps.length = 0;
+        let calls = 0;
+        const lagging = fakeChain(all, { tonapiTxs: [] }), caught = fakeChain(all);
+        const fetchFn = (u: string, i?: any) => ((u.includes('tonapi') && ++calls > 1) ? caught.fetchFn(u, i) : lagging.fetchFn(u, i));
+        expect([...(await scanRevocations(fetchFn as any, MAINNET_PROVIDERS, WALLET, REVOKE.toString(), 1000, async (ms) => { naps.push(ms); }))]).toEqual([[K1, 2000]]);
+        expect(naps).toEqual([2000]);
     });
 
     it('fails visibly when a source is down or answers something unexpected', async () => {
