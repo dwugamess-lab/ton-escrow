@@ -45,6 +45,7 @@ describe('part 12: test copies never send trades', () => {
         const b = src('app/scripts/build-mainnet.mjs');
         expect(b).toMatch(/branch !== 'main'\) \{[\s\S]*?env\.VITE_TEST_COPY = '1';/);
         expect(b).toContain("env.VITE_TEST_COPY = ''; // the live app");
+        expect(b).toContain("if (env.VITE_CHAT_API && !/^https:\\/\\/[^/\\s]+/.test(env.VITE_CHAT_API)) throw new Error(");
     });
     it('every trade send stops first in a test copy, and the app says so', () => {
         const a = src('app/src/App.tsx');

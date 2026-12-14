@@ -39,6 +39,8 @@ if (branch && branch !== 'main') {
     env.VITE_TEST_COPY = ''; // the live app: never a test copy, whatever the host sets
     if (env.VITE_E2EE === '1') console.log('Live build with VITE_E2EE=1');
 }
+// Fail closed (Meta AI, part 12 debate): the chat server must be reached over https.
+if (env.VITE_CHAT_API && !/^https:\/\/[^/\s]+/.test(env.VITE_CHAT_API)) throw new Error('VITE_CHAT_API must be an https:// address.');
 console.log(`Mainnet build: registry ${cfg.registry}, owner ${cfg.owner}, fee wallet ${cfg.feeWallet}, url ${appUrl}`);
 execSync('npm run build', { stdio: 'inherit', env });
 const manifest = { url: appUrl, name: 'Twinseal', iconUrl: `${appUrl}/icon.png` };
