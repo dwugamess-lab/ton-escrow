@@ -98,6 +98,9 @@ export class LockedChat {
     private pinKey() { return `pin:${this.o.net}:${this.o.peer}`; }
     private counterKey() { return `ctr:${this.o.chatId}:${b64url(this.o.device.signer.signPk)}`; }
     private outboxKey() { return `outbox:${this.o.chatId}`; }
+    private sendingKey() { return `outbox-sending:${this.o.chatId}`; }
+    /** Waiting texts that may already have gone out (the app closed while sending one): shown, never resent silently (N4). */
+    uncertain: string[] = [];
 
     /** Fetch and check the other person's keys. Throws PeerCheckError (shown to the person) on any problem. */
     async checkPeer(): Promise<CheckResult | null> {
@@ -228,12 +231,22 @@ export class LockedChat {
         if (!box.length) return 0;
         const peer = await this.checkPeer();
         if (!peer || !peer.state.account || peer.state.account.stale) return 0;
+        // A text marked "sending" that is still first in the box: the app stopped between sending and saving.
+        // It may have gone out, so it is NOT sent again; the person is told and decides (item 67 review, N4).
+        const was = await this.o.store.get(this.sendingKey());
+        if (was && box.length && box[0] === was) {
+            this.uncertain.push(box.shift()!);
+            await this.saveOutbox(box);
+        }
+        if (was) await this.o.store.set(this.sendingKey(), '');
         let sent = 0;
         while (box.length) {
+            await this.o.store.set(this.sendingKey(), box[0]);
             await this.sealAndSend(box[0], peer.state);
             box.shift();
             sent++;
             await this.saveOutbox(box);
+            await this.o.store.set(this.sendingKey(), '');
         }
         return sent;
     }

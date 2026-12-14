@@ -227,6 +227,25 @@ describe('locked messages: first contact (item 60)', () => {
     });
 });
 
+describe('waiting texts after a crash mid-send (item 67 review, N4)', () => {
+    it('a text that may already have gone out is reported, not sent again; the rest go once', async () => {
+        const a1 = await alice.addDevice('Alice phone');
+        const sa = await alice.session(chatId, bob, a1);
+        expect(await sa.send('first')).toEqual({ state: 'waiting' });
+        expect(await sa.send('second')).toEqual({ state: 'waiting' });
+        // the app closed after sending "first" but before saving the box
+        await (sa as any).o.store.set(`outbox-sending:${chatId}`, 'first');
+        const b1 = await bob.addDevice('Bob phone');
+        expect(await sa.flushWaiting()).toBe(1);
+        expect(sa.uncertain).toEqual(['first']);
+        expect(await sa.waiting()).toEqual([]);
+        const got = await (await bob.session(chatId, alice, b1)).receive(await bob.rows(chatId));
+        expect(got.messages.map((m) => m.text)).toEqual(['second']);
+        // a second flush (e.g. another tab) sends nothing again
+        expect(await sa.flushWaiting()).toBe(0);
+    });
+});
+
 describe('locked messages: two people, two devices each (item 60)', () => {
     it('everyone reads everything; the server stores only envelopes', async () => {
         const a1 = await alice.addDevice('A phone');

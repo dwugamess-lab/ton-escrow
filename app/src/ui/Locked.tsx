@@ -65,6 +65,13 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     const [state, setState] = useState<LockedPhase>({ phase: serverOn ? 'loading' : 'off' });
     const [opened, setOpened] = useState<Map<number, ChatMessage>>(new Map());
     const [notices, setNotices] = useState<string[]>([]);
+    // A waiting text that may already have gone out (the app closed mid-send) is shown, never resent silently (N4).
+    const maybeSentLine = (s: { uncertain: string[] }) => {
+        for (const t of s.uncertain.splice(0)) {
+            const line = `A waiting message may already have been sent when the app closed: "${t.length > 60 ? t.slice(0, 60) + '…' : t}". Check the chat before you send it again.`;
+            setNotices((n) => (n.includes(line) ? n : [...n, line]));
+        }
+    };
     const [missing, setMissing] = useState(0);
     const [waiting, setWaiting] = useState<string[]>([]);
     const dev = useRef<DeviceHandle | null>(null);
@@ -136,7 +143,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         session.current = opened;
         // Messages written before the other person turned on locked chat go out now (item 66 phone test:
         // before, they only went out once a locked message had arrived, so a quiet chat kept them forever).
-        if ((await opened.waiting()).length) await soft(opened.flushWaiting());
+        if ((await opened.waiting()).length) { await soft(opened.flushWaiting()); maybeSentLine(opened); }
         setWaiting(await opened.waiting());
         if (log.pending && !thisPending) {
             let name = 'A device';
@@ -297,7 +304,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             const newest = rows.filter((m) => !m.mine).reduce((a, m) => Math.max(a, m.seq), 0);
             if (newest > lastAckFor.current) { lastAckFor.current = newest; void soft(s.sendAck()); }
             // The other person may have set up keys since we wrote: send what was waiting, unchanged.
-            if ((await s.waiting()).length) { await soft(s.flushWaiting()); setWaiting(await s.waiting()); }
+            if ((await s.waiting()).length) { await soft(s.flushWaiting()); maybeSentLine(s); setWaiting(await s.waiting()); }
         }).catch((e) => setState({ phase: 'stopped', text: stopText(e), tamper: isTamperStop(e) }));
     // Every refresh (not only a longer list): a row swapped in place must be seen too (D1/A1).
     }, [state.phase, chat?.messages, chat?.acks?.length, waiting.length]);
