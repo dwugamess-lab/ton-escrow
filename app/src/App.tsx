@@ -415,8 +415,10 @@ function Main() {
                     // Not readable now: scan it again next time. But a trade the chain answers "does not
                     // exist" for on 3 refreshes in a row (its setup failed) must not hold the scan
                     // point back for ever (AI review, part 15). A read error never counts.
+                    // Only once the registry message is over 2 minutes old: a contract still being set up is never skipped (Perplexity).
                     const k = c.address.toRawString();
-                    const gone = await isDeployed(c.address).then((d) => !d, () => false);
+                    const old = Date.now() / 1000 - (c.createdAt ?? Date.now() / 1000) > 120;
+                    const gone = old && await isDeployed(c.address).then((d) => !d, () => false);
                     const n = gone ? (absent.current.get(k) ?? 0) + 1 : 0;
                     absent.current.set(k, n);
                     if (n < 3) missed = true;
