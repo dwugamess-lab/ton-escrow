@@ -187,6 +187,10 @@ function OwnerPage() {
             {cfg && <p className="muted">Fee wallet: <code className="addr">{cfg.feeWallet.toString({ testOnly: NETWORK === 'testnet', bounceable: false })}</code></p>}
             {cfg && <p>Now: listings/offers fee <b>{pct(cfg.defaultFeeBps)}</b>, deals fee <b>{pct(cfg.otcFeeBps)}</b> (min {ton(cfg.otcMinFee)} GRAM), cap <b>{cap === 0n ? 'none' : `${ton(cap!)} GRAM`}</b>, {cfg.paused ? <b>PAUSED</b> : 'open'}.{names && <> Usernames <b>{pct(names.user)}</b>, numbers <b>{pct(names.num)}</b>.</>} <button className="link" onClick={load}>Reload</button></p>}
             {!multisigOwner && me && owner && !isOwner && <div className="warn">The connected wallet is not the owner. The contracts will reject anything it sends.</div>}
+            {/* The chain is the truth, but if it ever differs from the owner and fee wallet this build
+                was made for, say so before anyone prepares an order (8-AI review, part 14). */}
+            {cfg && DEPLOY_OWNER && !cfg.owner.equals(DEPLOY_OWNER) && <div className="warn">The registry's owner on the chain is not the owner this app was built for ({DEPLOY_OWNER.toString()}). Do not sign anything until you know why.</div>}
+            {cfg && DEPLOY_FEE_WALLET && !cfg.feeWallet.equals(DEPLOY_FEE_WALLET) && <div className="warn">The registry's fee wallet on the chain is not the one this app was built for ({DEPLOY_FEE_WALLET.toString({ bounceable: false })}). Do not sign anything until you know why.</div>}
 
             <h3>1. Per-trade price cap</h3>
             <div className="row"><input placeholder="New cap, e.g. 1000 (0 = no cap)" value={newCap} onChange={(e) => setNewCap(e.target.value)} inputMode="decimal" /> GRAM</div>
@@ -211,7 +215,7 @@ function OwnerPage() {
                 {list.map((a) => <p key={a.toString()}><code className="addr">{a.toString({ testOnly: NETWORK === 'testnet' })}</code></p>)}
                 {multisigOwner
                     ? list.map((a) => <button key={'p' + a.toString()} className="ghost" onClick={() => setOrder({ ...txPauseRegistry(a), summary: `PAUSE the retired registry ${a.toString()}: it takes no new trades.` })}>Prepare: pause {a.toString().slice(0, 8)}…</button>)
-                    : <button disabled={!isOwner} onClick={() => send(list.map(txPauseRegistry), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>}
+                    : <button disabled={!isOwner} onClick={() => send(list.map((a) => txPauseRegistry(a)), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>}
             </>}
             {order && <MultisigFields m={order} />}
             {!multisigOwner && !me && <p className="muted">Connect the owner wallet to enable the buttons.</p>}

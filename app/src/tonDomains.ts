@@ -65,7 +65,9 @@ export function dayText(unix: number): string {
  *    or now when there is none).
  */
 export function domainTradeCheck(st: DomainStatus | null, nowSec: number, untilSec?: number): DomainCheck {
-    if (!st || !Number.isFinite(st.lastFillUp) || st.lastFillUp <= 0) {
+    // Fails closed on any odd input: an unreadable time must never let a buyer pay (8-AI review, part 14).
+    const badTime = !Number.isFinite(nowSec) || (untilSec !== undefined && !Number.isFinite(untilSec));
+    if (badTime || !st || !Number.isFinite(st.lastFillUp) || st.lastFillUp <= 0 || st.lastFillUp > nowSec + DAY) {
         return { ok: false, expiresAt: null, short: 'Renewal date unreadable', reason: "Could not read the domain's renewal date. Try again in a moment." };
     }
     const expiresAt = domainExpiresAt(st.lastFillUp);
