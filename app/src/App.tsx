@@ -182,6 +182,7 @@ function OwnerPage() {
     return (
         <div className="app">
             <header className="row"><b>{APP_NAME} owner page</b>{!multisigOwner && <TonConnectButton />}</header>
+            <div className="warnc small">Team-only page. Buyers and sellers never need it. If someone sent you this link, close it and open {APP_NAME} from @{BOT_USERNAME || 'TwinsealBot'} instead.</div>
             <p className="muted">Registry: <code className="addr">{REGISTRY?.toString({ testOnly: NETWORK === 'testnet' })}</code></p>
             <p className="muted">Owner: <code className="addr">{owner ? owner.toString({ testOnly: NETWORK === 'testnet' }) : '…'}</code>{multisigOwner ? ' (2-of-3 multisig)' : ''}</p>
             {cfg && <p className="muted">Fee wallet: <code className="addr">{cfg.feeWallet.toString({ testOnly: NETWORK === 'testnet', bounceable: false })}</code></p>}
@@ -244,6 +245,7 @@ function DeployPage() {
     return (
         <div className="app">
             <header className="row"><b>{APP_NAME}: deploy the {NETWORK} registry</b><TonConnectButton /></header>
+            <div className="warnc small">Team-only page. Buyers and sellers never need it. If someone sent you this link, close it and open {APP_NAME} from @{BOT_USERNAME || 'TwinsealBot'} instead.</div>
             <p>Registry: <code className="addr">{REGISTRY?.toString()}</code></p>
             <p>Owner (2-of-3 multisig): <code className="addr">{DEPLOY_OWNER?.toString() ?? 'not set'}</code></p>
             <p>Fee wallet: <code className="addr">{DEPLOY_FEE_WALLET?.toString({ bounceable: false }) ?? 'not set'}</code></p>
@@ -307,28 +309,38 @@ function AnyOffer({ send, onBack, initial, price }: { send: (m: TxMessage) => vo
     const [found, setFound] = useState<{ nft: Address; collection: Address; verified: boolean } | null>(null);
     const [err, setErr] = useState('');
     const names = useNames(found ? [found.nft] : []);
+    // Only the newest lookup may fill the form: a slow answer for an earlier search must not
+    // put a different item under the price typed for this one (AI review, part 15).
+    const lookupId = useRef(0);
     const look = async (text = a) => {
+        const id = ++lookupId.current;
+        const mine = () => id === lookupId.current;
         setErr(''); setFound(null); setBusy(true);
         try {
             const nft = parseAddr(text);
             if (!nft) {
                 if (!telegramNameKind(text)) return setErr('Type a @username, a +888 number, or the item\'s address.');
-                const hit = await resolveTelegramName(text).catch(() => null);
+                const hit = await resolveTelegramName(text);
+                if (!mine()) return;
+                // The official collection itself named this item's address, and the item confirms that collection.
                 if (!hit) return setErr(`${telegramNameKind(text)!.label} isn't a Telegram collectible on TON (it may never have been bought on Fragment).`);
                 return setFound({ nft: hit.nft, collection: hit.collection, verified: true });
             }
             // An item can claim any collection: verified only if that collection confirms it (security review, 13 Dec 2026).
             const c = await confirmedCollection(nft);
+            if (!mine()) return;
             if (!c.collection) return setErr("That address isn't an NFT item.");
             setFound({ nft, collection: c.collection, verified: !!c.name });
-        } finally { setBusy(false); }
+        } catch {
+            if (mine()) setErr("Couldn't check that item right now (the TON data service did not answer). Nothing was sent. Try again in a moment.");
+        } finally { if (mine()) setBusy(false); }
     };
     useEffect(() => { if (initial) look(initial); }, []);
     return (
         <div className="stack">
             <div className="bar"><button className="back" aria-label="Back" onClick={onBack}>‹</button>Make an offer</div>
             <div className="small muted2">Offer on any item, listed or not. Your GRAM waits in its own escrow contract until the owner accepts, or until you withdraw it.</div>
-            <div className="row"><input placeholder="@username, +888 number or item address" value={a} enterKeyHint="search" onChange={(e) => setA(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); look(); } }} /><button className="ghost" disabled={busy} onClick={() => look()}>{busy ? 'Finding…' : 'Find'}</button></div>
+            <div className="row"><input placeholder="@username, +888 number or item address" value={a} enterKeyHint="search" onChange={(e) => { setA(e.target.value); if (found) { lookupId.current++; setFound(null); setBusy(false); } }} onKeyDown={(e) => { if (e.key === 'Enter' && !busy) { (e.target as HTMLInputElement).blur(); look(); } }} /><button className="ghost" disabled={busy} onClick={() => look()}>{busy ? 'Finding…' : 'Find'}</button></div>
             {err && <div className="warnc small">{err}</div>}
             {found && <>
                 {!found.verified && <div className="warnc small">This item is from an unverified collection{knownCollectionName(found.collection) ? `: it claims to be in ${knownCollectionName(found.collection)}, but that collection does not confirm it. It may be a copy` : ''}.</div>}
@@ -364,6 +376,9 @@ function Main() {
     // market may show the last visit's copy (marketCache), with buying switched off.
     const [ready, setReady] = useState(false);
     const busy = useRef(false);
+    const again = useRef(false); // a refresh asked for while one was running: run it right after
+    // Trades the registry announced but that the chain says do not exist, counted per refresh.
+    const absent = useRef(new Map<string, number>());
     const quietRef = useRef(false);
     // Every trade we know of (last good state), the newest registry transaction already scanned,
     // and when settled trades were last read again.
@@ -384,7 +399,7 @@ function Main() {
         try { localStorage.setItem(cacheKey(NETWORK), encodeSnapshot({ items: list, names: nm, images, savedAt: Date.now(), newestLt: newestLt.current, gaps: scanGaps.current }, NETWORK, REGISTRY)); } catch { /* storage full or unavailable */ }
     };
     const reload = useCallback(async () => {
-        if (busy.current) return;
+        if (busy.current) { again.current = true; return; }
         busy.current = true; setRefreshing(true);
         setError('');
         try {
@@ -396,7 +411,16 @@ function Main() {
             let missed = false;
             const live = await Promise.all([...fresh, ...open].map(async (c) => {
                 const st = await genuineState(c);
-                if (!st && fresh.includes(c)) missed = true; // not readable now: scan it again next time
+                if (!st && fresh.includes(c)) {
+                    // Not readable now: scan it again next time. But a trade the chain answers "does not
+                    // exist" for on 3 refreshes in a row (its setup failed) must not hold the scan
+                    // point back for ever (AI review, part 15). A read error never counts.
+                    const k = c.address.toRawString();
+                    const gone = await isDeployed(c.address).then((d) => !d, () => false);
+                    const n = gone ? (absent.current.get(k) ?? 0) + 1 : 0;
+                    absent.current.set(k, n);
+                    if (n < 3) missed = true;
+                }
                 return st ? { c, st } as Item : null;
             }));
             const liveSet = new Set<string>();
@@ -417,11 +441,11 @@ function Main() {
             // From a new-listing alert: open that listing, but only if it is on our own checked list.
             const want = itemLinkUsed ? null : startParamItem();
             if (want) {
-                itemLinkUsed = true;
                 const wa = parseAddr(want);
                 const hit = wa ? list.find((i) => i.st.kind === 'sale' && i.c.address.equals(wa)) : undefined;
-                if (hit && hit.st.kind === 'sale' && hit.st.s.active && !hit.st.s.closed) setOverlay({ kind: 'item', item: hit });
-                else setError('That listing is no longer for sale. Here is everything that is.');
+                if (hit && hit.st.kind === 'sale' && hit.st.s.active && !hit.st.s.closed) { itemLinkUsed = true; setOverlay({ kind: 'item', item: hit }); }
+                // While older history is still being read, the listing may simply not be reached yet: try again on the next refresh.
+                else if (!wa || (scan.complete && !missed)) { itemLinkUsed = true; setError('That listing is no longer for sale. Here is everything that is.'); }
             }
             const d = startParamDeal();
             const a = d ? parseAddr(d) : null;
@@ -443,8 +467,12 @@ function Main() {
             }
         } catch (e) {
             setError(loadErrorText(e));
-        } finally { setLoading(false); setRefreshing(false); busy.current = false; }
+        } finally {
+            setLoading(false); setRefreshing(false); busy.current = false;
+            if (again.current) { again.current = false; setTimeout(() => reloadRef.current(), 0); }
+        }
     }, []);
+    const reloadRef = useRef(reload);
     useEffect(() => {
         // Show the last visit's market at once (if this device has one), then read the chain.
         let live = true;
@@ -471,7 +499,7 @@ function Main() {
     useEffect(() => {
         // Not while selling: the item picker needs the (rate-limited) data service to itself.
         const t = setInterval(() => { if (document.visibilityState === 'visible' && quietRef.current === false) reload(); }, 30000);
-        const onVis = () => { if (document.visibilityState === 'visible') reload(); };
+        const onVis = () => { if (document.visibilityState === 'visible' && quietRef.current === false) reload(); };
         document.addEventListener('visibilitychange', onVis);
         return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
     }, [reload]);
@@ -505,8 +533,10 @@ function Main() {
 
     let body: JSX.Element;
     if (overlay?.kind === 'item') {
-        const live = items.find((i) => i.c.address.equals(overlay.item.c.address)) ?? overlay.item;
-        body = <ItemPage item={live} me={me} names={names} v={ready ? checks[live.c.address.toString()] : undefined} stale={!ready} send={send} onBack={() => setOverlay(null)} rec={rec}
+        const fromLive = items.find((i) => i.c.address.equals(overlay.item.c.address));
+        const live = fromLive ?? overlay.item;
+        // Not in the live list (could not be read just now): show it as old data, never as current.
+        body = <ItemPage item={live} me={me} names={names} v={ready && fromLive ? checks[live.c.address.toString()] : undefined} stale={!ready || !fromLive} send={send} onBack={() => setOverlay(null)} rec={rec}
             onMessage={chatOn && live.st.kind === 'sale' ? () => setOverlay({ kind: 'chatItem', nft: live.st.s.cfg.nft, from: live }) : undefined} />;
     } else if (overlay?.kind === 'chats') {
         body = <ChatList me={me} list={chats} onOpen={(id) => setOverlay({ kind: 'chat', id })} onBack={() => { setOverlay(null); chats.load(); }} onTerms={openTerms} />;
@@ -553,7 +583,7 @@ function Main() {
                             <b>Finish listing {n}</b>
                             <div className="small">Step 1 of 2 is done. Lock the item to go live, or cancel to get the setup GRAM back.</div>
                             <div className="row">
-                                <button className="btn sm grow" onClick={async () => send(await lockMsg({ address: i.st.s.cfg.nft, name: n }, meA!, i.c.address, i.st.kind === 'sale' ? i.st.s.price : undefined))}>Finish (step 2)</button>
+                                <button className="btn sm grow" onClick={async () => { try { send(await lockMsg({ address: i.st.s.cfg.nft, name: n }, meA!, i.c.address, i.st.kind === 'sale' ? i.st.s.price : undefined)); } catch { setError("Couldn't prepare step 2 right now (the TON data service did not answer). Nothing was sent. Try again in a moment."); } }}>Finish (step 2)</button>
                                 <button className="ghost sm grow" onClick={() => send(cancelListingMsg(i.c.address, n))}>Cancel</button>
                             </div>
                         </div>
