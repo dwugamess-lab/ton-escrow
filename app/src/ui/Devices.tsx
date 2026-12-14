@@ -48,7 +48,8 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     const run = async (f: () => Promise<void>, ok?: () => void) => {
         setBusy(true); setError('');
         try { await f(); } catch (e) {
-            setError(e instanceof Error && /closed|reject|cancel/i.test(e.message) ? 'The wallet did not send anything. Check the list before you try again.' : chatErrorText(e));
+            setError(e instanceof Error && /closed|reject|cancel/i.test(e.message) ? 'The wallet did not send anything. Check the list before you try again.'
+                : e instanceof Error && /^Removing "/.test(e.message) ? e.message : chatErrorText(e));
             setBusy(false);
             return;
         }
@@ -65,7 +66,11 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     });
     const remove = (d: DeviceRow) => run(async () => {
         const c = await import('../e2ee/client');
-        await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx);
+        try { await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx); } catch (e) {
+            // The wallet may already have sent the 0.01 GRAM before a later step failed (round 3, Perplexity).
+            if (e instanceof Error && /closed|reject|cancel/i.test(e.message)) throw e;
+            throw new Error(`Removing "${d.name}" didn't finish. If your wallet showed a transaction, it may have been sent: check the list and your wallet before you try again, so you don't pay twice.`);
+        }
     });
     const stopWaiting = (hash: string) => run(async () => {
         const c = await import('../e2ee/client');

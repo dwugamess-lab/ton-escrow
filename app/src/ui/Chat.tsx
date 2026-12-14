@@ -69,12 +69,16 @@ const usedChatHere = () => { try { return localStorage.getItem(LINKED_KEY) === '
 // Locked chat pins (item 67 review, parts 10-11 debate D2 + R4): kept on this phone per chat id.
 const PINS_KEY = 'twinseal_chat_pins_v1';
 const MAX_PINS = 500;
-function readPins(): Record<string, ChatPin> {
-    try { const v = JSON.parse(localStorage.getItem(PINS_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+/** The saved pins; null when the saved list is damaged (it is never quietly treated as "no pins"). */
+function readPins(): Record<string, ChatPin> | null {
+    let raw: string | null = null;
+    try { raw = localStorage.getItem(PINS_KEY); } catch { return {}; } // storage unavailable: no saved pins at all
+    if (!raw) return {};
+    try { const v = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
 }
 function savePin(id: string, pin: ChatPin) {
     try {
-        const all = readPins();
+        const all = readPins() ?? {};
         delete all[id];
         all[id] = pin; // newest last, so the oldest go first when the list is full
         const keys = Object.keys(all);
@@ -462,7 +466,15 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const pinRef = useRef<ChatPin | undefined>(undefined);
     /** Check a server answer against this chat's pin; null (and a stop) when it changed (D2 + R4). */
     const accept = useCallback((d: ChatDetail): ChatDetail | null => {
-        const pin = pinRef.current ?? readPins()[d.id];
+        let pins = pinRef.current ? null : readPins();
+        if (!pinRef.current && pins === null) {
+            // Damaged saved checks fail closed for this opening (round 3, ChatGPT): the person is told, and the
+            // damaged list is cleared so the next opening can pin again.
+            try { localStorage.removeItem(PINS_KEY); } catch { /* nothing to clear */ }
+            setPinErr("Locked chat stopped: this device's saved chat checks were damaged and were reset. Nothing was sent. Close the chat and open it again; if the other person's wallet looks different from before, don't trust it.");
+            return null;
+        }
+        const pin = pinRef.current ?? pins?.[d.id];
         let why = pinCheck(pin, d);
         if (!why && d.me && me && !sameAddr(d.me, me)) why = "Locked chat stopped: the server named a different wallet for you. Nothing was sent.";
         if (why) { setPinErr(why); return null; }
@@ -493,14 +505,18 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     useEffect(() => { if (ready) { open(); if (!intro.seen) setShowIntro(true); } }, [ready, open]);
 
     // New messages: ask the server every few seconds while this chat is on screen.
+    const polling = useRef(false);
     const poll = useCallback(async () => {
-        if (!id || document.visibilityState !== 'visible') return;
+        // One poll at a time (round 3, Perplexity N12): a slow answer can't land after a newer one.
+        if (!id || document.visibilityState !== 'visible' || polling.current) return;
+        polling.current = true;
         try {
             const d = accept(await chatApi().get(id, lastSeq.current));
             if (!d) return;
-            if (d.messages.length) lastSeq.current = d.messages[d.messages.length - 1].seq;
+            // The position only moves forward: a server answer can't send it back to re-deliver old rows.
+            if (d.messages.length) lastSeq.current = Math.max(lastSeq.current, ...d.messages.map((m) => m.seq).filter(Number.isSafeInteger));
             setChat((old) => (old ? { ...d, messages: mergeMessages(old.messages, d.messages) } : d));
-        } catch { /* keep what we have; the next poll tries again */ }
+        } catch { /* keep what we have; the next poll tries again */ } finally { polling.current = false; }
     }, [id, accept]);
     useEffect(() => {
         if (!ready || !id) return;

@@ -27,7 +27,7 @@ export type LockedView = ReturnType<typeof useLocked>;
 /** Short plain words for a check that failed on a locked message. */
 export function problemText(reason: string): string {
     if (/replayed/.test(reason)) return 'This locked message was delivered twice. The copy is hidden.';
-    if (/not sealed|cannot open|cannot decrypt/.test(reason)) return 'This locked message was not made for this device. Open Devices if you changed phones.';
+    if (/not sealed|cannot open|cannot decrypt/.test(reason)) return "This locked message can't be opened on this device. If you changed phones, open Devices; otherwise the sender's app or the server may have sent it wrong.";
     if (/device/.test(reason)) return "This locked message came from a device that isn't in the sender's security keys. Don't trust it.";
     return "This locked message failed a safety check and isn't shown.";
 }
@@ -75,10 +75,14 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     const [otherWaiting, setOtherWaiting] = useState<{ name: string; readyAt: number } | null>(null);
     const softFails = useRef(0);
     /** Background key steps (renewal, waiting messages, read receipts): retried later, but repeated failures are shown (D8). */
-    const soft = useCallback(async <T,>(p: Promise<T>): Promise<T | null> => {
+    const soft = useCallback(async <T,>(p: Promise<T>, keyStep = false): Promise<T | null> => {
         try { const v = await p; softFails.current = 0; return v; } catch {
             softFails.current++;
-            if (softFails.current === SOFT_FAIL_LIMIT) {
+            // A failed key renewal (e.g. right after a device was removed) shows at once (round 3, Perplexity).
+            if (keyStep) {
+                const t = "Locked chat couldn't renew your chat key just now. Messages can wait until it works; close and reopen the chat to try again.";
+                setNotices((n) => (n.includes(t) ? n : [...n, t]));
+            } else if (softFails.current === SOFT_FAIL_LIMIT) {
                 const t = "Locked chat couldn't finish a background key step a few times in a row. It keeps trying; if this stays, close and reopen the chat.";
                 setNotices((n) => (n.includes(t) ? n : [...n, t]));
             }
@@ -125,7 +129,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         if (status === 'no-account') await c.newAccountGeneration(api(), chat.me, r.device);
         // Renew this device's 7-day certificate and rotate the account key when due (item 61). A failure
         // here (e.g. another device rotated at the same moment) is harmless: it runs again next time.
-        else await soft(c.maintain(api(), chat.me, r.device));
+        else await soft(c.maintain(api(), chat.me, r.device), true);
         if (!live()) return;
         const opened = await c.openSession(api(), chat.id, chat.me, chat.otherRaw, r.device);
         if (!live()) return;
@@ -289,7 +293,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
                 return n;
             });
             await checkMissing(s, r.missing);
-            if (s.notices.length) setNotices((n) => [...n, ...s.notices.splice(0).map((x) => noticeLine(x, c.role))]);
+            if (s.notices.length) { const add = s.notices.splice(0).map((x) => noticeLine(x, c.role)); setNotices((n) => [...n, ...add]); }
             const newest = rows.filter((m) => !m.mine).reduce((a, m) => Math.max(a, m.seq), 0);
             if (newest > lastAckFor.current) { lastAckFor.current = newest; void soft(s.sendAck()); }
             // The other person may have set up keys since we wrote: send what was waiting, unchanged.
@@ -314,14 +318,15 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         const s = session.current;
         if (!s) throw new Error('Locked chat is not ready on this device');
         const r = await s.send(text);
-        if (s.notices.length) setNotices((n) => [...n, ...s.notices.splice(0).map((x) => noticeLine(x, chat?.role))]);
+        if (s.notices.length) { const add = s.notices.splice(0).map((x) => noticeLine(x, chat?.role)); setNotices((n) => [...n, ...add]); }
         // Daily key check on TON (item 62): an old check shows one line (sending stops after 72 h).
         const rw = s.rootState.level === 'warn' ? s.rootState.text : undefined;
         if (rw) setNotices((n) => (n.includes(rw) ? n : [...n, rw]));
         if (r.state === 'waiting') { setWaiting(await s.waiting()); return null; }
         const m: ChatMessage = { id: String(r.seq), seq: r.seq, mine: true, text, at: Math.floor(Date.now() / 1000), hasLink: false, locked: true };
         done.current.add(rowKey({ seq: r.seq, envelope: r.envelope }));
-        setOpened((old) => new Map(old).set(r.seq, m));
+        // The number comes from the server: never put my text over a row already opened there (round 3, N8).
+        setOpened((old) => (old.has(r.seq) ? old : new Map(old).set(r.seq, m)));
         return m;
     }, [chat?.role]);
 
