@@ -89,8 +89,9 @@ export const isAfterRemoval = (flags: string[] | undefined): boolean => !!flags?
 export function afterRemovalLabel(removedAt: number | undefined, flags: string[] | undefined): string {
     const unknown = !!flags?.includes('seen-time-unknown') || !removedAt;
     const when = removedAt ? new Date(removedAt * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    if (!when) return "From a device that was removed (removal time unknown). Not verified, don't act on it.";
     return unknown
-        ? `From a device that was removed${when ? ` on ${when}` : ''} (removal time unknown on this device). Not verified, don't act on it.`
+        ? `From a device removed on ${when}. This device can't tell if it was sent before the removal. Not verified, don't act on it.`
         : `From a device removed on ${when}. Not verified, don't act on it.`;
 }
 /** Messages Start escrow may use: no problem rows, nothing from a removed device, nothing out of order. */

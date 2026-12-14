@@ -147,7 +147,7 @@ describe('messages first seen after their device was removed (item 67 review, H1
         expect(isAfterRemoval(['removed-device', 'after-removal'])).toBe(true);
         expect(isAfterRemoval(['removed-device'])).toBe(false);
         expect(afterRemovalLabel(t, ['after-removal'])).toBe("From a device removed on 14 Dec 2026. Not verified, don't act on it.");
-        expect(afterRemovalLabel(t, ['after-removal', 'seen-time-unknown'])).toMatch(/removal time unknown on this device/);
+        expect(afterRemovalLabel(t, ['after-removal', 'seen-time-unknown'])).toMatch(/14 Dec 2026\. This device can't tell if it was sent before the removal/);
         expect(afterRemovalLabel(undefined, ['after-removal'])).toMatch(/removal time unknown/);
         expect(usableForDeals({ lockedFlags: ['after-removal'] })).toBe(false);
         expect(usableForDeals({ lockedFlags: ['removed-device'] })).toBe(false);
