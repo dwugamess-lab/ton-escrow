@@ -19,6 +19,9 @@ export interface ChainReads {
     saleState(address: Address): Promise<SaleState | null>;
     dealState(address: Address): Promise<DealState | null>;
     publicKey(wallet: Address): Promise<string | null>; // 64 hex chars
+    /** Device keys this wallet removed ON-CHAIN (successful text-comment transfers to the removal address), with the time.
+     *  Newest 50 transactions only: used by the server as an extra stop, peers do the full scan (item 67 review, N7). */
+    revocations?(wallet: Address, revokeAddress: Address): Promise<Map<string, number>>;
 }
 
 export interface ResolvedItem { nft: string; collection: string; seller: string; listing: string | null }
@@ -250,6 +253,28 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
             const r = await run(wallet, 'get_public_key');
             if (!r) return null;
             try { return r.stack.readBigNumber().toString(16).padStart(64, '0'); } catch { return null; }
+        },
+        async revocations(wallet, revokeAddress) {
+            const out = new Map<string, number>();
+            const get = client.getTransactions;
+            if (!get) return out;
+            const txs = await read('wallet transactions', () => get.call(client, wallet, { limit: 50 }));
+            if (txs === null) throw new ChainUnavailable();
+            for (const tx of txs) {
+                const d: any = tx.description;
+                if (d?.aborted || (d?.computePhase?.type === 'vm' && d.computePhase.success === false)) continue;
+                for (const m of tx.outMessages.values()) {
+                    if (m.info.type !== 'internal' || !m.info.dest.equals(revokeAddress)) continue;
+                    try {
+                        const sl = m.body.beginParse();
+                        if (sl.remainingBits < 32 || sl.loadUint(32) !== 0) continue;
+                        const text = sl.loadStringTail();
+                        const k = /^twinseal-revoke v1 ([A-Za-z0-9_-]{43})$/.exec(text)?.[1];
+                        if (k && (!out.has(k) || out.get(k)! > tx.now)) out.set(k, tx.now);
+                    } catch { /* not a text comment */ }
+                }
+            }
+            return out;
         },
     };
 }

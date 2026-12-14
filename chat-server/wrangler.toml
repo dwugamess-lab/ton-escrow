@@ -40,6 +40,8 @@ CHAT_ANY_ITEM = "0"
 E2EE = "0"
 # Item 66 test: secret E2EE_TESTERS (comma list of Telegram user ids, set in the dashboard) turns locked chat
 # on for those accounts only. Delete it after the test.
+# Switch-on day (item 67 review, N7): add E2EE_REVOKE = the same removal address as the app's VITE_E2EE_REVOKE,
+# so the server also refuses a waiting device whose key the wallet removed on the blockchain.
 MAX_NEW_CHATS_PER_DAY = "20"
 MAX_MESSAGES_PER_MINUTE = "15"
 MAX_MESSAGES_PER_DAY = "500"

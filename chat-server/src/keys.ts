@@ -24,6 +24,7 @@ export interface KeysEnv {
     DB: any;
     KEYS_DB?: any;      // own D1 database for keys (owner step); falls back to DB
     E2EE?: string;      // "1" = locked chat switched on
+    E2EE_REVOKE?: string; // the on-chain removal address (same as the app's VITE_E2EE_REVOKE); lets finish() refuse a removed key
     TON_NETWORK?: string;
     FRONTEND_DOMAIN: string;
     BOT_TOKEN: string;
@@ -213,6 +214,21 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         const t = d.now();
         if (t < p.ready_at) throw d.fail(409, `Still waiting for safety. Try again in about ${Math.ceil((p.ready_at - t) / 3600)} hours.`, 'key-waiting');
         const { state } = await loadLog(env, m.wallet);
+        // The owner may have stopped the waiting device by removing its key ON-CHAIN (the stop that needs only the
+        // wallet, item 67 review N7). Peers refuse it anyway; the server refuses too, so it never enters the log.
+        const revokeTo = String(env.E2EE_REVOKE ?? '').trim();
+        if (revokeTo) {
+            let target = '';
+            try { target = JSON.parse(p.entry)?.device?.signPk ?? JSON.parse(p.entry)?.target ?? ''; } catch { /* checked by applyEntry */ }
+            let rv: Map<string, number> | undefined;
+            try {
+                rv = await d.withChain(env, m.tg.id, 1, async (r) => r.revocations ? r.revocations(Address.parseRaw(m.wallet!), Address.parse(revokeTo)) : new Map());
+            } catch { throw d.fail(503, "Can't check the blockchain right now. Try again in a minute.", 'chain-busy'); }
+            if (target && rv?.has(target)) {
+                await kdb(env).prepare('DELETE FROM key_pending WHERE wallet = ? AND hash = ?').bind(m.wallet, p.hash).run();
+                throw d.fail(409, 'This new device was removed on the blockchain by your wallet. It can\'t join.', 'key-conflict');
+            }
+        }
         try {
             await applyEntry(state, p.entry, { by: 'wallet', verified: true }, t, C);
         } catch (err: any) {

@@ -64,7 +64,9 @@ const pubkeys = new Map<string, string>();
 const chainReads: string[] = [];
 const fakeReads = {
     publicKey: async (a: Address) => { chainReads.push('key'); return pubkeys.get(a.toRawString()) ?? null; },
+    revocations: async () => { chainReads.push('revocations'); return revokedOnChain; },
 } as unknown as ChainReads;
+let revokedOnChain = new Map<string, number>();
 const sent: any[] = [];
 const server = createServer(() => fakeReads, { fetch: async (_u, init) => { sent.push(JSON.parse(String(init.body))); return new Response('{"ok":true}'); } });
 
@@ -288,6 +290,23 @@ describe('key log: wallet approvals (item 58)', () => {
         const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
         expect(fin.status).toBe(200);
         expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.seq).toBe(2);
+    });
+
+    it('item 67 review N7: a waiting device whose key the wallet removed ON-CHAIN can\'t be finished', async () => {
+        const { head } = await firstDevice();
+        const thief = dev();
+        const t2 = addEntry(2, head, thief, 'Thief laptop');
+        expect((await post(t2, await walletAuth(t2))).data.pending).toBe(true);
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 24 * 3600 * 1000 + 1000);
+        env.E2EE_REVOKE = Address.parseRaw('0:' + 'ee'.repeat(32)).toString();
+        revokedOnChain = new Map([[pk(thief.signPk), now()]]);
+        const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
+        expect(fin.status).toBe(409);
+        expect(fin.data.error).toMatch(/removed on the blockchain/);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM key_pending').get()).toEqual({ n: 0 });
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.seq).toBe(1);
+        revokedOnChain = new Map();
+        env.E2EE_REVOKE = undefined;
     });
 
     it('an existing device can stop a waiting wallet-only device; any device step also stops it', async () => {

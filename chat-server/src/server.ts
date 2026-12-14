@@ -62,6 +62,7 @@ export interface Env {
     E2EE?: string;              // "1" = locked (end-to-end encrypted) chat switched on. Default off until the owner's phone test (item 66).
     E2EE_TESTERS?: string;      // secret, optional (item 66): comma list of Telegram user ids. While E2EE is "0", locked chat is on
                                 // for these people only (their signed Telegram sign-in is checked first). Empty = nobody.
+    E2EE_REVOKE?: string;       // optional: the on-chain removal address (the app's VITE_E2EE_REVOKE). Lets the server refuse a waiting device removed on-chain (item 67 review, N7).
     LEGACY_CONVERT_AFTER?: string; // item 64: unix time. Before it, chats show a notice (copy your old messages). From it, plain
                                    // messages are refused and old ones are locked to each person's own key, then wiped here.
     LEGACY_DONE?: string;       // item 64: "1" once the owner destroyed MSG_KEY: the server never decrypts anything again.
