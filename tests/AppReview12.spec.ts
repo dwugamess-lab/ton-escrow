@@ -25,7 +25,11 @@ describe('part 12: "Nothing was sent" only when the wallet really refused', () =
         expect(classifySendError(err('UserRejectsError', 'User rejects the action in the wallet.')).state).toBe('not_sent');
         expect(classifySendError(err('BadRequestError', 'Request to the wallet contains errors.')).state).toBe('not_sent');
         expect(classifySendError(err('WalletNotConnectedError', 'x')).state).toBe('not_sent');
-        expect(classifySendError(err('UnknownError', 'Insufficient balance')).text).toMatch(/enough GRAM/);
+        // a wallet error answer never claims "Nothing was sent", even about the balance
+        const low = classifySendError(err('UnknownError', 'Insufficient balance'));
+        expect(low.state).toBe('unknown');
+        expect(low.text).toMatch(/enough GRAM/);
+        expect(low.text).toMatch(/Check My trades/);
         expect(classifySendError(err('UnknownError', 'boom')).state).toBe('unknown');
     });
     it('the SDK names the errors itself, so minifying cannot change them', () => {
