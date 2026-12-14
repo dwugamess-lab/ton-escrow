@@ -526,7 +526,7 @@ function checkPage(q, r, origin, typed = '', countLine = '') {
     ${checkForm(q && q.kind === 'name' ? q.name : q && q.kind === 'address' ? q.address : typed)}
     ${countLine}
     ${r ? resultCard(r, origin) : ''}
-    <p class="ckfine ckpriv">This page runs no scripts and sets no cookies. We don't log what you check, only how many checks are run each day. Usernames and gifts come later.</p>
+    <p class="ckfine ckpriv">This page runs no scripts and sets no cookies. We don't keep what you check, only how many checks are run each day. To answer, the name or address is looked up through toncenter.com, which sees it. Usernames and gifts come later.</p>
     <div class="ckcta"><p>Trading a .ton domain? Twinseal swaps it for GRAM in one contract, so neither side has to send first.</p><a class="btn b2 sm" href="https://t.me/TwinsealBot">Open @TwinsealBot</a></div>
   </div>
 </main>
@@ -652,6 +652,9 @@ async function handleCheck(request, env, ctx, fetchImpl = fetch) {
         'Cache-Control': answered ? `public, max-age=${CHECK_CACHE_SECONDS}` : 'no-store',
     } });
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
+    // Answer pages stay out of search engines, so nobody can get a page with a name of their choosing indexed
+    // on this site (eight-AI cross-check, 14 Dec 2026). The empty form can still be found.
+    if (q) res.headers.set('X-Robots-Tag', 'noindex, nofollow');
     if (answered && request.method === 'GET') later(countCheck(request, env));
     if (answered && cache) later(cache.put(key, res.clone()).catch(() => {}));
     return res;

@@ -194,6 +194,9 @@ describe('free .ton lookup (/check)', () => {
         expect((await page('?d=sexcontact.ton')).text).toContain("We couldn't reach the blockchain service.");
         r = await page('');
         expect(r.text).toContain('Check a .ton domain.');
+        expect(r.res.headers.get('X-Robots-Tag')).toBeNull();                   // the empty form can be found
+        expect((await page('?d=sexcontact.ton')).res.headers.get('X-Robots-Tag')).toBe('noindex, nofollow'); // answers can't
+        expect(r.text).toContain('looked up through toncenter.com, which sees it');
         expect(r.text).not.toContain('ckcard');
     });
 

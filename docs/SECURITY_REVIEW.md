@@ -21,7 +21,8 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   report on the same day is now accepted at once, without extra work for the server. On the website, the free .ton check now
   makes sure a domain's name really belongs to the item it shows, the daily write caps hold across every copy of
   the server code, a down chat server no longer slows the home page, and an auction that has ended is no
-  longer shown as still running.
+  longer shown as still running. Its answer pages are kept out of search engines, and its privacy line now says
+  that the blockchain service it asks sees the name.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -543,6 +544,8 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-28 | Low | The free .ton check counter had the same gap as W-25 (each copy of the server code could write once after the daily cap), and its cap of 20,000 checks a day (2 writes each) left too little of the free plan's daily writes for deal chat, which shares the database | Fixed: read before writing, and the cap is now 5,000 checks a day. Test: `tests/SiteCheck.spec.ts` (found by ChatGPT, DeepSeek, Mistral, Perplexity) |
 | W-29 | Low | The free .ton check still said "In a TON DNS auction" after the auction's end time had passed | Fixed: it now says the auction ended and is waiting to be closed. Test: `tests/SiteCheck.spec.ts` (found by Perplexity) |
 | W-30 | Low | An impossible transfer date from the lookup service could make the whole check page fail | Fixed: such a transfer is left out. Test: `tests/SiteCheck.spec.ts` (found by DeepSeek, Perplexity) |
+| W-31 | Low | Free .ton check answer pages could be picked up by search engines, so someone could get a page with a name of their choosing listed on this site | Fixed: answer pages now tell search engines not to index them; the empty form can still be found. Test: `tests/SiteCheck.spec.ts` (found by Meta AI) |
+| W-32 | Low | The free .ton check said "We don't log what you check" without saying that the blockchain service it asks sees the name | Fixed: the line now says the name or address is looked up through toncenter.com, which sees it (found by Meta AI, DeepSeek, Perplexity, Mistral) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
