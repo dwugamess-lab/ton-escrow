@@ -1253,7 +1253,10 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 // A report covers one unbroken stretch, so the stretch can't be longer than the report: refuse a
                 // huge gap BEFORE reading rows (item 67 review, P9-X1: seq 1 and seq 10,000,000 made the server
                 // load every locked message in between).
-                if (Math.max(...seqs) - Math.min(...seqs) + 1 > REPORT_MAX_MESSAGES) throw new HttpError(400, 'The report leaves out locked messages in the middle. Report a whole stretch of the chat.');
+                // Plain (not locked) messages can sit between locked ones, so the stretch may be longer than the report,
+                // but never more than 10 times as long (whole-picture review, W-D: a dense-seq rule refused real reports).
+                // A locked message left out in the middle is still caught below: every locked row in the stretch must be in it.
+                if (Math.max(...seqs) - Math.min(...seqs) + 1 > REPORT_MAX_MESSAGES * 10) throw new HttpError(400, 'The report leaves out locked messages in the middle. Report a whole stretch of the chat.');
                 const { results } = await env.DB.prepare(`SELECT seq, from_wallet, ciphertext, created_at FROM messages WHERE chat_id = ? AND iv = 'e2ee' AND seq BETWEEN ? AND ? ORDER BY seq LIMIT ${REPORT_MAX_MESSAGES + 1}`)
                     .bind(id, Math.min(...seqs), Math.max(...seqs)).all();
                 try {

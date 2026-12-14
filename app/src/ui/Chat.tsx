@@ -581,7 +581,10 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
             await chatApi().report(id, reason.trim(), attached ? items : undefined);
             setReporting(false); setReason(''); setShowMsgs(false);
             setNote(wanted && !attached
-                ? 'We received your report, but WITHOUT the messages: locked chat is not ready on this device, so they could not be attached. Open the chat again and report once more to include them.'
+                ? (built
+                    // Locked chat works here, but no message could be opened: nothing checkable to attach (whole-picture review).
+                    ? "We received your report, but WITHOUT the messages: none of them could be opened on this device, so there was nothing we could check. If they asked you to pay or sign outside the app, block them."
+                    : 'We received your report, but WITHOUT the messages: locked chat is not ready on this device, so they could not be attached. Open the chat again and report once more to include them.')
                 : built?.gaps
                     ? `Thanks. We received your report. ${built.gaps === 1 ? '1 message' : `${built.gaps} messages`} couldn't be opened on this device, so ${built.gaps === 1 ? 'it was' : 'they were'} marked as unreadable. If they asked you to pay or sign outside the app, block them.`
                     : 'Thanks. We received your report. If they asked you to pay or sign outside the app, block them.');
@@ -634,6 +637,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const offerNow = latestProposal(shown.filter(usableForDeals));
     // Messages from a removed device first seen after the removal: collapsed until tapped (H1/A2).
     const [opened, setOpened] = useState<Set<number>>(() => new Set());
+    useEffect(() => { setOpened(new Set()); }, [id]); // another chat: nothing is shown open (whole-picture review)
     // When the price on the Start escrow button changes (a new proposal arrived), the button waits 3 seconds,
     // so a last-second change can't catch a tap meant for the old price.
     const [escrowReady, setEscrowReady] = useState(true);
@@ -669,6 +673,8 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     };
     const giftLine = useGiftOrigin(chat ? Address.parse(chat.item) : target.kind === 'item' ? target.item : null);
     const startEscrow = () => {
+        // A pin stop stops everything here, Start escrow included, until the chat is opened again (whole-picture review).
+        if (pinErr) { setNote(pinErr); return; }
         if (!chat || !offerNow || !onStartEscrow || !role || hold.state !== 'ok' || !escrowReady) return;
         onStartEscrow({ role, nft: Address.parse(chat.item), other: Address.parse(chat.other), gram: offerNow.gram });
     };
@@ -781,7 +787,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                         </div>
                     ) : hold.state === 'ok' ? (
                         <div className="escrowbar">
-                            <button className="btn lockbtn" disabled={!escrowReady} onClick={startEscrow}><LockIcon />Start escrow at {offerNow.gram} GRAM</button>
+                            <button className="btn lockbtn" disabled={!escrowReady || !!pinErr} onClick={startEscrow}><LockIcon />Start escrow at {offerNow.gram} GRAM</button>
                             {aboveListing && listing && <div className="small warnc center">That is more than the listed price ({gramText(listing.priceNano)} GRAM). Buying the listing costs less.</div>}
                             <div className="small muted center">{role === 'buyer'
                                 ? 'Opens the offer form, filled in. You confirm in your wallet.'

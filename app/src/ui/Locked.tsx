@@ -1,7 +1,7 @@
 // Locked (end-to-end encrypted) chat inside a chat screen (item 60). Only active when the app build has
 // VITE_E2EE=1 AND the chat server's E2EE switch is on (the server then sends lockedChat in the chat).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { clampReadyAt, keyTag, hadLog, isTamperStop, LOG_GONE_TEXT, MAX_ACK_HASHES, pendingIsDevice, rememberLog, SOFT_FAIL_LIMIT, stopText } from './lockedRules';
+import { clampReadyAt, keyTag, hadLog, isTamperStop, LOG_GONE_TEXT, MAX_ACK_HASHES, pendingIsDevice, rememberLog, SOFT_FAIL_LIMIT, stopText, waitingKind, waitingText, WaitingKind } from './lockedRules';
 import { E2EE_ON } from '../config';
 import { ChatClient, ChatDetail, ChatMessage, ReportItem, buildReport, chatErrorText, rowKey } from '../chatCore';
 import type { DeviceHandle } from '../e2ee/keystore';
@@ -81,7 +81,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     const done = useRef(new Set<string>());
     const lastAckFor = useRef(0);
     // A device approved with the wallet only, still waiting its 24 hours (R7: shown in the chat, not only in Devices).
-    const [otherWaiting, setOtherWaiting] = useState<{ name: string; readyAt: number } | null>(null);
+    const [otherWaiting, setOtherWaiting] = useState<{ name: string; readyAt: number; kind: WaitingKind; self: boolean } | null>(null);
     const softFails = useRef(0);
     /** Background key steps (renewal, waiting messages, read receipts): retried later, but repeated failures are shown (D8). */
     const soft = useCallback(async <T,>(p: Promise<T>, keyStep = false): Promise<T | null> => {
@@ -149,8 +149,16 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         setWaiting(await opened.waiting());
         if (log.pending && !thisPending) {
             let name = 'A device';
-            try { const e = JSON.parse(String(log.pending.entry)); if (typeof e?.device?.name === 'string') name = e.device.name.startsWith('s1:') ? `A new ${e.device.kind === 'desktop' ? 'computer' : 'phone'}` : `"${e.device.name}"`; } catch { /* keep the plain name */ }
-            setOtherWaiting({ name, readyAt: clampReadyAt(Number(log.pending.readyAt)) });
+            const kind = waitingKind(log.pending.entry);
+            let self = false;
+            try {
+                const e = JSON.parse(String(log.pending.entry));
+                // Names in the log are sealed (M20): a removal or renew names its device by kind.
+                const card = e?.device ?? (mine ? mine.state.devices.get(String(e?.target))?.card : undefined);
+                if (typeof card?.name === 'string') name = card.name.startsWith('s1:') ? `${kind === 'join' ? 'A new' : 'Your'} ${card.kind === 'desktop' ? 'computer' : 'phone'}` : `"${card.name}"`;
+                self = kind === 'remove' && e?.target === (await import('../e2ee/keylog')).b64url(r.device.signer.signPk);
+            } catch { /* keep the plain name */ }
+            setOtherWaiting({ name, readyAt: clampReadyAt(Number(log.pending.readyAt)), kind, self });
         } else setOtherWaiting(null);
         setState({ phase: 'ready' });
     }, [chat?.id, chat?.me, chat?.otherRaw, soft]);
@@ -472,8 +480,7 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
             {s.phase === 'unsupported' && <div className="lockcard small">{s.text}</div>}
             {v.otherWaiting && s.phase === 'ready' && (
                 <div className="lockcard warncard small" role="alert">
-                    <b>{v.otherWaiting.name} was approved with your wallet only and is waiting to join your locked chat.</b>
-                    <div>{v.otherWaiting.readyAt > Date.now() / 1000 ? `It can join in about ${Math.max(1, Math.ceil((v.otherWaiting.readyAt - Date.now() / 1000) / 3600))} hours.` : 'It can join now.'} If this wasn't you, tap ⋯ then Devices and stop it.</div>
+                    {(() => { const w = waitingText(v.otherWaiting.kind, v.otherWaiting.name, v.otherWaiting.readyAt, v.otherWaiting.self); return <><b>{w.title}</b><div>{w.body}</div></>; })()}
                 </div>
             )}
             {s.phase === 'stopped' && <div className="stopcard small" role="alert"><b>Locked chat stopped for safety.</b><div>{s.text}</div>

@@ -1,6 +1,6 @@
 // Item 67 review, parts 10-11 (all 8 AIs agreed the fix list in rounds 1-3).
 import { buildReport, ChatError } from '../app/src/chatCore';
-import { clampReadyAt, hadLog, isTamperStop, keyTag, LOG_GONE_TEXT, MAX_PENDING_WAIT_S, pendingIsDevice, rememberLog, stopText, uniqueDevices, pinKey, isLoginPayload, afterRemovalLabel, isAfterRemoval, usableForDeals } from '../app/src/ui/lockedRules';
+import { clampReadyAt, hadLog, isTamperStop, keyTag, LOG_GONE_TEXT, MAX_PENDING_WAIT_S, pendingIsDevice, rememberLog, stopText, uniqueDevices, pinKey, isLoginPayload, afterRemovalLabel, isAfterRemoval, usableForDeals, waitingKind, waitingText } from '../app/src/ui/lockedRules';
 
 describe('report stretch with gaps (D3)', () => {
     const rows = [1, 2, 3, 4, 5].map((seq) => ({ seq }));
@@ -154,5 +154,23 @@ describe('messages first seen after their device was removed (item 67 review, H1
         expect(usableForDeals({ lockedFlags: ['out-of-order'] })).toBe(false);
         expect(usableForDeals({ problem: 'x' })).toBe(false);
         expect(usableForDeals({ lockedFlags: [] })).toBe(true);
+    });
+});
+
+describe('waiting wallet-only steps (whole-picture review, round 1)', () => {
+    it('a wallet-only renew of this device counts as this device waiting (W-F)', () => {
+        expect(pendingIsDevice(JSON.stringify({ type: 'renew', target: 'AAA' }), 'AAA')).toBe(true);
+        expect(pendingIsDevice(JSON.stringify({ type: 'renew', target: 'BBB' }), 'AAA')).toBe(false);
+        expect(pendingIsDevice(JSON.stringify({ type: 'remove', target: 'AAA' }), 'AAA')).toBe(false);
+    });
+    it('a waiting removal is called a removal, never "waiting to join"', () => {
+        expect(waitingKind(JSON.stringify({ type: 'remove', target: 'x' }))).toBe('remove');
+        expect(waitingKind(JSON.stringify({ type: 'renew', target: 'x' }))).toBe('renew');
+        expect(waitingKind('{bad')).toBe('join');
+        const t = waitingText('remove', 'Office PC', 1000 + 5 * 3600, false, 1000);
+        expect(t.title).toBe('Your wallet asked to remove Office PC from locked chat.');
+        expect(t.body).toContain('about 5 hours');
+        expect(waitingText('remove', 'x', 0, true, 1000).title).toContain('THIS device');
+        expect(waitingText('join', 'A new phone', 0, false, 1000).body).toContain('can join now');
     });
 });

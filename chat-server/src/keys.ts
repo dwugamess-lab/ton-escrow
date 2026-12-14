@@ -139,6 +139,9 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         }
     }
 
+    /** A device name for a bot notice: names in the log are sealed ("s1:...") since M20, so say the kind instead. */
+    const noticeName = (c?: { name?: string; kind?: string }) => (!c ? 'device' : !c.name || /^s1:/.test(c.name) ? (c.kind === 'desktop' ? 'Computer' : 'Phone') : c.name);
+
     async function write(req: Request, env: E, ctx: any) {
         if (!e2eeOn(env)) throw off();
         const m = await d.auth(req, env);
@@ -175,6 +178,17 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
             throw d.fail(err instanceof KeyLogError && /already taken|missing|previous/.test(err.message) ? 409 : 400, err.message, 'key-conflict');
         }
 
+        // A waiting wallet-only REMOVAL can't be undone by the device being removed (or one added through it):
+        // any step it signs would push the waiting step out of date, so it signs nothing until the removal is
+        // decided (whole-picture review, W-A). Its owner's other devices can still "Stop it".
+        const waitingRow = await kdb(env).prepare('SELECT hash, entry, ready_at FROM key_pending WHERE wallet = ?').bind(wallet).first() as { hash: string; entry: string; ready_at: number } | null;
+        let waitingEntry: any = null;
+        try { waitingEntry = waitingRow ? JSON.parse(waitingRow.entry) : null; } catch { waitingEntry = null; }
+        if (waitingEntry?.type === 'remove' && auth.by === 'device' &&
+            (auth.device === waitingEntry.target || approvalTree(state, String(waitingEntry.target)).has(auth.device))) {
+            throw d.fail(403, 'This device is being removed by your wallet. It can\'t change your keys.', 'key-being-removed');
+        }
+
         // A wallet-only new device while other devices are active waits WALLET_ADD_WAIT (24 h): a wallet
         // signature can be tricked out of someone, a device signature can't be phished the same way.
         // The same goes for bringing back an expired device with the wallet only (item 61).
@@ -190,6 +204,13 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
             } catch { onChain = false; /* can't read now: it waits like any wallet-only removal */ }
         }
         if (auth.by === 'wallet' && (e.type === 'add' || e.type === 'renew' || (e.type === 'remove' && !onChain)) && activeDevices(state, t).length > 0) {
+            // One waiting step per wallet: a second one never silently replaces the first (whole-picture review,
+            // W-B). The same step again is fine; anything else waits until the first is finished or stopped.
+            if (waitingRow && waitingRow.hash !== hash && t < waitingRow.ready_at + 86400) { // left over a day past ready = abandoned
+                const left = Math.max(0, waitingRow.ready_at - t);
+                const hours = left ? ` (about ${Math.ceil(left / 3600)} hours left)` : '';
+                throw d.fail(409, `${waitingEntry?.type === 'remove' ? 'A device removal' : 'Another step'} approved with your wallet is already waiting${hours}. Wait for it, or stop it in Devices on a device you trust, then try again.`, 'key-waiting-other');
+            }
             await kdb(env).prepare(
                 `INSERT INTO key_pending (wallet, seq, hash, entry, auth, at, tg_id, ready_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(wallet) DO UPDATE SET seq = ?2, hash = ?3, entry = ?4, auth = ?5, at = ?6, tg_id = ?7, ready_at = ?8`,
@@ -197,9 +218,9 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
             if (env.BOT_TOKEN) {
                 d.later(ctx, d.botSay(env, m.tg.id,
                     (e.type === 'remove'
-                        ? `Security notice: your wallet ${d.show(env, wallet).slice(0, 4)}…${d.show(env, wallet).slice(-4)} asked to remove the device "${state.devices.get(e.target!)?.card.name ?? 'device'}" from locked chat. ` +
+                        ? `Security notice: your wallet ${d.show(env, wallet).slice(0, 4)}…${d.show(env, wallet).slice(-4)} asked to remove the device "${noticeName(state.devices.get(e.target!)?.card)}" from locked chat. ` +
                           `It will be removed in 24 hours.\n\nIf that was you, do nothing (removing it from Devices on another device, which sends a small transaction, is instant). If not: open Twinseal on a device you already use, open any chat, tap ⋯ then Devices, and tap "Stop it". Chat can never move your GRAM or items.`
-                        : `Security notice: ${e.type === 'add' ? `a new device ("${e.device!.name}")` : `an expired device ("${state.devices.get(e.target!)?.card.name ?? 'device'}")`} was approved with your wallet ${d.show(env, wallet).slice(0, 4)}…${d.show(env, wallet).slice(-4)} for locked chat. ` +
+                        : `Security notice: ${e.type === 'add' ? `a new device ("${noticeName(e.device)}")` : `an expired device ("${noticeName(state.devices.get(e.target!)?.card)}")`} was approved with your wallet ${d.show(env, wallet).slice(0, 4)}…${d.show(env, wallet).slice(-4)} for locked chat. ` +
                           `It can read your chats in 24 hours.\n\nIf that was you, do nothing. If not: open Twinseal on a device you already use, open any chat, tap ⋯ then Devices, and tap "Stop it". Chat can never move your GRAM or items.`)));
             }
             return { pending: true, readyAt: t + WALLET_ADD_WAIT, seq: e.seq, hash };
@@ -210,7 +231,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
             // Every new device is announced (a new computer most of all): if it wasn't you, remove it in Devices.
             if (env.BOT_TOKEN && e.seq > 1) {
                 d.later(ctx, d.botSay(env, m.tg.id,
-                    `A new ${e.device!.kind === 'desktop' ? 'computer' : 'phone'} ("${e.device!.name}") was added to your Twinseal locked chat. ` +
+                    `A new ${e.device!.kind === 'desktop' ? 'computer' : 'phone'} ("${noticeName(e.device)}") was added to your Twinseal locked chat. ` +
                     `If that wasn't you, open Twinseal on a device you trust, open any chat, tap ⋯ then Devices, and remove it. Chat can never move your GRAM or items.`));
             }
         }
@@ -224,8 +245,12 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
         const p = await kdb(env).prepare('SELECT * FROM key_pending WHERE wallet = ?').bind(m.wallet).first() as PendingRow | null;
         if (!p) throw d.fail(404, 'Nothing is waiting');
+        let isRemoval = false;
+        try { isRemoval = JSON.parse(p.entry)?.type === 'remove'; } catch { /* checked by applyEntry */ }
+        const what = isRemoval ? 'This removal' : 'This new device';
+        const again = isRemoval ? 'Remove the device again.' : 'Add it again.';
         // Only the Telegram account that started the wait can finish it (item 67 review, L18).
-        if (Number(p.tg_id) !== Number(m.tg.id)) throw d.fail(403, 'This new device was started from another Telegram account. Finish it there, or add it again here.', 'key-other-account');
+        if (Number(p.tg_id) !== Number(m.tg.id)) throw d.fail(403, `${what} was started from another Telegram account. Finish it there, or start it again here.`, 'key-other-account');
         const t = d.now();
         if (t < p.ready_at) throw d.fail(409, `Still waiting for safety. Try again in about ${Math.ceil((p.ready_at - t) / 3600)} hours.`, 'key-waiting');
         const { state } = await loadLog(env, m.wallet);
@@ -234,7 +259,8 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         const revokeTo = String(env.E2EE_REVOKE ?? '').trim();
         if (revokeTo) {
             let target = '';
-            try { target = JSON.parse(p.entry)?.device?.signPk ?? JSON.parse(p.entry)?.target ?? ''; } catch { /* checked by applyEntry */ }
+            // A waiting removal whose device is also removed on-chain is exactly what it asked for: it goes in.
+            if (!isRemoval) try { target = JSON.parse(p.entry)?.device?.signPk ?? JSON.parse(p.entry)?.target ?? ''; } catch { /* checked by applyEntry */ }
             let rv: Map<string, number> | undefined;
             try {
                 rv = await d.withChain(env, m.tg.id, 1, async (r) => r.revocations ? r.revocations(Address.parseRaw(m.wallet!), Address.parse(revokeTo)) : new Map());
@@ -249,7 +275,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         } catch (err: any) {
             // Something changed while it waited (e.g. another device stopped it): it can't go in.
             await kdb(env).prepare('DELETE FROM key_pending WHERE wallet = ? AND hash = ?').bind(m.wallet, p.hash).run();
-            throw d.fail(409, 'This new device was stopped or your keys changed while it waited. Add it again.', 'key-conflict');
+            throw d.fail(409, `${what} was stopped or your keys changed while it waited. ${again}`, 'key-conflict');
         }
         // Only if it is STILL waiting: a "Stop it" from another device that lands between the read above
         // and this write must win (item 67 review, P8-X1). The insert runs only while the waiting row exists.
@@ -264,7 +290,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
             throw d.fail(409, 'Your keys changed on another device at the same moment. Reload and try again.', 'key-conflict');
         }
         const inLog = await db.prepare('SELECT 1 AS x FROM key_log WHERE wallet = ? AND seq = ? AND hash = ?').bind(m.wallet, p.seq, p.hash).first();
-        if (!inLog) throw d.fail(409, 'This new device was stopped or your keys changed while it waited. Add it again.', 'key-conflict');
+        if (!inLog) throw d.fail(409, `${what} was stopped or your keys changed while it waited. ${again}`, 'key-conflict');
         return { ok: true, seq: p.seq, hash: p.hash };
     }
 

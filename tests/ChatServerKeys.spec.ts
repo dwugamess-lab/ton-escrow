@@ -336,6 +336,54 @@ describe('key log: wallet approvals (item 58)', () => {
         env.E2EE_REVOKE = undefined;
     });
 
+    it('whole-picture review W-A/W-B: the device being removed signs nothing while its removal waits; one waiting step per wallet; sealed names stay out of bot notices', async () => {
+        const { d, head } = await firstDevice();
+        const d2 = dev();
+        const t2 = addEntry(2, head, d2, 's1:' + 'A'.repeat(70)); // a sealed name (M20)
+        const r2 = await post(t2, devAuth(t2, d));
+        expect(r2.status).toBe(200);
+        const rm = entry({ seq: 3, prev: r2.data.hash, type: 'remove', target: pk(d2.signPk) });
+        const w = await post(rm, await walletAuth(rm));
+        expect(w.data.pending).toBe(true);
+        // the bot notice names the kind, never the sealed blob
+        const notice = sent.find((m) => m.chat_id === ALICE && /asked to remove the device/.test(m.text));
+        expect(notice.text).toContain('the device "Phone"');
+        expect(notice.text).not.toContain('s1:');
+        // the device being removed can't push the waiting removal out of date with a step of its own
+        const sneak = addEntry(3, r2.data.hash, dev(), 'Helper');
+        const blocked = await post(sneak, devAuth(sneak, d2));
+        expect(blocked.status).toBe(403);
+        expect(blocked.data.code).toBe('key-being-removed');
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.hash).toBe(w.data.hash);
+        // a second wallet-only step never silently replaces the waiting removal
+        const t3 = addEntry(3, r2.data.hash, dev(), 'Other');
+        const second = await post(t3, await walletAuth(t3));
+        expect(second.status).toBe(409);
+        expect(second.data.code).toBe('key-waiting-other');
+        expect(second.data.error).toMatch(/A device removal approved with your wallet is already waiting/);
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.hash).toBe(w.data.hash);
+        // the same removal again is fine (a retry)
+        expect((await post(rm, await walletAuth(rm))).status).toBe(200);
+        // after its 24 h, the owner's other device finishes it; the texts speak of a removal
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 24 * 3600 * 1000 + 1000);
+        const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
+        expect(fin.status).toBe(200);
+        const log = await call(ALICE, 'GET', '/api/keys/' + alice.raw);
+        expect(log.data.seq).toBe(3);
+        expect(JSON.parse(log.data.entries[2].entry).type).toBe('remove');
+    });
+
+    it('whole-picture review W-B: a waiting step left more than a day past its time no longer blocks a new one', async () => {
+        const { head } = await firstDevice();
+        const t2 = addEntry(2, head, dev(), 'Forgotten');
+        expect((await post(t2, await walletAuth(t2))).data.pending).toBe(true);
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 49 * 3600 * 1000);
+        const t3 = addEntry(2, head, dev(), 'New one');
+        const r = await post(t3, await walletAuth(t3));
+        expect(r.status).toBe(200);
+        expect(r.data.pending).toBe(true);
+    });
+
     it('an existing device can stop a waiting wallet-only device; any device step also stops it', async () => {
         const { d, head } = await firstDevice();
         const t2 = addEntry(2, head, dev(), 'Thief');

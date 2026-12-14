@@ -13,12 +13,14 @@ export const MAX_ACK_HASHES = 1000;
 export const clampReadyAt = (readyAt: number, nowS = Date.now() / 1000) =>
     Math.min(Number.isFinite(readyAt) ? readyAt : 0, Math.floor(nowS) + MAX_PENDING_WAIT_S);
 
-/** Does the waiting (pending) log entry from the server add exactly this device key? (D5: parsed, not a text search) */
+/** Does the waiting (pending) log entry from the server add (or renew) exactly this device key? (D5: parsed, not a text search) */
 export function pendingIsDevice(entry: unknown, signPkB64: string): boolean {
     if (typeof entry !== 'string') return false;
     try {
         const e = JSON.parse(entry);
-        return !!e && e.type === 'add' && typeof e.device?.signPk === 'string' && e.device.signPk === signPkB64;
+        // A wallet-only renew of an expired device names it as target (whole-picture review, W-F).
+        return !!e && ((e.type === 'add' && typeof e.device?.signPk === 'string' && e.device.signPk === signPkB64) ||
+            (e.type === 'renew' && typeof e.target === 'string' && e.target === signPkB64));
     } catch { return false; }
 }
 
@@ -97,3 +99,22 @@ export function afterRemovalLabel(removedAt: number | undefined, flags: string[]
 /** Messages Start escrow may use: no problem rows, nothing from a removed device, nothing out of order. */
 export const usableForDeals = (m: { problem?: string; lockedFlags?: string[] }): boolean =>
     !m.problem && !m.lockedFlags?.includes('removed-device') && !m.lockedFlags?.includes('after-removal') && !m.lockedFlags?.includes('out-of-order');
+
+/** What a waiting wallet-only step does, for the warning cards (whole-picture review, W-F: a waiting removal is not a join). */
+export type WaitingKind = 'join' | 'renew' | 'remove';
+export function waitingKind(entry: unknown): WaitingKind {
+    try { const e = JSON.parse(String(entry)); return e?.type === 'remove' ? 'remove' : e?.type === 'renew' ? 'renew' : 'join'; } catch { return 'join'; }
+}
+/** The warning line for a waiting wallet-only step. */
+export function waitingText(kind: WaitingKind, name: string, readyAt: number, self = false, nowS = Date.now() / 1000): { title: string; body: string } {
+    const hours = readyAt > nowS ? Math.max(1, Math.ceil((readyAt - nowS) / 3600)) : 0;
+    if (kind === 'remove') {
+        return self
+            ? { title: 'Your wallet asked to remove THIS device from locked chat.', body: `${hours ? `In about ${hours} hours` : 'Soon'} it can no longer read new locked messages. If this wasn't you, stop it on another of your devices (⋯ then Devices).` }
+            : { title: `Your wallet asked to remove ${name} from locked chat.`, body: `${hours ? `It will be removed in about ${hours} hours.` : 'It can be removed now.'} If this wasn't you, tap ⋯ then Devices and stop it.` };
+    }
+    return {
+        title: `${name} was approved with your wallet only and is waiting to ${kind === 'renew' ? 'come back to' : 'join'} your locked chat.`,
+        body: `${hours ? `It can ${kind === 'renew' ? 'come back' : 'join'} in about ${hours} hours.` : `It can ${kind === 'renew' ? 'come back' : 'join'} now.`} If this wasn't you, tap ⋯ then Devices and stop it.`,
+    };
+}

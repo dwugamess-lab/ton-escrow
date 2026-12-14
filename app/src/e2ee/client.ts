@@ -234,6 +234,7 @@ export async function saveBackupDraft(api: ChatClient, me: string, device: Devic
     if (!cloud) throw new Error('Backup codes need the Telegram app (Telegram keeps the locked backup).');
     if (!groupsMatch(draft.code, draft.groups, typed)) throw new Error(`Groups ${draft.groups[0]} and ${draft.groups[1]} don't match the code. Check what you wrote down.`);
     const keys = await keysWithGen(api, me, device);
+    const logSeq = (await myCheckedLog(api, me, device)).state.seq; // a removal after this makes the new code exposed
     const current = Math.max((await api.backupGen()).gen, backupGenOf(await cloud.get(BACKUP_KEY)));
     const gen = current + 1;
     try { await api.claimBackupGen(gen); } catch (e: any) {
@@ -249,10 +250,12 @@ export async function saveBackupDraft(api: ChatClient, me: string, device: Devic
     const opened = await openBackupFull(await deriveBackupKey(draft.code, salt), back);
     if (opened.gen !== gen || opened.keys.length !== kept) throw new Error('The new backup did not check out. Your old backup is unchanged. Try again.');
     await cloud.set(BACKUP_KEY, blob);
+    // Read the swap back too (whole-picture review): if Telegram didn't keep it, the checked copy stays in the spare slot.
+    if ((await cloud.get(BACKUP_KEY)) !== blob) throw new Error('Telegram did not keep the new backup. Try again: the new backup is kept aside until it is saved.');
     await cloud.remove(BACKUP_NEXT);
     await cloud.remove(BACKUP_EXPOSED);
     // The lock key (not the code) stays on this device, encrypted, so weekly new keys can be added.
-    await vaultStore(device).set('backup', JSON.stringify({ key: toB64(lockKey), salt: toB64(salt), gen }));
+    await vaultStore(device).set('backup', JSON.stringify({ key: toB64(lockKey), salt: toB64(salt), gen, seq: logSeq }));
     return { kept };
 }
 
@@ -261,11 +264,22 @@ export async function refreshBackup(api: ChatClient, me: string, device: DeviceH
     const raw = await vaultStore(device).get('backup');
     const cloud = cloudStore();
     if (!raw || !cloud) return;
-    const { key, salt, gen } = JSON.parse(raw);
+    const { key, salt, gen, seq } = JSON.parse(raw);
     // Another device made a newer backup, or turned it off: this device's lock key is old. Never overwrite (E3).
     const stored = await cloud.get(BACKUP_KEY);
     if (!stored || backupGenOf(stored) !== (gen ?? 0)) { await vaultStore(device).set('backup', ''); return; }
+    // A removed device may know this code: new keys are never locked with it (whole-picture review, W-A). Only a new
+    // code (saveBackupDraft) replaces it. Known from the flag on Telegram's cloud, or from the log itself: a removal
+    // after this backup was made (so a removal from another device, by wallet or on-chain is caught too).
+    if ((await cloud.get(BACKUP_EXPOSED)) === '1') return;
+    const { entries } = await myCheckedLog(api, me, device);
+    if (removalAfter(entries, Number.isSafeInteger(seq) ? seq : 0)) { await cloud.set(BACKUP_EXPOSED, '1').catch(() => undefined); return; }
     await cloud.set(BACKUP_KEY, (await sealBackup(fromB64(key), fromB64(salt), await keysWithGen(api, me, device), undefined, undefined, gen)).blob);
+}
+
+/** Is there a device removal in the log after log position `seq`? (A backup made at `seq` may be known to it.) */
+export function removalAfter(entries: { entry: string }[], seq: number): boolean {
+    return entries.some((se) => { try { const e = JSON.parse(se.entry); return e.type === 'remove' && Number(e.seq) > seq; } catch { return false; } });
 }
 
 /** A device was removed that may know the backup code: keep the old backup, but mark it to be replaced (C3). */
@@ -307,6 +321,14 @@ export const RENEW_BEFORE = 3 * 86400;
  */
 export async function maintain(api: ChatClient, me: string, device: DeviceHandle): Promise<{ renewed: boolean; rotated: boolean }> {
     await e2eeReady();
+    // A wallet-only removal waiting its 24 h is put in first when it can be (on-chain seen, or its wait is over):
+    // any other step would push it out of date, so routine steps pause while it waits (whole-picture review, W-B).
+    if (await landWaitingRemoval(api, me, device) === 'waiting') {
+        const { state } = await myCheckedLog(api, me, device);
+        const mineNow = state.devices.get(b64url(device.signer.signPk));
+        const nowS = Math.floor(Date.now() / 1000);
+        if (!mineNow || mineNow.removed || mineNow.expires - nowS > 86_400) return { renewed: false, rotated: false };
+    }
     let { state, entries } = await myCheckedLog(api, me, device);
     const now = Math.floor(Date.now() / 1000);
     const mine = state.devices.get(b64url(device.signer.signPk));
@@ -326,6 +348,27 @@ export async function maintain(api: ChatClient, me: string, device: DeviceHandle
     let rotated = false;
     if (mine && !mine.removed && (changed || old)) { await newAccountGeneration(api, me, device); rotated = true; }
     return { renewed, rotated };
+}
+
+/**
+ * A wallet-only removal waiting on the server: put it into the log as soon as it may go in (its on-chain transaction
+ * is seen, or its 24 h are over). Any of my active devices can do it, except the one being removed (the server
+ * refuses that one). 'none' = nothing waits, 'landed' = it went in now, 'waiting' = it still waits.
+ * (Whole-picture review, W-B: before, nothing finished a waiting removal unless the remover kept the screen open.)
+ */
+export async function landWaitingRemoval(api: ChatClient, me: string, device: DeviceHandle): Promise<'none' | 'landed' | 'waiting'> {
+    const log = await api.keyLog(me);
+    if (!log.pending || typeof log.pending.entry !== 'string') return 'none';
+    let e: any;
+    try { e = JSON.parse(log.pending.entry); } catch { return 'none'; }
+    if (e?.type !== 'remove') return 'none';
+    if (e.target === b64url(device.signer.signPk)) return 'waiting';
+    const now = Math.floor(Date.now() / 1000);
+    try {
+        if (Number(log.pending.readyAt) <= now) { await api.keyFinish(); return 'landed'; }
+        if (REVOKE_ADDRESS && (await api.keyPendingOnChain()).done) return 'landed';
+    } catch { /* another account started it, or it was stopped: it stays as the server says */ }
+    return 'waiting';
 }
 
 /** This (new) device asks to join (item 67 review, H3): no code yet; poll joinCode until the other device answered. */
@@ -411,10 +454,14 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
             if (!(await landRemoval(api, r))) throw new Error(REMOVAL_SLOW); // paid mark kept: a retry won't pay again
         }
         markPaid(target, false);
-        await newAccountGeneration(api, me, device);
         // The old backup code may have been seen or saved on the removed device: the old backup stays (so there is
-        // never a moment without one) but is marked to be replaced; every device asks for a new code (C3).
-        if (await markBackupExposed()) return { backupReset: true, byWallet };
+        // never a moment without one) but is marked to be replaced; every device asks for a new code (C3). Marked
+        // BEFORE the new account key, so the new key is never locked with that code (whole-picture review, W-A).
+        // A Telegram cloud hiccup here doesn't undo a removal that already happened: the log check in
+        // refreshBackup still stops the old code from getting new keys.
+        const exposed = await markBackupExposed().catch(() => true);
+        await newAccountGeneration(api, me, device);
+        if (exposed) return { backupReset: true, byWallet };
     } else markPaid(target, false);
     return { backupReset: false, byWallet };
 }
@@ -436,6 +483,7 @@ export async function removeWithWallet(api: ChatClient, me: string, target: stri
     const step = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
     if (!(await landRemoval(api, step))) throw new Error(REMOVAL_SLOW); // paid mark kept: a retry won't pay again
     markPaid(target, false);
+    await markBackupExposed().catch(() => false); // the removed device may know the backup code (whole-picture review)
 }
 
 /** The devices in my log right now (for the "remove with wallet" list on the waiting card). */
@@ -491,12 +539,13 @@ export async function devicesOverview(api: ChatClient, me: string, device: Devic
     const reqs = (await api.keyRequests()).requests.filter((r) => !known.has(r.card.signPk));
     const joins = await joinRows(reqs, mine);
     const log = await api.keyLog(me);
-    let waiting: { hash: string; name: string; readyAt: number } | null = null;
+    let waiting: { hash: string; name: string; readyAt: number; kind: 'join' | 'renew' | 'remove'; self: boolean } | null = null;
     if (log.pending && typeof log.pending.entry === 'string') {
         try {
             const e = JSON.parse(log.pending.entry);
             const card = e.device ?? state.devices.get(e.target)?.card;
-            waiting = { hash: String(log.pending.hash), name: card ? await ownDeviceName({ name: String(card.name ?? ''), kind: card.kind === 'desktop' ? 'desktop' : 'phone' }, keys) : 'Device', readyAt: Number(log.pending.readyAt) };
+            const kind = e.type === 'remove' ? 'remove' : e.type === 'renew' ? 'renew' : 'join';
+            waiting = { hash: String(log.pending.hash), name: card ? await ownDeviceName({ name: String(card.name ?? ''), kind: card.kind === 'desktop' ? 'desktop' : 'phone' }, keys) : 'Device', readyAt: Number(log.pending.readyAt), kind, self: kind === 'remove' && e.target === mine };
         } catch { waiting = null; }
     }
     return { devices, joins, waiting, canRemove: !!REVOKE_ADDRESS };

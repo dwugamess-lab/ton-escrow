@@ -262,7 +262,7 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
             if (txs === null) throw new ChainUnavailable();
             for (const tx of txs) {
                 const d: any = tx.description;
-                if (d?.aborted || (d?.computePhase?.type === 'vm' && d.computePhase.success === false)) continue;
+                if (d?.aborted || (d?.computePhase?.type === 'vm' && d.computePhase.success === false) || d?.actionPhase?.success === false) continue;
                 for (const m of tx.outMessages.values()) {
                     if (m.info.type !== 'internal' || !m.info.dest.equals(revokeAddress)) continue;
                     try {

@@ -843,6 +843,15 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         const { items } = await chatWithMessages();
         const far = { ...items[3], seq: 10_000_000 };
         expect((await report([items[0], far])).data.error).toMatch(/leaves out locked messages/);
+        // plain (not locked) messages between locked ones make the stretch longer than the report: that is fine
+        // (whole-picture review, W-D), as long as no LOCKED message in the stretch is left out
+        const lastSeq = items[3].seq;
+        db.prepare('UPDATE messages SET seq = ? WHERE chat_id = ? AND seq = ?').run(lastSeq + 300, chatId, lastSeq);
+        const spaced = [...items.slice(0, 3), { ...items[3], seq: lastSeq + 300 }];
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'spaced', locked: spaced })).status).toBe(200);
+        db.prepare('UPDATE messages SET seq = ? WHERE chat_id = ? AND seq = ?').run(lastSeq, chatId, lastSeq + 300);
+        db.prepare('DELETE FROM report_messages').run();
+        db.prepare('DELETE FROM reports').run();
         // first a plain report, then the same person shares the messages: the messages are not lost
         expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'scam' })).status).toBe(200);
         expect((await report(items)).status).toBe(200);

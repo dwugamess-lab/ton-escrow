@@ -6,15 +6,15 @@ import { ChatClient, chatErrorText } from '../chatCore';
 import type { LockedView } from './Locked';
 import type { DeviceRow, JoinRow } from '../e2ee/client';
 import { BACKUP_WARNING } from '../e2ee/texts';
-import { keyTag, uniqueDevices } from './lockedRules';
+import { keyTag, uniqueDevices, waitingText } from './lockedRules';
 export { keyTag, uniqueDevices };
 
-export type Overview = { devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash: string; name: string; readyAt: number } | null; canRemove: boolean };
+export type Overview = { devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash: string; name: string; readyAt: number; kind?: 'join' | 'renew' | 'remove'; self?: boolean } | null; canRemove: boolean };
 /** code/groups/step: a new code being made (not saved until the person types two groups back, item 67 review C3).
  *  exposed: a removed device may know the current code; the old backup stays until a new one is saved. */
 export type Backup = { on: boolean | null; available?: boolean; exposed?: boolean; code?: string; groups?: [number, number]; step?: 'show' | 'confirm' };
 export type Confirm = { kind: 'approve'; join: JoinRow } | { kind: 'remove'; device: DeviceRow }
-    | { kind: 'stop'; hash: string; name: string } | { kind: 'backupOff' } | null;
+    | { kind: 'stop'; hash: string; name: string; removal?: boolean } | { kind: 'backupOff' } | null;
 
 
 const day = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -156,9 +156,8 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                 {!confirm && <>
                 {o?.waiting && (
                     <div className="lockcard warncard small" role="alert">
-                        <b>"{o.waiting.name}" was approved with your wallet only.</b>
-                        <div>{o.waiting.readyAt > now ? `It can join in about ${Math.max(1, Math.ceil((o.waiting.readyAt - now) / 3600))} hours.` : 'It can join now.'} If this wasn't you, stop it.</div>
-                        <div><button className="btn" disabled={busy} onClick={() => setConfirm({ kind: 'stop', hash: o.waiting!.hash, name: o.waiting!.name })}>Stop it</button></div>
+                        {(() => { const w = waitingText(o.waiting.kind ?? 'join', `"${o.waiting.name}"`, o.waiting.readyAt, !!o.waiting.self, now); return <><b>{w.title}</b><div>{w.body.replace(' tap ⋯ then Devices and', '')}</div></>; })()}
+                        {!o.waiting.self && <div><button className="btn" disabled={busy} onClick={() => setConfirm({ kind: 'stop', hash: o.waiting!.hash, name: o.waiting!.name, removal: o.waiting!.kind === 'remove' })}>Stop it</button></div>}
                     </div>
                 )}
 
@@ -231,8 +230,8 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                 )}
                 {confirm?.kind === 'stop' && (
                     <div className="lockcard small" role="alertdialog" aria-label="Stop device">
-                        <b>Stop "{confirm.name}" from joining?</b>
-                        <div>Do this only if you didn't add it yourself. If it was you, set it up again on that device.</div>
+                        <b>{confirm.removal ? `Stop the removal of "${confirm.name}"?` : `Stop "${confirm.name}" from joining?`}</b>
+                        <div>{confirm.removal ? "Do this only if you didn't ask your wallet to remove it. If it was you, let it finish." : "Do this only if you didn't add it yourself. If it was you, set it up again on that device."}</div>
                         <div className="row left"><button className="btn" disabled={busy} onClick={() => onStop(confirm.hash)}>{busy ? 'Stopping…' : 'Stop it'}</button>
                             <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button></div>
                     </div>
