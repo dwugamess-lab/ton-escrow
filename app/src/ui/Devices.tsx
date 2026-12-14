@@ -246,6 +246,7 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                     <div className="lockcard small" role="alertdialog" aria-label="Remove this device">
                         <b>Remove this device from locked chat?</b>
                         <div>Do this before you give away or stop using this {kindWord(devs.rows.find((r) => r.thisDevice)?.kind ?? 'phone').toLowerCase()}. It forgets its chat keys, so it can't open any locked message after this. Devices you paired from it keep working. No wallet and no GRAM needed.</div>
+                        <div>Its keys are shared by every wallet you've used with locked chat in this Telegram app, so it stops working for those too. A device still waiting for your wallet's approval to join stops waiting; add it again afterwards.</div>
                         {confirm.only && <div><b>This is your only device.</b> Locked chat stops for your wallet until you set up a device again and approve it with your wallet. Older locked messages can only come back with your backup code.</div>}
                         <div className="row left"><button className="btn" disabled={busy} onClick={onLeave}>{busy ? 'Removing…' : 'Remove this device'}</button>
                             <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button></div>
