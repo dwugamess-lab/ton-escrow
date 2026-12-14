@@ -205,6 +205,19 @@ const BACKUP_NEXT = `e2ee_backup_next_${NETWORK}`;
 /** Set (on Telegram's cloud, so every device of this Telegram account sees it) when a removed device may know
  *  the backup code: the old backup stays until a new one is saved (item 67 review, C3). */
 const BACKUP_EXPOSED = `e2ee_backup_exposed_${NETWORK}`;
+/** The key-log position when the current backup code was made, on Telegram's cloud too, so EVERY device of this
+ *  Telegram account can see a later removal, not only the one that made the code (round 2, Perplexity). */
+const BACKUP_SEQ = `e2ee_backup_seq_${NETWORK}`;
+
+/** Mark the backup exposed if the log has a removal newer than the backup code. Any device may run it. */
+export async function checkBackupExposure(api: ChatClient, me: string, device: DeviceHandle): Promise<void> {
+    const cloud = cloudStore();
+    if (!cloud || !(await cloud.get(BACKUP_KEY)) || (await cloud.get(BACKUP_EXPOSED)) === '1') return;
+    const seq = Number(await cloud.get(BACKUP_SEQ));
+    if (!Number.isSafeInteger(seq) || seq <= 0) return; // an older backup: the device that made it still checks
+    const { entries } = await myCheckedLog(api, me, device);
+    if (removalAfter(entries, seq)) await cloud.set(BACKUP_EXPOSED, '1');
+}
 
 export async function backupIsOn(device: DeviceHandle): Promise<boolean> {
     return !!(await vaultStore(device).get('backup'));
@@ -253,6 +266,7 @@ export async function saveBackupDraft(api: ChatClient, me: string, device: Devic
     // Read the swap back too (whole-picture review): if Telegram didn't keep it, the checked copy stays in the spare slot.
     if ((await cloud.get(BACKUP_KEY)) !== blob) throw new Error('Telegram did not keep the new backup. Try again: the new backup is kept aside until it is saved.');
     await cloud.remove(BACKUP_NEXT);
+    await cloud.set(BACKUP_SEQ, String(logSeq));
     await cloud.remove(BACKUP_EXPOSED);
     // The lock key (not the code) stays on this device, encrypted, so weekly new keys can be added.
     await vaultStore(device).set('backup', JSON.stringify({ key: toB64(lockKey), salt: toB64(salt), gen, seq: logSeq }));
@@ -293,6 +307,7 @@ export async function markBackupExposed(): Promise<boolean> {
 export async function turnOffBackup(device: DeviceHandle): Promise<void> {
     await cloudStore()?.remove(BACKUP_KEY);
     await cloudStore()?.remove(BACKUP_EXPOSED);
+    await cloudStore()?.remove(BACKUP_SEQ);
     await vaultStore(device).set('backup', '');
 }
 
@@ -323,12 +338,10 @@ export async function maintain(api: ChatClient, me: string, device: DeviceHandle
     await e2eeReady();
     // A wallet-only removal waiting its 24 h is put in first when it can be (on-chain seen, or its wait is over):
     // any other step would push it out of date, so routine steps pause while it waits (whole-picture review, W-B).
-    if (await landWaitingRemoval(api, me, device) === 'waiting') {
-        const { state } = await myCheckedLog(api, me, device);
-        const mineNow = state.devices.get(b64url(device.signer.signPk));
-        const nowS = Math.floor(Date.now() / 1000);
-        if (!mineNow || mineNow.removed || mineNow.expires - nowS > 86_400) return { renewed: false, rotated: false };
-    }
+    // No exception for a certificate about to end (round 2, ChatGPT, DeepSeek, Mistral, Perplexity): any key step
+    // would push the waiting removal out of date. A device whose certificate ends meanwhile is brought back after.
+    await checkBackupExposure(api, me, device).catch(() => undefined);
+    if (await landWaitingRemoval(api, me, device) === 'waiting') return { renewed: false, rotated: false };
     let { state, entries } = await myCheckedLog(api, me, device);
     const now = Math.floor(Date.now() / 1000);
     const mine = state.devices.get(b64url(device.signer.signPk));
@@ -356,6 +369,7 @@ export async function maintain(api: ChatClient, me: string, device: DeviceHandle
  * refuses that one). 'none' = nothing waits, 'landed' = it went in now, 'waiting' = it still waits.
  * (Whole-picture review, W-B: before, nothing finished a waiting removal unless the remover kept the screen open.)
  */
+let lastOnChainCheck = 0;
 export async function landWaitingRemoval(api: ChatClient, me: string, device: DeviceHandle): Promise<'none' | 'landed' | 'waiting'> {
     const log = await api.keyLog(me);
     if (!log.pending || typeof log.pending.entry !== 'string') return 'none';
@@ -366,7 +380,12 @@ export async function landWaitingRemoval(api: ChatClient, me: string, device: De
     const now = Math.floor(Date.now() / 1000);
     try {
         if (Number(log.pending.readyAt) <= now) { await api.keyFinish(); return 'landed'; }
-        if (REVOKE_ADDRESS && (await api.keyPendingOnChain()).done) return 'landed';
+        // At most once every 5 minutes from here, so routine openings don't use up the server's 30-an-hour
+        // allowance that the removal screen's own polling needs (round 2, Perplexity).
+        if (REVOKE_ADDRESS && Date.now() - lastOnChainCheck > 5 * 60_000) {
+            lastOnChainCheck = Date.now();
+            if ((await api.keyPendingOnChain()).done) return 'landed';
+        }
     } catch { /* another account started it, or it was stopped: it stays as the server says */ }
     return 'waiting';
 }
@@ -413,8 +432,12 @@ async function payRemovalOnce(target: string, sendTx: (to: string, gram: string,
  * item 67 review H6) because the on-chain transaction hadn't landed yet, ask it to look again for up to ~2 minutes.
  * Returns true once the removal is in the log.
  */
-async function landRemoval(api: ChatClient, r: { pending: boolean }, wait = (ms: number) => new Promise((res) => setTimeout(res, ms))): Promise<boolean> {
+async function landRemoval(api: ChatClient, r: { pending: boolean; readyAt?: number }, wait = (ms: number) => new Promise((res) => setTimeout(res, ms))): Promise<boolean> {
     if (!r.pending) return true;
+    // A retry of a removal that already waited its 24 h: put it in now (round 2, Perplexity).
+    if (Number(r.readyAt) > 0 && Number(r.readyAt) <= Math.floor(Date.now() / 1000)) {
+        try { await api.keyFinish(); return true; } catch { /* stopped, or keys changed: falls through */ }
+    }
     if (!REVOKE_ADDRESS) return false;
     for (let i = 0; i < 12; i++) {
         await wait(10_000);
@@ -422,7 +445,8 @@ async function landRemoval(api: ChatClient, r: { pending: boolean }, wait = (ms:
     }
     return false;
 }
-export const REMOVAL_SLOW = 'The removal is on the blockchain, so your other devices and the people you chat with already treat that device as removed. Twinseal\'s list will catch up: open Devices again in a few minutes.';
+// Says only what is known: the wallet sent it; nobody has seen it on the blockchain yet (round 2, Perplexity).
+export const REMOVAL_SLOW = "Your wallet sent the removal, but the blockchain doesn't show it yet. Once it does (usually within a few minutes), your other devices and the people you chat with treat that device as removed. Open Devices again in a few minutes. You won't pay again if you retry today, and without the transaction the removal still goes through after 24 hours.";
 
 /**
  * Remove a device: first the on-chain transaction from the person's own wallet (sendTx asks TON
@@ -451,6 +475,7 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
             const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
             const r = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
             byWallet = true;
+            await markBackupExposed().catch(() => false); // also when it still has to land (round 2, Perplexity)
             if (!(await landRemoval(api, r))) throw new Error(REMOVAL_SLOW); // paid mark kept: a retry won't pay again
         }
         markPaid(target, false);
@@ -481,9 +506,11 @@ export async function removeWithWallet(api: ChatClient, me: string, target: stri
     const { nonce } = await api.keyNonce();
     const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
     const step = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    // The removed device may know the backup code: marked as soon as the removal is accepted, also when it still
+    // has to land (round 2, Perplexity).
+    await markBackupExposed().catch(() => false);
     if (!(await landRemoval(api, step))) throw new Error(REMOVAL_SLOW); // paid mark kept: a retry won't pay again
     markPaid(target, false);
-    await markBackupExposed().catch(() => false); // the removed device may know the backup code (whole-picture review)
 }
 
 /** The devices in my log right now (for the "remove with wallet" list on the waiting card). */

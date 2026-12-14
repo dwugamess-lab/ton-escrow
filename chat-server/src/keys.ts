@@ -140,7 +140,9 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
     }
 
     /** A device name for a bot notice: names in the log are sealed ("s1:...") since M20, so say the kind instead. */
-    const noticeName = (c?: { name?: string; kind?: string }) => (!c ? 'device' : !c.name || /^s1:/.test(c.name) ? (c.kind === 'desktop' ? 'Computer' : 'Phone') : c.name);
+    // Always the kind word, never the name itself: an old plain name is chosen by whoever added the device, and a
+    // bot notice is the wrong place for it (round 2, DeepSeek).
+    const noticeName = (c?: { name?: string; kind?: string }) => (!c ? 'device' : c.kind === 'desktop' ? 'Computer' : 'Phone');
 
     async function write(req: Request, env: E, ctx: any) {
         if (!e2eeOn(env)) throw off();
@@ -204,6 +206,11 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
             } catch { onChain = false; /* can't read now: it waits like any wallet-only removal */ }
         }
         if (auth.by === 'wallet' && (e.type === 'add' || e.type === 'renew' || (e.type === 'remove' && !onChain)) && activeDevices(state, t).length > 0) {
+            // The same removal asked again (a retry builds a new entry with a new time, so a new hash): it is the step
+            // that is already waiting. Answer with that one and keep its clock (whole-picture review, round 2).
+            if (waitingRow && waitingEntry?.type === 'remove' && e.type === 'remove' && waitingEntry.target === e.target) {
+                return { pending: true, readyAt: waitingRow.ready_at, seq: Number(waitingEntry.seq), hash: waitingRow.hash };
+            }
             // One waiting step per wallet: a second one never silently replaces the first (whole-picture review,
             // W-B). The same step again is fine; anything else waits until the first is finished or stopped.
             if (waitingRow && waitingRow.hash !== hash && t < waitingRow.ready_at + 86400) { // left over a day past ready = abandoned
@@ -211,10 +218,17 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
                 const hours = left ? ` (about ${Math.ceil(left / 3600)} hours left)` : '';
                 throw d.fail(409, `${waitingEntry?.type === 'remove' ? 'A device removal' : 'Another step'} approved with your wallet is already waiting${hours}. Wait for it, or stop it in Devices on a device you trust, then try again.`, 'key-waiting-other');
             }
-            await kdb(env).prepare(
+            // One statement, so two steps racing can't both pass the check above (round 2, Mistral): a different
+            // step only replaces an abandoned one; the same step keeps its original ready time.
+            const put = await kdb(env).prepare(
                 `INSERT INTO key_pending (wallet, seq, hash, entry, auth, at, tg_id, ready_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(wallet) DO UPDATE SET seq = ?2, hash = ?3, entry = ?4, auth = ?5, at = ?6, tg_id = ?7, ready_at = ?8`,
+                 ON CONFLICT(wallet) DO UPDATE SET seq = ?2, hash = ?3, entry = ?4, auth = ?5, at = ?6, tg_id = ?7,
+                   ready_at = CASE WHEN key_pending.hash = ?3 THEN key_pending.ready_at ELSE ?8 END
+                 WHERE key_pending.hash = ?3 OR ?6 >= key_pending.ready_at + 86400`,
             ).bind(wallet, e.seq, hash, entryText, JSON.stringify(auth), t, m.tg.id, t + WALLET_ADD_WAIT).run();
+            if (!put.meta?.changes) throw d.fail(409, 'Another step approved with your wallet is already waiting. Wait for it, or stop it in Devices on a device you trust, then try again.', 'key-waiting-other');
+            const kept = await kdb(env).prepare('SELECT ready_at FROM key_pending WHERE wallet = ? AND hash = ?').bind(wallet, hash).first() as { ready_at: number } | null;
+            const readyAt = Number(kept?.ready_at ?? t + WALLET_ADD_WAIT);
             if (env.BOT_TOKEN) {
                 d.later(ctx, d.botSay(env, m.tg.id,
                     (e.type === 'remove'
@@ -223,7 +237,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
                         : `Security notice: ${e.type === 'add' ? `a new device ("${noticeName(e.device)}")` : `an expired device ("${noticeName(state.devices.get(e.target!)?.card)}")`} was approved with your wallet ${d.show(env, wallet).slice(0, 4)}…${d.show(env, wallet).slice(-4)} for locked chat. ` +
                           `It can read your chats in 24 hours.\n\nIf that was you, do nothing. If not: open Twinseal on a device you already use, open any chat, tap ⋯ then Devices, and tap "Stop it". Chat can never move your GRAM or items.`)));
             }
-            return { pending: true, readyAt: t + WALLET_ADD_WAIT, seq: e.seq, hash };
+            return { pending: true, readyAt, seq: e.seq, hash };
         }
         await append(env, wallet, { seq: e.seq, hash, entry: entryText, auth: JSON.stringify(auth), at: t });
         if (e.type === 'add') {
@@ -250,7 +264,9 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         const what = isRemoval ? 'This removal' : 'This new device';
         const again = isRemoval ? 'Remove the device again.' : 'Add it again.';
         // Only the Telegram account that started the wait can finish it (item 67 review, L18).
-        if (Number(p.tg_id) !== Number(m.tg.id)) throw d.fail(403, `${what} was started from another Telegram account. Finish it there, or start it again here.`, 'key-other-account');
+        // A waiting REMOVAL was signed by this same wallet and only takes a device out: any account holding the
+        // wallet may put it in (round 2, Mistral), so it doesn't wait forever when the first account is gone.
+        if (!isRemoval && Number(p.tg_id) !== Number(m.tg.id)) throw d.fail(403, `${what} was started from another Telegram account. Finish it there, or start it again here.`, 'key-other-account');
         const t = d.now();
         if (t < p.ready_at) throw d.fail(409, `Still waiting for safety. Try again in about ${Math.ceil((p.ready_at - t) / 3600)} hours.`, 'key-waiting');
         const { state } = await loadLog(env, m.wallet);

@@ -273,7 +273,7 @@ describe('key log: wallet approvals (item 58)', () => {
         const r = await post(t2, await walletAuth(t2));
         expect(r.status).toBe(200);
         expect(r.data.pending).toBe(true);
-        expect(sent.some((m) => m.chat_id === ALICE && /new device \("New laptop"\)/.test(m.text))).toBe(true);
+        expect(sent.some((m) => m.chat_id === ALICE && /new device \("Computer"\)|new device \("Phone"\)/.test(m.text))).toBe(true);
         expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.seq).toBe(2);
         const early = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
         expect(early.status).toBe(409);
@@ -320,7 +320,7 @@ describe('key log: wallet approvals (item 58)', () => {
         const w = await post(rm, await walletAuth(rm));
         expect(w.status).toBe(200);
         expect(w.data.pending).toBe(true);
-        expect(sent.some((m) => m.chat_id === ALICE && /asked to remove the device "Laptop"/.test(m.text))).toBe(true);
+        expect(sent.some((m) => m.chat_id === ALICE && /asked to remove the device "(Phone|Computer)"/.test(m.text))).toBe(true);
         // the device being removed can't stop its own removal
         const self = { device: pk(d2.signPk), sig: pk(sodium.crypto_sign_detached(cancelSigMessage(w.data.hash), d2.signSk)) };
         expect((await call(ALICE, 'POST', '/api/keys/pending/cancel', self)).status).toBe(403);
@@ -364,8 +364,18 @@ describe('key log: wallet approvals (item 58)', () => {
         expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.hash).toBe(w.data.hash);
         // the same removal again is fine (a retry)
         expect((await post(rm, await walletAuth(rm))).status).toBe(200);
-        // after its 24 h, the owner's other device finishes it; the texts speak of a removal
+        // a retry built later (new time, so a new hash) is the same removal: the waiting one, with its clock kept
+        // (whole-picture review, round 2)
+        const rmLater = entry({ seq: 3, prev: r2.data.hash, type: 'remove', target: pk(d2.signPk), time: now() + 600 });
+        const again = await post(rmLater, await walletAuth(rmLater));
+        expect(again.status).toBe(200);
+        expect(again.data.hash).toBe(w.data.hash);
+        expect(again.data.readyAt).toBe(w.data.readyAt);
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.hash).toBe(w.data.hash);
+        // after its 24 h it can be put in from ANOTHER Telegram account holding the same wallet (a removal only takes
+        // a device out; round 2, Mistral)
         jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 24 * 3600 * 1000 + 1000);
+        db.prepare('UPDATE key_pending SET tg_id = ?').run(EVE);
         const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
         expect(fin.status).toBe(200);
         const log = await call(ALICE, 'GET', '/api/keys/' + alice.raw);

@@ -68,7 +68,8 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     // A waiting text that may already have gone out (the app closed mid-send) is shown, never resent silently (N4).
     const maybeSentLine = (s: { uncertain: string[] }) => {
         for (const t of s.uncertain.splice(0)) {
-            const line = `A waiting message may already have been sent when the app closed: "${t.length > 60 ? t.slice(0, 60) + '…' : t}". Check the chat before you send it again.`;
+            // The whole text, so nothing is lost if it never went out (round 2, Perplexity): the person can copy it.
+            const line = `A waiting message may already have been sent when the app closed. Check the chat before you send it again. The message was: "${t}"`;
             setNotices((n) => (n.includes(line) ? n : [...n, line]));
         }
     };
@@ -418,7 +419,7 @@ function LostDevices({ v }: { v: LockedView }) {
                     <div className="devmain"><b className="ellipsis">{d.name}</b><span className="small muted">{d.kind === 'desktop' ? 'Computer' : 'Phone'} · key {keyTag(d.signPk)} · added {new Date(d.addedAt * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span></div>
                     <button className="ghost small" disabled={!!busy} onClick={async () => {
                         setBusy(d.signPk); setError('');
-                        try { await v.removeWithWallet(d.signPk); } catch (e) { setError(e instanceof Error && /closed|noproof|reject/i.test(e.message) ? 'The wallet did not approve. Check the list before you try again.' : e instanceof Error && /^The removal is on the blockchain/.test(e.message) ? e.message : chatErrorText(e)); } finally { setBusy(''); }
+                        try { await v.removeWithWallet(d.signPk); } catch (e) { setError(e instanceof Error && /closed|noproof|reject/i.test(e.message) ? 'The wallet did not approve. Check the list before you try again.' : e instanceof Error && /^Your wallet sent the removal/.test(e.message) ? e.message : chatErrorText(e)); } finally { setBusy(''); }
                     }}>{busy === d.signPk ? 'Waiting for wallet…' : 'Remove'}</button>
                 </div>
             ))}

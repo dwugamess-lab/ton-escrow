@@ -275,7 +275,15 @@ export class LockedChat {
         let sent = 0;
         while (box.length) {
             // Marked just before it leaves: a stop BEFORE this (e.g. the daily check is too old) is not a maybe-sent.
-            await this.sealAndSend(box[0], peer.state, () => this.o.store.set(this.sendingKey(), box[0]));
+            try {
+                await this.sealAndSend(box[0], peer.state, () => this.o.store.set(this.sendingKey(), box[0]));
+            } catch (e: any) {
+                // The server answered and refused it (a 4xx): it surely didn't go out, so it stays a normal waiting
+                // text, not a maybe-sent one (round 2, Perplexity). No answer at all stays a maybe-sent.
+                const status = Number(e?.status);
+                if (status >= 400 && status < 500) await this.o.store.set(this.sendingKey(), '');
+                throw e;
+            }
             box.shift();
             sent++;
             await this.saveOutbox(box);
