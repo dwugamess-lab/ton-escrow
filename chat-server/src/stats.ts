@@ -119,7 +119,11 @@ export async function statsRun(d: RunDeps, t: number): Promise<{ counted: number
             }
         } catch (e) {
             if (e instanceof ChainUnavailable) break; // try again next run, decide nothing
-            throw e;
+            // Anything else (an answer we can't read) counts as one failed try, so one bad row can't stop the
+            // count for every later trade (eight-AI cross-check, 14 Dec 2026).
+            console.log('stats check failed', row.address.slice(0, 12), String((e as any)?.message || e).slice(0, 120));
+            if (row.tries + 1 >= GIVE_UP_TRIES) await done.run();
+            else await d.db.prepare('UPDATE stats_queue SET tries = tries + 1 WHERE address = ?').bind(row.address).run();
         }
     }
 

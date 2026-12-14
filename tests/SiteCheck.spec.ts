@@ -9,9 +9,9 @@ const SITE = __dirname + '/../site/';
 const src = readFileSync(SITE + '_worker.js', 'utf8');
 const html = readFileSync(SITE + 'index.html', 'utf8');
 const mod: any = { exports: {} };
-new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY };')(mod);
+new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY, CHECKS_CAP, toncenterNext };')(mod);
 const worker = mod.exports;
-const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY } = worker.__t;
+const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY, CHECKS_CAP, toncenterNext } = worker.__t;
 
 const ITEM = '0:F1E336111A112CABA4666B33CB311DF529E3B1BCBDE9FE7715F2E171346729DE';
 const ITEM_F = 'EQDx4zYRGhEsq6RmazPLMR31KeOxvL3p_ncV8uFxNGcp3m59';
@@ -31,9 +31,11 @@ let calls: string[];
 let tooMany: number;
 let confirmAt: string;  // the address the TON DNS collection names for the item's index
 const bocOf = (raw: string, opts?: any) => beginCell().storeAddress(Address.parse(raw)).endCell().toBoc(opts).toString('base64');
+const IDX: Record<string, string> = {};   // the real TON DNS index of each test name (hash of the name)
+beforeAll(async () => { for (const d of ['sexcontact', 'other', 'foundation']) IDX[d + '.ton'] = await domainIndex(d); });
 function dnsItem(domain = 'sexcontact.ton'): Item {
     return {
-        address: ITEM, init: true, index: '1', collection_address: TON_DNS_RAW, owner_address: OWNER,
+        address: ITEM, init: true, index: IDX[domain] ?? '1', collection_address: TON_DNS_RAW, owner_address: OWNER,
         content: { domain }, code_hash: 'i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=', on_sale: false, real_owner: OWNER,
     };
 }
@@ -102,7 +104,9 @@ describe('free .ton lookup (/check)', () => {
     it('shows the facts card for an official domain, with the limits line and a Share on X link', async () => {
         const { res, text } = await page('?d=sexcontact.ton');
         expect(res.status).toBe(200);
-        expect(calls[0]).toContain('collection_address=EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz&index=243888483260932203507286670066710751810584302796194698527687689304245627');
+        // The collection is asked first which item holds the name; then only that item is read (eight-AI cross-check, 14 Dec 2026).
+        expect(calls[0]).toBe('/runGetMethod get_nft_address_by_index');
+        expect(calls[1]).toBe('/nft/items?address=' + encodeURIComponent(ITEM) + '&limit=1');
         expect(text).toContain('<h3>sexcontact.ton</h3>');
         expect(text).toContain('<span class="ok">Yes.</span>');
         expect(text).toContain(`href="https://tonviewer.com/${OWNER_F}"`);
@@ -132,15 +136,32 @@ describe('free .ton lookup (/check)', () => {
         lastFill = '0x' + (Math.floor(Date.now() / 1000) - DNS_ONE_YEAR + 20 * 86400).toString(16);
         expect((await page('?d=sexcontact')).text).toMatch(/class="ckr warn"><dt>Renewal<\/dt><dd>Due by .*, in (19|20) days/);
         item = { ...dnsItem(), owner_address: null };
-        auction = [{ type: 'slice', value: 'x' }, { type: 'num', value: '0x' + (12n * 10n ** 9n + 5n * 10n ** 8n).toString(16) }, { type: 'num', value: '0x' + (NOW + 86400).toString(16) }];
-        expect((await page('?d=sexcontact')).text).toContain('In a TON DNS auction: highest bid 12.5 GRAM, ends 12 Dec 2026.');
+        const nowS = Math.floor(Date.now() / 1000);
+        const bidAt = (end: number) => [{ type: 'slice', value: 'x' }, { type: 'num', value: '0x' + (12n * 10n ** 9n + 5n * 10n ** 8n).toString(16) }, { type: 'num', value: '0x' + end.toString(16) }];
+        auction = bidAt(nowS + 86400);
+        expect((await page('?d=sexcontact')).text).toMatch(/In a TON DNS auction: highest bid 12\.5 GRAM, ends \d{1,2} [A-Z][a-z]{2} \d{4}\./);
+        // an auction whose time is over is not shown as still running (eight-AI cross-check, 14 Dec 2026)
+        auction = bidAt(nowS - 86400);
+        const ended = (await page('?d=sexcontact')).text;
+        expect(ended).toMatch(/A TON DNS auction ended \d{1,2} [A-Z][a-z]{2} \d{4} \(highest bid 12\.5 GRAM\) and is waiting to be closed\./);
+        expect(ended).not.toContain('In a TON DNS auction');
+    });
+
+    it('a transfer time the page cannot show is left out instead of breaking the page', async () => {
+        const realTr = transfers.slice();
+        transfers.unshift({ transaction_hash: 'HANNW9lEVp96tw0wwI0UbUuOcdMUsVhWR87fKt8usgs=', transaction_now: 9_000_000_000_000_000, transaction_aborted: false, old_owner: OLD, new_owner: OWNER });
+        try {
+            const r = await page('?d=sexcontact.ton');
+            expect(r.res.status).toBe(200);
+            expect(r.text).toContain('in the official TON DNS collection');
+        } finally { transfers.splice(0, transfers.length, ...realTr); }
     });
 
     it('names the seller when a sale contract holds the domain', async () => {
         item = { ...dnsItem(), owner_address: OLD, on_sale: true, real_owner: OWNER };
         const { text } = await page('?d=sexcontact.ton');
         expect(text).toContain('A sale contract');
-        expect(text).toContain(`It was put there by <a class="mono" href="https://tonviewer.com/${OWNER_F}"`);
+        expect(text).toContain(`The contract says it was put there by <a class="mono" href="https://tonviewer.com/${OWNER_F}"`);
     });
 
     it('says clearly when a pasted NFT is not from the official collection', async () => {
@@ -175,6 +196,9 @@ describe('free .ton lookup (/check)', () => {
         expect((await page('?d=sexcontact.ton')).text).toContain("We couldn't reach the blockchain service.");
         r = await page('');
         expect(r.text).toContain('Check a .ton domain.');
+        expect(r.res.headers.get('X-Robots-Tag')).toBeNull();                   // the empty form can be found
+        expect((await page('?d=sexcontact.ton')).res.headers.get('X-Robots-Tag')).toBe('noindex, nofollow'); // answers can't
+        expect(r.text).toContain('looked up through toncenter.com, which sees it');
         expect(r.text).not.toContain('ckcard');
     });
 
@@ -207,6 +231,7 @@ describe('free .ton lookup (/check)', () => {
             bind: (...a: any[]) => st(a),
             first: async () => (db.prepare(sql).get(...args) as any) ?? null,
             run: async () => db.prepare(sql).run(...args),
+            all: async () => ({ results: db.prepare(sql).all(...args) }),
         }); return st([]); } };
         const waits: Promise<unknown>[] = [];
         const envDb = { ...env, VISITS: d1 };
@@ -237,6 +262,13 @@ describe('free .ton lookup (/check)', () => {
             expect(checksLine(99)).toBe('');
             expect(checksLine(1234)).toContain('<b>1,234</b> checks run so far');
             expect(await countCheck(new Request('https://x/check'), {})).toBe('off');
+            // At the day's cap nothing more is written, not even by a fresh copy of the worker (its own memory).
+            const dayKey = rows.find((r) => r.key !== 'checks:total').key;
+            db.prepare('UPDATE meta SET value = ? WHERE key = ?').run(String(CHECKS_CAP), dayKey);
+            const ua = { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone)' } };
+            const T = Date.parse(dayKey.slice(7) + 'T04:00:00Z');
+            expect(await countCheck(new Request('https://x/check', ua), envDb, T)).toBe('capped');
+            expect((db.prepare("SELECT value FROM meta WHERE key = 'checks:total'").get() as any).value).toBe('2');
         } finally { global.fetch = realFetch; }
     });
 
@@ -249,10 +281,17 @@ describe('free .ton lookup (/check)', () => {
             bind: (...a: any[]) => st(a),
             first: async () => (db.prepare(sql).get(...args) as any) ?? null,
             run: async () => db.prepare(sql).run(...args),
+            all: async () => ({ results: db.prepare(sql).all(...args) }),
         }); return st([]); } };
         const T = Date.UTC(2026, 11, 13, 5, 30, 10);
         for (let i = 0; i < LOOKUPS_PER_MINUTE; i++) expect(await lookupAllowed({ VISITS: d1 }, T + i)).toBe(true);
         expect(await lookupAllowed({ VISITS: d1 }, T + 500)).toBe(false);          // 41st in the same minute
+        // a new copy of the worker (empty memory) is refused too, and a refusal writes nothing
+        const minuteRow = () => (db.prepare("SELECT value FROM meta WHERE key = 'lookups:minute'").get() as any).value;
+        const was = minuteRow();
+        lookupStop.minute = ''; lookupStop.day = '';
+        expect(await lookupAllowed({ VISITS: d1 }, T + 600)).toBe(false);
+        expect(minuteRow()).toBe(was);
         expect(await lookupAllowed({ VISITS: d1 }, T + 60_000)).toBe(true);        // next minute: allowed again
         db.prepare("UPDATE meta SET value = ? WHERE key LIKE 'lookups:____-__-__'").run(String(LOOKUPS_PER_DAY));
         expect(await lookupAllowed({ VISITS: d1 }, T + 120_000)).toBe(false);      // daily cap reached
@@ -301,6 +340,104 @@ describe('/check only calls a domain official when the TON DNS collection confir
         confirmAt = '0:' + '12'.repeat(32);   // the collection says another item holds this index
         const { text } = await page('?d=' + ITEM_F);
         expect(text).not.toContain('in the official TON DNS collection');
+        expect(text).toContain('This is a copy, not the real domain.');       // said plainly, not "couldn't reach"
+        expect(text).toContain('Not an official .ton domain.');
         expect(calls.some((c) => c.endsWith('get_nft_address_by_index'))).toBe(true);
+    });
+
+    it('an address lookup never shows a name that does not belong to the item', async () => {
+        expect((await page('?d=' + ITEM_F)).text).toContain('in the official TON DNS collection');
+        item = { ...dnsItem(), content: { domain: 'foundation.ton' } };   // the indexer names another domain
+        const { text } = await page('?d=' + ITEM_F);
+        expect(text).not.toContain('in the official TON DNS collection');
+        expect(text).not.toContain('foundation.ton</');
+        expect(text).toContain("We couldn't reach the blockchain service.");
+    });
+});
+
+describe('/check after the eight-AI debate on parts 10-11 (14 Dec 2026)', () => {
+    it('a name is read from the item the collection names, so a copy in the indexer cannot replace it', async () => {
+        item = { ...dnsItem(), address: '0:' + '34'.repeat(32) };   // the indexer answers with some other item
+        const { text, res } = await page('?d=sexcontact.ton');
+        expect(text).not.toContain('<span class="ok">Yes.</span>');
+        expect(text).toContain("We couldn't reach the blockchain service.");
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+        item = null;                                                 // the collection's item isn't indexed: unclaimed
+        expect((await page('?d=freename')).text).toContain('We found no item for this name');
+    });
+
+    it('an official answer without a readable renewal date is not cached', async () => {
+        lastFill = '0x0';
+        const { text, res } = await page('?d=sexcontact.ton');
+        expect(text).toContain('Could not read the renewal date.');
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+    });
+
+    it('raw addresses keep 8 + 8 characters on the page', async () => {
+        const saved = book[OWNER];
+        delete (book as any)[OWNER];
+        try {
+            const { text } = await page('?d=sexcontact.ton');
+            expect(text).toContain('>0:632AAB61…9A701846</a>');
+        } finally { (book as any)[OWNER] = saved; }
+    });
+
+    it('only an all-lowercase 48-letter input is also tried as a name, and the page says so', async () => {
+        expect(parseQuery('A'.repeat(48)).alt).toBeNull();                 // a real mixed-case address never becomes a name
+        expect(parseQuery('a'.repeat(48)).alt).toMatchObject({ kind: 'name', name: 'a'.repeat(48) + '.ton' });
+        IDX['a'.repeat(48) + '.ton'] = await domainIndex('a'.repeat(48));
+        item = dnsItem('a'.repeat(48) + '.ton');
+        const realFetch = global.fetch;
+        (global as any).fetch = async (url: string, init: any) => (new URL(url).searchParams.get('address') === 'a'.repeat(48) ? Response.json({ nft_items: [], address_book: {} }) : fakeFetch(url, init));
+        try {
+            const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check?d=' + 'a'.repeat(48)), env, { waitUntil() {} });
+            const text = await res.text();
+            expect(text).toContain('No NFT has the address you typed, so this is the .ton name spelled the same way.');
+        } finally { global.fetch = realFetch; }
+        item = dnsItem();
+        expect((await page('?d=sexcontact.ton')).text).not.toContain('No NFT has the address you typed');
+    });
+
+    it('an owner in an unreadable form is an error, never "Nobody holds it"; a copied code says "claims"', async () => {
+        item = { ...dnsItem(), owner_address: 'EQ-not-a-raw-address' };
+        const { text } = await page('?d=sexcontact.ton');
+        expect(text).not.toContain('Nobody holds it');
+        expect(text).toContain("We couldn't reach the blockchain service.");
+        item = { ...dnsItem(), code_hash: 'other' };
+        expect((await page('?d=' + ITEM_F)).text).toContain('It claims to be in the official TON DNS collection');
+    });
+
+    it('a full toncenter queue refuses at once without pushing the queue further back', async () => {
+        const saved = toncenterNext.at;
+        toncenterNext.at = Date.now() + 9000;            // more than 8 s of calls already waiting
+        const before = toncenterNext.at;
+        const r = await lookup(parseQuery('sexcontact'), env, fakeFetch);
+        expect(r).toMatchObject({ status: 'error', why: 'queue full' });
+        expect(toncenterNext.at).toBe(before);
+        toncenterNext.at = saved;
+    });
+
+    it('lookups at the same moment share one toncenter spacing in a worker copy', async () => {
+        const times: number[] = [];
+        const spy = async (url: string, init: any) => { times.push(Date.now()); return fakeFetch(url, init); };
+        await Promise.all([lookup(parseQuery('sexcontact'), env, spy), lookup(parseQuery('sexcontact'), env, spy)]);
+        times.sort((a, b) => a - b);
+        for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(100);
+    });
+
+    it('a bag of cells whose root is not one of its cells is refused', () => {
+        const b = Buffer.from(bocOf(ITEM), 'base64');
+        expect(b[6]).toBe(1);   // one cell, size 1 byte; byte 10 is the root index
+        b[10] = 5;
+        expect(bocAddress(b.toString('base64'))).toBeNull();
+    });
+
+    it('when the database is down, each worker copy still keeps the per-minute cap', async () => {
+        const down = { VISITS: { prepare: () => { throw new Error('D1 down'); } } };
+        const T = Date.UTC(2026, 11, 14, 3, 7, 1);
+        let yes = 0;
+        for (let i = 0; i < LOOKUPS_PER_MINUTE + 5; i++) if (await lookupAllowed(down, T + i)) yes++;
+        expect(yes).toBe(LOOKUPS_PER_MINUTE);
+        expect(await lookupAllowed(down, T + 61_000)).toBe(true);   // the next minute opens again
     });
 });

@@ -370,6 +370,17 @@ describe('listing alerts: the summaries', () => {
         expect(db.prepare('SELECT state FROM listings').all()).toEqual([{ state: 'no' }]);
     });
 
+    it('a busy stretch (more than one page of new listings) is read in full (whole-system review, 13 Dec 2026)', async () => {
+        const t0 = Math.floor(Date.now() / 1000);
+        await server.alertsRun(env, t0);                  // first run: only marks where to start
+        const firstIndex = nextIndex;
+        for (let i = 0; i < 70; i++) await newListing({ seenAt: t0 + 10 });
+        nextIndex = firstIndex;                           // item addresses have room for a limited number of indexes
+        await server.alertsRun(env, t0 + 900);
+        expect((db.prepare('SELECT COUNT(*) AS n FROM listings').get() as any).n).toBe(70);
+        expect(reads.filter((r) => r === 'page').length).toBeGreaterThanOrEqual(1);
+    });
+
     it('one listing row it cannot handle is dropped, and the checks after it still run (whole-system review, 13 Dec 2026)', async () => {
         const t0 = Math.floor(Date.now() / 1000);
         await server.alertsRun(env, t0);
@@ -651,6 +662,28 @@ describe('public trade counter (item 44)', () => {
         // seen again and again: still counted once
         for (let i = 12; i < 20; i++) await server.alertsRun(env, t0 + 900 + i * 3600);
         expect(counted()).toBe(3);
+    });
+
+    it('one trade whose state cannot be read does not stop the count or the recap for the others', async () => {
+        // Eight-AI cross-check (14 Dec 2026): an unexpected error on one row used to stop the whole run,
+        // and the same row came first again on every later run.
+        const t0 = Math.floor(Date.now() / 1000);
+        await recapOn(905);
+        await server.alertsRun(env, t0);
+        const broken = await newListing({ token: 'broken1', price: '30' });
+        const good = await newListing({ token: 'good1', price: '4' });
+        await server.alertsRun(env, t0 + 900);
+        sell(broken.sale); sell(good.sale);
+        const raw = broken.sale.toRawString();
+        const real = sales.get(raw)!;
+        sales.set(raw, new Proxy(real, { get: () => { throw new Error('an answer we cannot read'); } }) as SaleState);
+        for (let i = 1; i < 12; i++) await server.alertsRun(env, t0 + 900 + i * 3600);
+        expect(await stats()).toMatchObject({ completed: 1, gram: '4' });
+        expect(db.prepare("SELECT label FROM trades WHERE state = 'sold'").all()).toEqual([{ label: '@good1' }]);
+        // once it can be read again it is counted too
+        sales.set(raw, real);
+        for (let i = 12; i < 20; i++) await server.alertsRun(env, t0 + 900 + i * 3600);
+        expect(await stats()).toMatchObject({ completed: 2, gram: '34' });
     });
 
     it('counts trades that completed before the server started (lifetime count), unlike the recap', async () => {

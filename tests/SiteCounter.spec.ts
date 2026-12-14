@@ -8,9 +8,9 @@ const src = readFileSync(SITE + '_worker.js', 'utf8');
 const html = readFileSync(SITE + 'index.html', 'utf8');
 // Load the worker as plain JS (it is an ES module for Cloudflare): no named exports, so add a test hook.
 const mod: any = { exports: {} };
-new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { readStats, withCounter, formatGram, SECURITY_HEADERS, SHOW_ABOVE };')(mod);
+new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { readStats, withCounter, formatGram, SECURITY_HEADERS, SHOW_ABOVE, statsDown };')(mod);
 const worker = mod.exports;
-const { readStats, withCounter, formatGram, SECURITY_HEADERS } = worker.__t;
+const { readStats, withCounter, formatGram, SECURITY_HEADERS, statsDown } = worker.__t;
 
 let stats: unknown = { completed: 11, gram: '123.4', updated: 1797000000 };
 let statsStatus = 200;
@@ -20,6 +20,7 @@ beforeEach(() => {
     stats = { completed: 11, gram: '123.4', updated: 1797000000 };
     statsStatus = 200;
     statsCalls = 0;
+    statsDown.until = 0;
     (global as any).fetch = async (url: string) => {
         statsCalls++;
         if (statsStatus === 0) throw new Error('network down');
@@ -90,7 +91,19 @@ describe('website trade counter (item 45)', () => {
         statsStatus = 503;
         expect((await get('/')).text).toBe(html);
         statsStatus = 0;
+        statsDown.until = 0;
         expect((await get('/')).text).toBe(html);
+    });
+
+    it('when the chat server is down, the next views do not wait for it again for a minute', async () => {
+        statsStatus = 503;
+        expect((await get('/')).text).toBe(html);
+        const calls = statsCalls;
+        statsStatus = 200;
+        expect((await get('/')).text).toBe(html);          // still within the minute: not asked again
+        expect(statsCalls).toBe(calls);
+        statsDown.until = Date.now() - 1;                 // the minute is over
+        expect((await get('/')).text).toContain('trades completed on-chain');
     });
 
     it('only the home page is touched, and every response carries the same security headers as site/_headers', async () => {

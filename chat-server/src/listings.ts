@@ -143,11 +143,30 @@ export async function setMeta(db: RunDeps['db'], key: string, value: string) {
     await db.prepare('INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2').bind(key, value).run();
 }
 
+/** Older registry pages one run may read when the newest page is full (each costs one toncenter read). */
+export const EXTRA_SCAN_PAGES = 4;
+
 /** Notes new listings from the registry. The first run only records where to start (no old listings). */
 async function scan(d: RunDeps, t: number): Promise<number> {
     if (!d.reads?.registryDeploys || d.budget.left < 3 || !(await d.chainBook(1))) return 0;
     const deploys = await d.reads.registryDeploys(d.registry);
     const last = await meta(d.db, 'scan_lt');
+    // A busy stretch: the newest page is full and still newer than where the last run stopped. Read older
+    // pages too (a few at most), so listings and trades in between are not skipped (whole-system review,
+    // 13 Dec 2026; before, they were lost for good).
+    if (last !== null && d.reads.registryPage && deploys.length >= 40) {
+        const seen = new Set(deploys.map((x) => x.address.toRawString()));
+        let oldest = deploys.reduce((a, b) => (BigInt(a.lt) < BigInt(b.lt) ? a : b));
+        for (let page = 0; page < EXTRA_SCAN_PAGES && BigInt(oldest.lt) > BigInt(last) && oldest.hash; page++) {
+            if (d.budget.left < 4 || !(await d.chainBook(1))) break;
+            const older = await d.reads.registryPage(d.registry, { lt: oldest.lt, hash: oldest.hash });
+            const fresh = older.deploys.filter((x) => !seen.has(x.address.toRawString()));
+            if (!fresh.length) break;
+            for (const x of fresh) { seen.add(x.address.toRawString()); deploys.push(x); }
+            oldest = fresh.reduce((a, b) => (BigInt(a.lt) < BigInt(b.lt) ? a : b));
+            if (older.count < 50) break;
+        }
+    }
     let top = last ? BigInt(last) : 0n;
     let found = 0;
     const stmts = [];
@@ -167,7 +186,7 @@ async function scan(d: RunDeps, t: number): Promise<number> {
             .bind(x.address.toRawString(), x.now, t));
         found++;
     }
-    if (last !== null && deploys.length >= 50 && deploys.every((x) => BigInt(x.lt) > BigInt(last))) console.log('listing alerts: more than one page of registry activity since the last run; some listings may be missed');
+    if (last !== null && deploys.length >= 50 * (1 + EXTRA_SCAN_PAGES) && deploys.every((x) => BigInt(x.lt) > BigInt(last))) console.log('listing alerts: more than one page of registry activity since the last run; some listings may be missed');
     if (stmts.length) await d.db.batch(stmts);
     if (top.toString() !== last) await setMeta(d.db, 'scan_lt', top.toString()); // first run: where to start
     if (last === null && deploys.length) {

@@ -14,6 +14,19 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 14 Dec 2026
+- **Eight-AI cross-check, more fixes.** On a busy day, new-listing alerts and the daily sales recap now read older
+  pages of registry activity instead of skipping the listings and trades in between. One trade whose state the
+  server can't read no longer stops the public trade counter and the daily sales recap for every other trade. A plain repeat of the same chat
+  report on the same day is now accepted at once, without extra work for the server. On the website, the free .ton check now
+  makes sure a domain's name really belongs to the item it shows, the daily write caps hold across every copy of
+  the server code, a down chat server no longer slows the home page, and an auction that has ended is no
+  longer shown as still running. Its answer pages are kept out of search engines, and its privacy line now says
+  that the blockchain service it asks sees the name. After the AIs debated these fixes, the check now asks the TON DNS
+  collection first which item holds a name, labels a confirmed copy as a copy, keeps its fair-use cap even when its
+  database is down, shows raw addresses with more characters, spaces out its blockchain requests even when many
+  checks arrive at once, and never treats a pasted wallet address as a name.
+
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
   and Meta AI are reading all the code line by line, in parts, with Claude; it is not finished yet. Fixed so far from
@@ -524,6 +537,24 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-18 | Low | A report on a locked chat ran its signature checks before the 20-a-day limit and could read a very long stretch of the chat | Fixed: limit first, and at most 201 rows are read. (found by Perplexity, ChatGPT) |
 | W-19 | Low | New-listing alerts accepted item kinds like "toString" and then silently sent nothing | Fixed: only the four real kinds are accepted. Test: `tests/ListingAlerts.spec.ts` (found by Perplexity) |
 | W-20 | Low | New-listing alerts: one listing row the checker could not handle stopped every later check in each run, so alerts could stall | Fixed: that one listing is dropped and the rest continue. Test: `tests/ListingAlerts.spec.ts` (found by Gemini, Perplexity) |
+| W-21 | Low | New-listing alerts and the sales recap read only the newest 50 registry transactions per run, so on a busy stretch the listings and trades in between were skipped for good | Fixed: up to 4 older pages are read in the same run. Test: `tests/ListingAlerts.spec.ts` (found by ChatGPT, Gemini, Perplexity, DeepSeek) |
+| W-22 | Low | The public trade counter and the daily sales recap stopped their whole run on any unexpected error from one trade, and that trade came first again on every later run, so both could stall for good | Fixed: such a trade counts as a failed try (counter) or is looked at again later (recap), and the rest go on. Test: `tests/ListingAlerts.spec.ts` (found by Meta AI) |
+| W-23 | Low | A person who had already reported a chat that day could send the same report again and again, and each repeat still did the full report work before quietly not storing it | Fixed: a repeat that shares no messages is accepted straight away. A repeat that shares messages is still checked, because it may be new evidence. Test: `tests/E2eeSession.spec.ts` (found by Perplexity) |
+| W-24 | Low | The free .ton check showed the domain name the lookup service gave for a pasted address without checking that the name belongs to that item | Fixed: the name must hash to the item's own index, which the official collection confirms; otherwise nothing is shown as official. Test: `tests/SiteCheck.spec.ts` (found by Gemini, Meta AI) |
+| W-25 | Low | The website's daily write caps (visitor count and .ton checks) were remembered only inside each copy of the server code, so every new copy still wrote once after the cap | Fixed: the counters are read first, and nothing is written once a cap is reached, in any copy. Test: `tests/SiteVisits.spec.ts`, `tests/SiteCheck.spec.ts` (found by ChatGPT, DeepSeek, Perplexity, Mistral, Gemini, Meta AI) |
+| W-26 | Low | When the chat server was down or slow, every home-page view waited up to 2 seconds for the trade count | Fixed: a failed answer is remembered for a minute. Test: `tests/SiteCounter.spec.ts` (found by Perplexity, Meta AI) |
+| W-27 | Low | The free .ton check said a listed domain "was put there by" the wallet a sale contract names, but any contract can name anyone | Fixed: the line now says the contract claims it, and to trade only through a marketplace you know (found by Perplexity) |
+| W-28 | Low | The free .ton check counter had the same gap as W-25 (each copy of the server code could write once after the daily cap), and its cap of 20,000 checks a day (2 writes each) left too little of the free plan's daily writes for deal chat, which shares the database | Fixed: read before writing, and the cap is now 5,000 checks a day. Test: `tests/SiteCheck.spec.ts` (found by ChatGPT, DeepSeek, Mistral, Perplexity) |
+| W-29 | Low | The free .ton check still said "In a TON DNS auction" after the auction's end time had passed | Fixed: it now says the auction ended and is waiting to be closed. Test: `tests/SiteCheck.spec.ts` (found by Perplexity) |
+| W-30 | Low | An impossible transfer date from the lookup service could make the whole check page fail | Fixed: such a transfer is left out. Test: `tests/SiteCheck.spec.ts` (found by DeepSeek, Perplexity) |
+| W-31 | Low | Free .ton check answer pages could be picked up by search engines, so someone could get a page with a name of their choosing listed on this site | Fixed: answer pages now tell search engines not to index them; the empty form can still be found. Test: `tests/SiteCheck.spec.ts` (found by Meta AI) |
+| W-32 | Low | The free .ton check said "We don't log what you check" without saying that the blockchain service it asks sees the name | Fixed: the line now says the name or address is looked up through toncenter.com, which sees it (found by Meta AI, DeepSeek, Perplexity, Mistral) |
+| W-33 | Low | If the website's database could not be reached, the .ton check's fair-use cap let every lookup through | Fixed: each copy of the server code then keeps the same per-minute and per-day caps on its own (raised by ChatGPT, DeepSeek, Perplexity in the debate) |
+| W-34 | Low-Medium | A name was looked up through the indexer, where an item copy that claims the TON DNS collection could take the real item's place (the check then only said it couldn't reach the service); a confirmed copy found by address was also shown as a connection problem | Fixed: the check asks the collection first which item holds the name and reads only that item; a copy the collection does not recognise is labelled "This is a copy, not the real domain" (Mistral, Perplexity) |
+| W-35 | Low | An official answer whose renewal date could not be read said "try again" but was cached for 5 minutes | Fixed: such answers are no longer cached (Perplexity) |
+| W-36 | Low | Raw "0:..." addresses were shortened to 6 + 6 characters, which a look-alike address can match | Fixed: raw addresses keep 8 + 8 characters (Perplexity) |
+| W-37 | Info | A 48-letter name in capitals was not also tried as a name (reverted in W-38); the address reader did not check that its root cell exists (it already failed safely); the privacy line did not mention browser history | Fixed (Gemini, DeepSeek, Mistral) |
+| W-38 | Low-Medium | Each lookup spaced its own toncenter requests, so many fresh lookups at the same moment went out together and could hit the service's speed limit; W-37's "48 capitals as a name" also let a real mixed-case address fall back to a .ton name lookup | Fixed: one shared spacing per worker copy (queued, "try again" if the wait would pass 8 s); only all-lowercase 48-letter input is tried as a name, and the page then says "No NFT has the address you typed, so this is the .ton name spelled the same way" (ChatGPT, DeepSeek, debate round 2). Also: an owner field the check can't read is now an error instead of "Nobody holds it", and a copied item's collection line says "claims to be in" (Perplexity). A refused call no longer pushes the queue back for others (Perplexity, round 3) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
