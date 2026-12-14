@@ -1238,6 +1238,9 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             // The daily cap first, before any signature checks (whole-system review, 13 Dec 2026).
             const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > ?').bind(w, t - DAY).first<{ n: number }>();
             if ((recent?.n ?? 0) >= 20) throw new HttpError(429, 'Too many reports today');
+            // Already reported this chat today: accept again without redoing the signature checks, so
+            // repeats can't be used to make the server do that work over and over (eight-AI cross-check, 14 Dec 2026).
+            if (await env.DB.prepare('SELECT 1 AS x FROM reports WHERE chat_id = ? AND reporter = ? AND created_at > ?').bind(id, w, t - DAY).first()) return { ok: true };
             // Locked chat (item 63): the reporter shows the messages themselves; each one is checked
             // against its sender's own signature before anything is stored. No master key exists.
             let lockedData: string | null = null;

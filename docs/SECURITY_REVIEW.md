@@ -17,7 +17,8 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
 ### 14 Dec 2026
 - **Eight-AI cross-check, more fixes.** On a busy day, new-listing alerts and the daily sales recap now read older
   pages of registry activity instead of skipping the listings and trades in between. One trade whose state the
-  server can't read no longer stops the public trade counter and the daily sales recap for every other trade.
+  server can't read no longer stops the public trade counter and the daily sales recap for every other trade. Sending the same chat
+  report again the same day no longer makes the server redo its signature checks.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -531,6 +532,7 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-20 | Low | New-listing alerts: one listing row the checker could not handle stopped every later check in each run, so alerts could stall | Fixed: that one listing is dropped and the rest continue. Test: `tests/ListingAlerts.spec.ts` (found by Gemini, Perplexity) |
 | W-21 | Low | New-listing alerts and the sales recap read only the newest 50 registry transactions per run, so on a busy stretch the listings and trades in between were skipped for good | Fixed: up to 4 older pages are read in the same run. Test: `tests/ListingAlerts.spec.ts` (found by ChatGPT, Gemini, Perplexity, DeepSeek) |
 | W-22 | Low | The public trade counter and the daily sales recap stopped their whole run on any unexpected error from one trade, and that trade came first again on every later run, so both could stall for good | Fixed: such a trade counts as a failed try (counter) or is looked at again later (recap), and the rest go on. Test: `tests/ListingAlerts.spec.ts` (found by Meta AI) |
+| W-23 | Low | A person who had already reported a chat that day could send the same report again and again, and each repeat made the server re-check every shared message's signature before quietly not storing it | Fixed: a repeat report of the same chat that day is accepted straight away without the checks. Test: `tests/E2eeSession.spec.ts` (found by Perplexity) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
