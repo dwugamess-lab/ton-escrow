@@ -199,7 +199,7 @@ function parseQuery(raw) {
     if (/^0:[0-9a-fA-F]{64}$/.test(t)) return { kind: 'address', address: t.toUpperCase() };
     if (/^[A-Za-z0-9_-]{48}$/.test(t) || /^[A-Za-z0-9+/]{48}$/.test(t)) {
         // 48 letters could also be a long name: if no NFT is found there, it is tried as a name.
-        const alt = /^[a-z0-9-]{48}$/.test(t) ? parseQuery(t + '.ton') : null;
+        const alt = /^[A-Za-z0-9-]{48}$/.test(t) ? parseQuery(t.toLowerCase() + '.ton') : null;
         return { kind: 'address', address: t, alt: alt && alt.kind === 'name' ? alt : null };
     }
     // Pasted links: tonviewer.com/foo.ton, dns.ton.org/#foo, getgems pages ending in the name...
@@ -281,6 +281,7 @@ function bocAddress(b64) {
         rd(size); rd(offBytes);                       // absent, total size
         if (roots < 1 || cells < 1) return null;
         const root = rd(size);
+        if (root >= cells) return null;               // the root must be one of the cells
         i += (roots - 1) * size;                      // other roots
         if (hasIdx) i += cells * offBytes;
         // cells in order; skip to the root one
@@ -301,13 +302,17 @@ function bocAddress(b64) {
     }
 }
 
-/** Asks the TON DNS collection which item holds this index: a copy that only CLAIMS the collection fails here. */
-async function confirmedByCollection(call, item, index) {
-    if (typeof index !== 'string' || !/^\d{1,80}$/.test(index)) return false;
+/** Asks the TON DNS collection which item holds this index (raw address), or null if it can't be read. */
+async function collectionItemAt(call, index) {
+    if (typeof index !== 'string' || !/^\d{1,80}$/.test(index)) return null;
     const r = await call('/runGetMethod', { address: TON_DNS_RAW, method: 'get_nft_address_by_index', stack: [{ type: 'num', value: '0x' + BigInt(index).toString(16) }] });
     const top = r && r.exit_code === 0 && Array.isArray(r.stack) ? r.stack[0] : null;
-    const at = top && (top.type === 'slice' || top.type === 'cell') ? bocAddress(top.value) : null;
-    return at === item;
+    return top && (top.type === 'slice' || top.type === 'cell') ? bocAddress(top.value) : null;
+}
+/** 'yes' = the collection names this item for its index; 'no' = it names another item (a copy); 'unknown' = no answer. */
+async function confirmedByCollection(call, item, index) {
+    const at = await collectionItemAt(call, index);
+    return !at ? 'unknown' : at === item ? 'yes' : 'no';
 }
 
 const domainOf = (n) => {
@@ -330,8 +335,13 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
     const call = makeClient(env, fetchImpl);
     try {
         let j;
+        let at = null;
         if (q.kind === 'name') {
-            j = await call(`/nft/items?collection_address=${TON_DNS_FRIENDLY}&index=${await domainIndex(q.label)}&limit=1`);
+            // Ask the collection itself which item holds this name, then look only at that item. A copy that claims
+            // the collection can't take the real item's place in the indexer's answer (eight-AI cross-check, 14 Dec 2026).
+            at = await collectionItemAt(call, await domainIndex(q.label));
+            if (!at) throw new Error('collection did not answer');
+            j = await call(`/nft/items?address=${encodeURIComponent(at)}&limit=1`);
         } else {
             j = await call(`/nft/items?address=${encodeURIComponent(q.address)}&limit=1`);
         }
@@ -344,6 +354,7 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
         const item = rawOf(n.address);
         const collection = rawOf(n.collection_address);
         if (!item) throw new Error('odd item');
+        if (at && item !== at) throw new Error('indexer gave another item');
         const name = domainOf(n);
         if (collection !== TON_DNS_RAW || n.code_hash !== TON_DNS_ITEM_CODE_HASH) {
             const meta = j.metadata && collection && j.metadata[collection];
@@ -359,7 +370,12 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
         if (name && (await domainIndex(parseQuery(name).label)) !== String(n.index)) throw new Error('name not matching index');
         // Same code and a collection field that names TON DNS can still be a copy someone deployed: only the
         // collection's own answer makes it official (security review, 13 Dec 2026). Can't tell = error, never "official".
-        if (!(await confirmedByCollection(call, item, String(n.index)))) throw new Error('not confirmed by collection');
+        if (!at) {
+            const c = await confirmedByCollection(call, item, String(n.index));
+            // The collection names a different item for this index: this one is a copy, so say so plainly (eight-AI cross-check, 14 Dec 2026).
+            if (c === 'no') return { status: 'other', address: friendly(item, book), collection: friendly(collection, book), collectionName: null, sameCollection: true, copy: true };
+            if (c !== 'yes') throw new Error('not confirmed by collection');
+        }
         const owner = rawOf(n.owner_address);
         const realOwner = rawOf(n.real_owner);
         const lf = await call('/runGetMethod', { address: item, method: 'get_last_fill_up_time', stack: [] });
@@ -403,7 +419,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** "12 Dec 2027" (UTC, so everyone sees the same day). */
 const day = (unix) => { const d = new Date(unix * 1000); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
-const short = (a) => (a.length > 20 ? a.slice(0, 6) + '…' + a.slice(-6) : a);
+// Raw "0:<hex>" addresses keep 8 + 8 characters: 6 + 6 hex characters are cheap to imitate with a look-alike address (eight-AI cross-check, 14 Dec 2026).
+const short = (a) => (/^0:/.test(a) ? a.slice(0, 10) + '…' + a.slice(-8) : a.length > 20 ? a.slice(0, 6) + '…' + a.slice(-6) : a);
 const tv = (a) => 'https://tonviewer.com/' + encodeURIComponent(a);
 const addrLink = (a) => `<a class="mono" href="${esc(tv(a))}" title="${esc(a)}">${esc(short(a))}</a>`;
 function gram(nano) {
@@ -439,12 +456,12 @@ function resultCard(r, origin) {
     if (r.status === 'bad') return `<div class="ckmsg" role="status"><b>That doesn't look like a .ton name.</b><p>Type the name, like <span class="mono">foundation.ton</span> (letters, numbers and dashes), or paste an NFT address.</p></div>`;
     if (r.status === 'busy') return `<div class="ckmsg" role="status"><b>Lots of checks right now.</b><p>To keep this free tool fair for everyone, please try again in a few minutes.</p></div>`;
     if (r.status === 'error') return `<!-- ${r.why || ''} --><div class="ckmsg" role="status"><b>We couldn't reach the blockchain service.</b><p>Nothing is known about this name yet, good or bad. Please try again in a minute.</p></div>`;
-    if (r.status === 'none') return `<div class="ckmsg" role="status"><b>${esc(r.name)} isn't in the official .ton collection.</b><p>Nobody has claimed this name yet, or it was released. If someone offers you "${esc(r.name)}" as an NFT, it is not a real .ton domain.</p></div>${LIMITS}`;
+    if (r.status === 'none') return `<div class="ckmsg" role="status"><b>${esc(r.name)} isn't in the official .ton collection.</b><p>We found no item for this name: nobody has claimed it yet, or it was released. If someone offers you "${esc(r.name)}" as an NFT, it is not a real .ton domain.</p></div>${LIMITS}`;
     if (r.status === 'notnft') return `<div class="ckmsg" role="status"><b>No NFT found at this address.</b><p>Check that you pasted the whole address of the item.</p></div>`;
     if (r.status === 'other') {
         const share = shareLink('I checked an NFT with the free @TwinsealApp .ton lookup: it is NOT an official .ton domain. Check before you buy:', origin + '/check');
         return `<article class="ckcard bad"><header><span class="kick">Result</span><h3>Not an official .ton domain.</h3></header>
-      <dl>${row('Collection', r.sameCollection ? 'The official TON DNS collection, but the item\'s code is not the usual one. Treat it as unconfirmed.' : `${r.collectionName ? 'Named "' + esc(r.collectionName) + '" · ' : ''}${r.collection ? addrLink(r.collection) : 'none'}. This is not the official TON DNS collection (${addrLink(TON_DNS_FRIENDLY)}). Anyone can make an NFT that looks like a .ton name.`, 'warn')}
+      <dl>${row('Collection', r.copy ? 'It claims the official TON DNS collection, but that collection names a different item for this name. This is a copy, not the real domain.' : r.sameCollection ? 'The official TON DNS collection, but the item\'s code is not the usual one. Treat it as unconfirmed.' : `${r.collectionName ? 'Named "' + esc(r.collectionName) + '" · ' : ''}${r.collection ? addrLink(r.collection) : 'none'}. This is not the official TON DNS collection (${addrLink(TON_DNS_FRIENDLY)}). Anyone can make an NFT that looks like a .ton name.`, 'warn')}
       ${row('Item', addrLink(r.address))}</dl>${LIMITS}
       <div class="ckact"><a class="btn b2 sm" href="${esc(share)}">Share on X</a></div></article>`;
     }
@@ -526,7 +543,7 @@ function checkPage(q, r, origin, typed = '', countLine = '') {
     ${checkForm(q && q.kind === 'name' ? q.name : q && q.kind === 'address' ? q.address : typed)}
     ${countLine}
     ${r ? resultCard(r, origin) : ''}
-    <p class="ckfine ckpriv">This page runs no scripts and sets no cookies. We don't keep what you check, only how many checks are run each day. To answer, the name or address is looked up through toncenter.com, which sees it. Usernames and gifts come later.</p>
+    <p class="ckfine ckpriv">This page runs no scripts and sets no cookies. We don't keep what you check, only how many checks are run each day. To answer, the name or address is looked up through toncenter.com, which sees it. The name is also in the page link, so your browser history keeps it. Usernames and gifts come later.</p>
     <div class="ckcta"><p>Trading a .ton domain? Twinseal swaps it for GRAM in one contract, so neither side has to send first.</p><a class="btn b2 sm" href="https://t.me/TwinsealBot">Open @TwinsealBot</a></div>
   </div>
 </main>
@@ -611,7 +628,7 @@ const lookupStop = { minute: '', day: '' };
 async function lookupAllowed(env, ms = Date.now()) {
     try {
         const db = env && env.VISITS;
-        if (!db || typeof db.prepare !== 'function') return true;
+        if (!db || typeof db.prepare !== 'function') return localLookupAllowed(ms);
         const minute = new Date(ms).toISOString().slice(0, 16).replace(/\D/g, ''); // YYYYMMDDHHMM (UTC)
         if (lookupStop.minute === minute || lookupStop.day === sgDay(ms)) return false;
         // Read before writing, so requests refused as "busy" cost the database no writes in any copy of the worker.
@@ -626,8 +643,19 @@ async function lookupAllowed(env, ms = Date.now()) {
         if (d && Number(d.value) > LOOKUPS_PER_DAY) { lookupStop.day = sgDay(ms); return false; }
         return true;
     } catch {
-        return true;
+        return localLookupAllowed(ms);
     }
+}
+// If the database can't be reached, each copy of the worker still keeps the same caps on its own, so a database
+// outage can't turn into unlimited toncenter requests (eight-AI cross-check, 14 Dec 2026).
+const localLookups = { minute: '', m: 0, day: '', d: 0 };
+function localLookupAllowed(ms = Date.now()) {
+    const minute = new Date(ms).toISOString().slice(0, 16), day = sgDay(ms);
+    if (localLookups.minute !== minute) { localLookups.minute = minute; localLookups.m = 0; }
+    if (localLookups.day !== day) { localLookups.day = day; localLookups.d = 0; }
+    if (localLookups.m >= LOOKUPS_PER_MINUTE || localLookups.d >= LOOKUPS_PER_DAY) return false;
+    localLookups.m++; localLookups.d++;
+    return true;
 }
 
 /** GET /check?d=... : the empty form, or the answer for d. Cached by Cloudflare for 5 minutes. */
@@ -646,7 +674,8 @@ async function handleCheck(request, env, ctx, fetchImpl = fetch) {
     const r = !q ? null
         : q.kind !== 'bad' && !(await lookupAllowed(env)) ? { status: 'busy' }
         : await lookup(q, env, fetchImpl);
-    const answered = !!r && r.status !== 'error' && r.status !== 'bad' && r.status !== 'busy';
+    // An official answer whose renewal date couldn't be read says "try again", so it isn't kept in the cache either.
+    const answered = !!r && r.status !== 'error' && r.status !== 'bad' && r.status !== 'busy' && !(r.status === 'official' && !r.expiresAt);
     const res = new Response(checkPage(q, r, url.origin, (url.searchParams.get('d') || '').slice(0, 200), checksLine(await checksTotal(env))), { status: r && r.status === 'busy' ? 429 : 200, headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': answered ? `public, max-age=${CHECK_CACHE_SECONDS}` : 'no-store',

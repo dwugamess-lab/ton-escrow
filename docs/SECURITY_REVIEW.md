@@ -22,7 +22,9 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   makes sure a domain's name really belongs to the item it shows, the daily write caps hold across every copy of
   the server code, a down chat server no longer slows the home page, and an auction that has ended is no
   longer shown as still running. Its answer pages are kept out of search engines, and its privacy line now says
-  that the blockchain service it asks sees the name.
+  that the blockchain service it asks sees the name. After the AIs debated these fixes, the check now asks the TON DNS
+  collection first which item holds a name, labels a confirmed copy as a copy, keeps its fair-use cap even when its
+  database is down, and shows raw addresses with more characters.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -546,6 +548,11 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-30 | Low | An impossible transfer date from the lookup service could make the whole check page fail | Fixed: such a transfer is left out. Test: `tests/SiteCheck.spec.ts` (found by DeepSeek, Perplexity) |
 | W-31 | Low | Free .ton check answer pages could be picked up by search engines, so someone could get a page with a name of their choosing listed on this site | Fixed: answer pages now tell search engines not to index them; the empty form can still be found. Test: `tests/SiteCheck.spec.ts` (found by Meta AI) |
 | W-32 | Low | The free .ton check said "We don't log what you check" without saying that the blockchain service it asks sees the name | Fixed: the line now says the name or address is looked up through toncenter.com, which sees it (found by Meta AI, DeepSeek, Perplexity, Mistral) |
+| W-33 | Low | If the website's database could not be reached, the .ton check's fair-use cap let every lookup through | Fixed: each copy of the server code then keeps the same per-minute and per-day caps on its own (raised by ChatGPT, DeepSeek, Perplexity in the debate) |
+| W-34 | Low-Medium | A name was looked up through the indexer, where an item copy that claims the TON DNS collection could take the real item's place (the check then only said it couldn't reach the service); a confirmed copy found by address was also shown as a connection problem | Fixed: the check asks the collection first which item holds the name and reads only that item; a copy the collection does not recognise is labelled "This is a copy, not the real domain" (Mistral, Perplexity) |
+| W-35 | Low | An official answer whose renewal date could not be read said "try again" but was cached for 5 minutes | Fixed: such answers are no longer cached (Perplexity) |
+| W-36 | Low | Raw "0:..." addresses were shortened to 6 + 6 characters, which a look-alike address can match | Fixed: raw addresses keep 8 + 8 characters (Perplexity) |
+| W-37 | Info | A 48-letter name in capitals was not also tried as a name; the address reader did not check that its root cell exists (it already failed safely); the privacy line did not mention browser history | Fixed (Gemini, DeepSeek, Mistral) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 

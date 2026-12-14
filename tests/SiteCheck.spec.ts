@@ -104,7 +104,9 @@ describe('free .ton lookup (/check)', () => {
     it('shows the facts card for an official domain, with the limits line and a Share on X link', async () => {
         const { res, text } = await page('?d=sexcontact.ton');
         expect(res.status).toBe(200);
-        expect(calls[0]).toContain('collection_address=EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz&index=243888483260932203507286670066710751810584302796194698527687689304245627');
+        // The collection is asked first which item holds the name; then only that item is read (eight-AI cross-check, 14 Dec 2026).
+        expect(calls[0]).toBe('/runGetMethod get_nft_address_by_index');
+        expect(calls[1]).toBe('/nft/items?address=' + encodeURIComponent(ITEM) + '&limit=1');
         expect(text).toContain('<h3>sexcontact.ton</h3>');
         expect(text).toContain('<span class="ok">Yes.</span>');
         expect(text).toContain(`href="https://tonviewer.com/${OWNER_F}"`);
@@ -338,6 +340,8 @@ describe('/check only calls a domain official when the TON DNS collection confir
         confirmAt = '0:' + '12'.repeat(32);   // the collection says another item holds this index
         const { text } = await page('?d=' + ITEM_F);
         expect(text).not.toContain('in the official TON DNS collection');
+        expect(text).toContain('This is a copy, not the real domain.');       // said plainly, not "couldn't reach"
+        expect(text).toContain('Not an official .ton domain.');
         expect(calls.some((c) => c.endsWith('get_nft_address_by_index'))).toBe(true);
     });
 
@@ -348,5 +352,53 @@ describe('/check only calls a domain official when the TON DNS collection confir
         expect(text).not.toContain('in the official TON DNS collection');
         expect(text).not.toContain('foundation.ton</');
         expect(text).toContain("We couldn't reach the blockchain service.");
+    });
+});
+
+describe('/check after the eight-AI debate on parts 10-11 (14 Dec 2026)', () => {
+    it('a name is read from the item the collection names, so a copy in the indexer cannot replace it', async () => {
+        item = { ...dnsItem(), address: '0:' + '34'.repeat(32) };   // the indexer answers with some other item
+        const { text, res } = await page('?d=sexcontact.ton');
+        expect(text).not.toContain('<span class="ok">Yes.</span>');
+        expect(text).toContain("We couldn't reach the blockchain service.");
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+        item = null;                                                 // the collection's item isn't indexed: unclaimed
+        expect((await page('?d=freename')).text).toContain('We found no item for this name');
+    });
+
+    it('an official answer without a readable renewal date is not cached', async () => {
+        lastFill = '0x0';
+        const { text, res } = await page('?d=sexcontact.ton');
+        expect(text).toContain('Could not read the renewal date.');
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+    });
+
+    it('raw addresses keep 8 + 8 characters on the page', async () => {
+        const saved = book[OWNER];
+        delete (book as any)[OWNER];
+        try {
+            const { text } = await page('?d=sexcontact.ton');
+            expect(text).toContain('>0:632AAB61…9A701846</a>');
+        } finally { (book as any)[OWNER] = saved; }
+    });
+
+    it('48 letters in capitals are also tried as a name', () => {
+        expect(parseQuery('A'.repeat(48)).alt).toMatchObject({ kind: 'name', name: 'a'.repeat(48) + '.ton' });
+    });
+
+    it('a bag of cells whose root is not one of its cells is refused', () => {
+        const b = Buffer.from(bocOf(ITEM), 'base64');
+        expect(b[6]).toBe(1);   // one cell, size 1 byte; byte 10 is the root index
+        b[10] = 5;
+        expect(bocAddress(b.toString('base64'))).toBeNull();
+    });
+
+    it('when the database is down, each worker copy still keeps the per-minute cap', async () => {
+        const down = { VISITS: { prepare: () => { throw new Error('D1 down'); } } };
+        const T = Date.UTC(2026, 11, 14, 3, 7, 1);
+        let yes = 0;
+        for (let i = 0; i < LOOKUPS_PER_MINUTE + 5; i++) if (await lookupAllowed(down, T + i)) yes++;
+        expect(yes).toBe(LOOKUPS_PER_MINUTE);
+        expect(await lookupAllowed(down, T + 61_000)).toBe(true);   // the next minute opens again
     });
 });
