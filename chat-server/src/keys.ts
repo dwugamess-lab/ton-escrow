@@ -16,7 +16,7 @@ import {
 } from '../../app/src/e2ee/keylog';
 import { TonProof, checkTonProofShape, rawAddress, verifyTonProof, hex } from './lib';
 import { ackSignedBytes, innerSignedBytes, outerSignedBytes, parseEnvelope, KIND_TEXT } from '../../app/src/e2ee/envelope';
-import { KEY32_RE, b64url, canonical } from '../../app/src/e2ee/keylog';
+import { KEY32_RE, PAIR_NONCE_RE, PAIR_REQUEST_SECONDS, PairCard, b64url, canonical, pairAnswerSigMessage, pairCommit, pairRequestSigMessage } from '../../app/src/e2ee/keylog';
 import type { ChainReads } from './chain';
 import { leafKey, leafValue, makeProof, mapRoot } from '../../app/src/e2ee/keyroot';
 
@@ -45,6 +45,7 @@ export type KeyDeps<E extends KeysEnv> = {
     show(env: E, raw: string): string;
 };
 
+type PairRow = { wallet: string; device: string; rid: string; card: string; commit_h: string; sig: string; time: number; at: number; n2: string | null; approver: string | null; n1: string | null };
 const C = webCryptoFns();
 const NONCE_TTL = 900;
 export const KEY_LIMITS = {
@@ -205,7 +206,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         }
         await append(env, wallet, { seq: e.seq, hash, entry: entryText, auth: JSON.stringify(auth), at: t });
         if (e.type === 'add') {
-            await kdb(env).prepare('DELETE FROM key_requests WHERE wallet = ? AND device = ?').bind(wallet, e.device!.signPk).run();
+            await kdb(env).prepare('DELETE FROM pair_requests WHERE wallet = ? AND device = ?').bind(wallet, e.device!.signPk).run();
             // Every new device is announced (a new computer most of all): if it wasn't you, remove it in Devices.
             if (env.BOT_TOKEN && e.seq > 1) {
                 d.later(ctx, d.botSay(env, m.tg.id,
@@ -340,34 +341,86 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         return { ok: true };
     }
 
-    /** A new device asks to join this wallet's key log (its public keys only). */
+    /**
+     * A new device asks to join this wallet's key log (item 61; commit-reveal since item 67 review, H3): its
+     * public keys, a commitment to a secret n1, a single-use request id and the time, signed by the new device.
+     */
     async function request(req: Request, env: E) {
         if (!e2eeOn(env)) throw off();
         const m = await d.auth(req, env);
         if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
         if (!(await d.allow(env, `kreq:${m.tg.id}`, 10, 3600))) throw d.fail(429, 'Too many requests. Wait an hour.');
-        const { card } = await d.body(req);
-        const c = card ?? {};
+        const b = await d.body(req);
+        const c = b.card ?? {};
         const ok = typeof c.signPk === 'string' && KEY32_RE.test(c.signPk) && typeof c.boxPk === 'string' && KEY32_RE.test(c.boxPk)
-            && (c.kind === 'phone' || c.kind === 'desktop') && typeof c.name === 'string' && c.name.length >= 1 && c.name.length <= 40 && !/[\u0000-\u001f\u007f]/.test(c.name);
+            && (c.kind === 'phone' || c.kind === 'desktop') && typeof c.name === 'string' && c.name.length >= 1 && c.name.length <= 40 && !/[\u0000-\u001f\u007f|]/.test(c.name);
         if (!ok) throw d.fail(400, 'Bad device');
         const t = d.now();
-        const clean = JSON.stringify({ signPk: c.signPk, boxPk: c.boxPk, kind: c.kind, name: c.name });
-        await kdb(env).batch([
-            kdb(env).prepare('DELETE FROM key_requests WHERE at < ?').bind(t - 900),
-            kdb(env).prepare(`INSERT INTO key_requests (wallet, device, card, at) SELECT ?1, ?2, ?3, ?4
-                WHERE (SELECT COUNT(*) FROM key_requests WHERE wallet = ?1) < 3
-                ON CONFLICT(wallet, device) DO UPDATE SET card = ?3, at = ?4`).bind(m.wallet, c.signPk, clean, t),
-        ]);
-        return { ok: true, expiresAt: t + 900 };
+        const rid = String(b.rid ?? ''), commit = String(b.commit ?? ''), time = Number(b.time);
+        if (!PAIR_NONCE_RE.test(rid) || !KEY32_RE.test(commit)) throw d.fail(400, 'Bad request');
+        if (!Number.isInteger(time) || Math.abs(time - t) > PAIR_REQUEST_SECONDS) throw d.fail(400, 'Request time is off. Check the clock on this device.');
+        const card: PairCard = { signPk: c.signPk, boxPk: c.boxPk, kind: c.kind, name: c.name };
+        let sigOk = false;
+        try { sigOk = await C.ed25519Verify(fromB64url(String(b.sig ?? '')), pairRequestSigMessage(rid, time, commit, card), fromB64url(card.signPk)); } catch { sigOk = false; }
+        if (!sigOk) throw d.fail(403, 'Device signature is wrong');
+        await kdb(env).prepare('DELETE FROM pair_requests WHERE at < ?').bind(t - PAIR_REQUEST_SECONDS).run();
+        const r = await (
+            // A request id is used once: a new request from the same device replaces the old one with a NEW id.
+            kdb(env).prepare(`INSERT INTO pair_requests (wallet, device, rid, card, commit_h, sig, time, at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+                WHERE (SELECT COUNT(*) FROM pair_requests WHERE wallet = ?1 AND device <> ?2) < 3
+                AND NOT EXISTS (SELECT 1 FROM pair_requests WHERE rid = ?3)
+                ON CONFLICT(wallet, device) DO UPDATE SET rid = ?3, card = ?4, commit_h = ?5, sig = ?6, time = ?7, at = ?8, n2 = NULL, approver = NULL, n1 = NULL`)
+                .bind(m.wallet, card.signPk, rid, JSON.stringify(card), commit, String(b.sig), time, t).run());
+        if (r.meta.changes !== 1) throw d.fail(409, 'Too many join requests at once, or this request was already used. Try again in 10 minutes.');
+        return { ok: true, expiresAt: t + PAIR_REQUEST_SECONDS };
     }
 
     async function requests(req: Request, env: E) {
         if (!e2eeOn(env)) throw off();
         const m = await d.auth(req, env);
         if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
-        const { results } = await kdb(env).prepare('SELECT card, at FROM key_requests WHERE wallet = ? AND at >= ? ORDER BY at DESC LIMIT 3').bind(m.wallet, d.now() - 900).all();
-        return { requests: (results as { card: string; at: number }[]).map((r) => ({ card: JSON.parse(r.card), at: r.at })) };
+        const { results } = await kdb(env).prepare('SELECT * FROM pair_requests WHERE wallet = ? AND at >= ? ORDER BY at DESC LIMIT 3').bind(m.wallet, d.now() - PAIR_REQUEST_SECONDS).all();
+        return {
+            requests: (results as PairRow[]).map((r) => ({
+                card: JSON.parse(r.card), at: r.at, rid: r.rid, commit: r.commit_h, sig: r.sig, time: r.time,
+                ...(r.n2 ? { n2: r.n2, approver: r.approver } : {}), ...(r.n1 ? { n1: r.n1 } : {}),
+            })),
+        };
+    }
+
+    /** Step 2: one of the person's active devices answers a request with its random half n2 (signed). */
+    async function pairAnswer(req: Request, env: E) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
+        const b = await d.body(req);
+        const rid = String(b.rid ?? ''), n2 = String(b.n2 ?? ''), device = String(b.device ?? '');
+        if (!PAIR_NONCE_RE.test(rid) || !PAIR_NONCE_RE.test(n2)) throw d.fail(400, 'Bad request');
+        const { state } = await loadLog(env, m.wallet);
+        const dev = state.devices.get(device);
+        if (!dev || dev.removed || dev.expires <= d.now()) throw d.fail(403, 'Only one of your active devices can answer this');
+        let ok = false;
+        try { ok = await C.ed25519Verify(fromB64url(String(b.sig ?? '')), pairAnswerSigMessage(rid, n2), fromB64url(dev.card.signPk)); } catch { ok = false; }
+        if (!ok) throw d.fail(403, 'Device signature is wrong');
+        const r = await kdb(env).prepare('UPDATE pair_requests SET n2 = ?1, approver = ?2 WHERE wallet = ?3 AND rid = ?4 AND n2 IS NULL AND at >= ?5')
+            .bind(n2, device, m.wallet, rid, d.now() - PAIR_REQUEST_SECONDS).run();
+        if (r.meta.changes !== 1) throw d.fail(409, 'Another of your devices is already handling this request, or it ran out.', 'pair-taken');
+        return { ok: true };
+    }
+
+    /** Step 3: the new device reveals n1. The server checks it matches the commitment (the apps check again). */
+    async function pairReveal(req: Request, env: E) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (!m.wallet) throw d.fail(403, 'Connect and confirm your wallet first', 'no-wallet');
+        const b = await d.body(req);
+        const rid = String(b.rid ?? ''), n1 = String(b.n1 ?? '');
+        if (!PAIR_NONCE_RE.test(rid) || !PAIR_NONCE_RE.test(n1)) throw d.fail(400, 'Bad request');
+        const row = await kdb(env).prepare('SELECT * FROM pair_requests WHERE wallet = ? AND rid = ? AND at >= ?').bind(m.wallet, rid, d.now() - PAIR_REQUEST_SECONDS).first() as PairRow | null;
+        if (!row || !row.n2) throw d.fail(404, 'Nothing to reveal yet');
+        if ((await pairCommit(n1, JSON.parse(row.card), C)) !== row.commit_h) throw d.fail(400, 'This does not match the request');
+        await kdb(env).prepare('UPDATE pair_requests SET n1 = ? WHERE wallet = ? AND rid = ? AND n1 IS NULL').bind(n1, m.wallet, rid).run();
+        return { ok: true };
     }
 
     /** Proof that this wallet's newest key log step is (or isn't) in daily root n (item 62). */
@@ -419,6 +472,8 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         if (p === '/api/keys/pending/onchain' && method === 'POST') return (r, e) => pendingOnChain(r, e);
         if (p === '/api/keys/request' && method === 'POST') return (r, e) => request(r, e);
         if (p === '/api/keys/requests' && method === 'GET') return (r, e) => requests(r, e);
+        if (p === '/api/keys/request/answer' && method === 'POST') return (r, e) => pairAnswer(r, e);
+        if (p === '/api/keys/request/reveal' && method === 'POST') return (r, e) => pairReveal(r, e);
         if (p === '/api/keys/backup-gen' && (method === 'GET' || method === 'POST')) return (r, e) => backupGen(r, e);
         const pr = /^\/api\/keys\/proof\/([A-Za-z0-9_%:\-]{40,80})$/.exec(p);
         if (pr && method === 'GET') return (r, e) => proof(r, e, pr[1]);
@@ -427,7 +482,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         return null;
     }
 
-    return { match, nonce, read, write, finish, cancel, request, requests, proof, backupGen };
+    return { match, nonce, read, write, finish, cancel, request, requests, pairAnswer, pairReveal, proof, backupGen };
 }
 
 export { emptyState };

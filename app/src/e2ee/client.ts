@@ -13,10 +13,11 @@ import {
     DeviceHandle, KeystoreEnv, LoadResult, idbKeyDb, loadDevice, localMarkerStore, restorePhoneKey, startNewDevice, tgMarkerStore,
 } from './keystore';
 import {
-    CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, pairCode, walletPayload, webCryptoFns,
+    CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, walletPayload, webCryptoFns,
 } from './keylog';
 import { MAINNET_PROVIDERS, PeerEnv, Pin, TESTNET_PROVIDERS, checkPeerLog } from './peer';
 import { DeviceStore, LockedChat, Transport, accountKeysFor } from './session';
+import { JoinRow, JoinTicket, answerJoin, joinCode, joinRows, startJoin } from './pairing';
 import { Address } from '@ton/core';
 
 export const C = webCryptoFns();
@@ -324,15 +325,16 @@ export async function maintain(api: ChatClient, me: string, device: DeviceHandle
     return { renewed, rotated };
 }
 
-/** This (new) device asks to join; an existing device approves it after comparing the code. */
-export async function askToJoin(api: ChatClient, device: DeviceHandle, name: string): Promise<string> {
-    const card = { signPk: b64url(device.signer.signPk), boxPk: b64url(device.boxPk), kind: device.kind, name: name.slice(0, 40) };
-    await api.keyRequest(card);
-    return pairCode(card);
+/** This (new) device asks to join (item 67 review, H3): no code yet; poll joinCode until the other device answered. */
+export async function askToJoin(api: ChatClient, device: DeviceHandle, name: string): Promise<JoinTicket> {
+    return startJoin(api, device.signer, device.boxPk, device.kind, name);
 }
 
 /** An existing device approves a join request (instant: no 24 h wait, it's signed by a device). */
-export async function approveJoin(api: ChatClient, me: string, device: DeviceHandle, card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }): Promise<void> {
+export async function approveJoin(api: ChatClient, me: string, device: DeviceHandle, join: JoinRow): Promise<void> {
+    // Only after both halves are in and the code was shown on both screens (item 67 review, H3).
+    if (join.state !== 'ready' || !join.code) throw new Error('Tap "Show code" first and compare the code on both screens.');
+    const card = join.card;
     const { state } = await myCheckedLog(api, me, device);
     const now = Math.floor(Date.now() / 1000);
     const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'add', time: now, device: card, expires: now + CERT_SECONDS });
@@ -467,7 +469,6 @@ export function deviceStatus(state: LogState, device: DeviceHandle): 'active' | 
 }
 
 export type DeviceRow = { signPk: string; name: string; kind: 'phone' | 'desktop'; addedAt: number; expires: number; thisDevice: boolean; byWallet: boolean };
-export type JoinRow = { card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }; at: number; code: string };
 
 /** Everything the Devices sheet shows: active devices, join requests (with codes), a waiting wallet-only device. */
 export async function devicesOverview(api: ChatClient, me: string, device: DeviceHandle): Promise<{
@@ -481,7 +482,7 @@ export async function devicesOverview(api: ChatClient, me: string, device: Devic
     })).sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || a.addedAt - b.addedAt);
     const known = new Set(state.devices.keys());
     const reqs = (await api.keyRequests()).requests.filter((r) => !known.has(r.card.signPk));
-    const joins = await Promise.all(reqs.map(async (r) => ({ ...r, code: await pairCode(r.card) })));
+    const joins = await joinRows(reqs, mine);
     const log = await api.keyLog(me);
     let waiting: { hash: string; name: string; readyAt: number } | null = null;
     if (log.pending && typeof log.pending.entry === 'string') {
@@ -502,4 +503,5 @@ export async function isApproved(api: ChatClient, me: string, device: DeviceHand
     return deviceStatus(state, device) === 'active';
 }
 
-export { CHAIN_ID, pairCode };
+export { CHAIN_ID, answerJoin, joinCode };
+export type { JoinRow, JoinTicket };

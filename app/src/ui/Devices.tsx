@@ -66,8 +66,20 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
 
     const approve = (j: JoinRow) => run(async () => {
         const c = await import('../e2ee/client');
-        await c.approveJoin(api(), v.me, v.device()!, j.card);
+        await c.approveJoin(api(), v.me, v.device()!, j);
     });
+    /** "Show code": this device adds its random half; the code appears once the new device answers (item 67 review, H3). */
+    const showCode = (j: JoinRow) => run(async () => {
+        const c = await import('../e2ee/client');
+        await c.answerJoin(api(), v.device()!.signer, j.rid);
+    });
+    // While a code is on its way, look every 2 seconds instead of every 8.
+    const codeComing = !!o?.joins.some((j) => j.state === 'waiting');
+    useEffect(() => {
+        if (!codeComing) return;
+        const t = setInterval(() => { load().catch(() => { /* keep the last list */ }); }, 2000);
+        return () => clearInterval(t);
+    }, [codeComing, load]);
     const remove = (d: DeviceRow) => run(async () => {
         const c = await import('../e2ee/client');
         let r: { backupReset: boolean };
@@ -99,15 +111,15 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         setBackup({ on: false, available: true });
     });
     return <DevicesView o={o} error={error} note={note} busy={busy} confirm={confirm} setConfirm={setConfirm} hidden={hidden}
-        onDecline={(k) => setHidden((h) => new Set(h).add(k))} declined={hidden.size > 0} onApprove={approve} onRemove={remove} onStop={stopWaiting} onClose={onClose}
+        onDecline={(k) => setHidden((h) => new Set(h).add(k))} declined={hidden.size > 0} onApprove={approve} onPairCode={showCode} onRemove={remove} onStop={stopWaiting} onClose={onClose}
         backup={backup} onBackupOn={backupOn} onBackupOff={backupOff} onCodeSaved={() => setBackup((b) => ({ ...b, step: 'confirm' }))}
         onBackupSave={backupSave} onShowCode={() => setBackup((b) => ({ ...b, step: 'show' }))} onBackupDrop={() => { setError(''); setBackup((b) => ({ ...b, code: undefined, groups: undefined, step: undefined })); }} />;
 }
 
 /** The sheet itself, without loading (also used by the screenshot check). */
-export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onRemove, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved, onBackupSave, onShowCode, onBackupDrop }: {
+export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onPairCode, onRemove, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved, onBackupSave, onShowCode, onBackupDrop }: {
     o: Overview | null; error: string; note?: string; busy: boolean; confirm: Confirm; setConfirm: (c: Confirm) => void; hidden: Set<string>; declined?: boolean;
-    onDecline: (signPk: string) => void; onApprove: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onStop: (hash: string) => void; onClose: () => void;
+    onDecline: (signPk: string) => void; onApprove: (j: JoinRow) => void; onPairCode?: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onStop: (hash: string) => void; onClose: () => void;
     backup: Backup; onBackupOn: () => void; onBackupOff: () => void; onCodeSaved: () => void;
     onBackupSave?: (typed: [string, string]) => void; onShowCode?: () => void; onBackupDrop?: () => void;
 }) {
@@ -153,12 +165,18 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                 {joins.map((j) => (
                     <div key={j.card.signPk} className="lockcard small">
                         <b>{kindWord(j.card.kind)} "{j.card.name}" wants to join</b> <span className="muted">· key {keyTag(j.card.signPk)}</span>
-                        <div>Code <span className="paircode inline">{j.code.slice(0, 3)} {j.code.slice(3)}</span></div>
-                        <div className="row left"><button className="btn" disabled={busy} onClick={() => setConfirm({ kind: 'approve', join: j })}>Approve</button>
+                        {j.state === 'ready' && j.code && <div>Code <span className="paircode inline">{j.code.slice(0, 3)} {j.code.slice(3)}</span></div>}
+                        {j.state === 'new' && <div>Did you just ask to add this device? Tap "Show code", then check that both screens show the same code.</div>}
+                        {j.state === 'waiting' && <div className="muted">Making the code… (waiting for the new device)</div>}
+                        {j.state === 'other' && <div className="muted">Another of your devices is showing the code for this request. Approve it there, or ask the new device to try again.</div>}
+                        {j.state === 'bad' && <div className="warnc">This request failed its security check. Don't approve it.</div>}
+                        <div className="row left">
+                            {j.state === 'new' && <button className="btn" disabled={busy} onClick={() => onPairCode?.(j)}>Show code</button>}
+                            {j.state === 'ready' && <button className="btn" disabled={busy} onClick={() => setConfirm({ kind: 'approve', join: j })}>Approve</button>}
                             <button className="ghost" disabled={busy} onClick={() => onDecline(j.card.signPk)}>Decline</button></div>
                     </div>
                 ))}
-                {declined && <div className="small muted2">Declined on this device only. The request ends by itself within 15 minutes; never approve a code you didn't ask for.</div>}
+                {declined && <div className="small muted2">Declined on this device only. The request ends by itself within 10 minutes; never approve a code you didn't ask for.</div>}
 
                 {o && (
                     <ul className="devlist">
@@ -197,7 +215,7 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                 </>}
                 {confirm?.kind === 'approve' && (
                     <div className="lockcard small" role="alertdialog" aria-label="Check the code">
-                        <b>Does the new device show {confirm.join.code.slice(0, 3)} {confirm.join.code.slice(3)}?</b>
+                        <b>Does the new device show {(confirm.join.code ?? '').slice(0, 3)} {(confirm.join.code ?? '').slice(3)}?</b>
                         <div>Only approve a device you are holding right now. It will be able to read your locked chats.</div>
                         <div className="row left"><button className="btn" disabled={busy} onClick={() => onApprove(confirm.join)}>{busy ? 'Approving…' : 'Yes, same code'}</button>
                             <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>No</button></div>

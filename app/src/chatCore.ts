@@ -24,6 +24,10 @@ export interface ChatMessage {
     /** When the sending device was removed (seconds), for the "after removal" label (item 67 review, H1/A2). */
     lockedRemovedAt?: number;
 }
+export type PairRequestRow = {
+    card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }; at: number;
+    rid: string; commit: string; sig: string; time: number; n2?: string; approver?: string; n1?: string;
+};
 export interface LockedAck { mine: boolean; ack: string; sig: string; at: number }
 export interface ChatDetail extends ChatSummary {
     messages: ChatMessage[]; theyReadUpTo: number; blockedByMe: boolean; paused: boolean;
@@ -165,8 +169,12 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         keyStep: (entry: string, auth: unknown) => call<{ pending: boolean; seq: number; hash: string; readyAt?: number }>('POST', '/api/keys', { entry, auth }),
         keyFinish: () => call<{ ok: true }>('POST', '/api/keys/pending/finish', {}),
         keyPendingOnChain: () => call<{ done: boolean; waiting: boolean }>('POST', '/api/keys/pending/onchain', {}),
-        keyRequest: (card: { signPk: string; boxPk: string; kind: string; name: string }) => call<{ ok: true; expiresAt: number }>('POST', '/api/keys/request', { card }),
-        keyRequests: () => call<{ requests: { card: { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string }; at: number }[] }>('GET', '/api/keys/requests'),
+        keyRequest: (r: { card: { signPk: string; boxPk: string; kind: string; name: string }; rid: string; time: number; commit: string; sig: string }) =>
+            call<{ ok: true; expiresAt: number }>('POST', '/api/keys/request', r),
+        keyRequests: () => call<{ requests: PairRequestRow[] }>('GET', '/api/keys/requests'),
+        /** Commit-reveal pairing (item 67 review, H3): an existing device answers with n2; the new device reveals n1. */
+        keyPairAnswer: (rid: string, n2: string, device: string, sig: string) => call<{ ok: true }>('POST', '/api/keys/request/answer', { rid, n2, device, sig }),
+        keyPairReveal: (rid: string, n1: string) => call<{ ok: true }>('POST', '/api/keys/request/reveal', { rid, n1 }),
         legacy: (id: string) => call<{ label: string; section: { accountPk: string; blob: string } | null }>('GET', `/api/chats/${encodeURIComponent(id)}/legacy`),
         keyProof: (wallet: string, n: number) => call<{ n: number; proof: { siblings: string[]; leaf: { key: string; value: string } | null } }>('GET', `/api/keys/proof/${encodeURIComponent(wallet)}?n=${n}`),
         keyCancel: (device: string, sig: string) => call<{ ok: true }>('POST', '/api/keys/pending/cancel', { device, sig }),

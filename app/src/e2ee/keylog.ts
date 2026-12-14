@@ -482,12 +482,37 @@ export async function replayLog(net: Net, wallet: string, entries: StoredEntry[]
     return s;
 }
 
-/** The 6-digit code both screens show when a new device asks to join: same keys, same code. */
-export async function pairCode(card: { signPk: string; boxPk: string }, c: CryptoFns = webCryptoFns()): Promise<string> {
-    const h = await c.sha256(new TextEncoder().encode(`twinseal-pair/v1|${card.signPk}|${card.boxPk}`));
+/**
+ * Pairing a new device (item 67 review, H3: commit, then reveal). The old code came from the new device's
+ * public keys only, so a dishonest server could try millions of fake devices until one showed the same
+ * 6 digits. Now:
+ *   1. the new device sends its card plus a COMMITMENT to a secret random n1 (and signs both);
+ *   2. one existing device answers with its own random n2 (and says which device it is);
+ *   3. only then the new device reveals n1, and both screens show sha256(n1, n2, card, approver) as 6 digits.
+ * The server has to pick its fake card (and n1) before it sees n2, so it gets one guess in a million.
+ */
+export const PAIR_REQUEST_SECONDS = 600;   // a request lasts 10 minutes
+export type PairCard = { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string };
+const cardText = (c: PairCard) => `${c.signPk}|${c.boxPk}|${c.kind}|${c.name}`;
+export async function pairCommit(n1: string, card: PairCard, c: CryptoFns = webCryptoFns()): Promise<string> {
+    return b64url(await c.sha256(new TextEncoder().encode(`twinseal-pair-commit/v2|${n1}|${cardText(card)}`)));
+}
+/** What the new device signs when it asks to join: a single-use request id, the time and the commitment. */
+export function pairRequestSigMessage(rid: string, time: number, commit: string, card: PairCard): Uint8Array {
+    return new TextEncoder().encode(`twinseal-pair-request/v2|${rid}|${time}|${commit}|${cardText(card)}`);
+}
+/** What the approving device signs when it answers a request with its half n2. */
+export function pairAnswerSigMessage(rid: string, n2: string): Uint8Array {
+    return new TextEncoder().encode(`twinseal-pair-answer/v2|${rid}|${n2}`);
+}
+/** The 6-digit code both screens show, once both random halves are known. */
+export async function pairCode(p: { n1: string; n2: string; card: PairCard; approver: string }, c: CryptoFns = webCryptoFns()): Promise<string> {
+    const h = await c.sha256(new TextEncoder().encode(`twinseal-pair/v2|${p.n1}|${p.n2}|${cardText(p.card)}|${p.approver}`));
     const n = ((h[0] << 24) >>> 0) + (h[1] << 16) + (h[2] << 8) + h[3];
     return String(n % 1_000_000).padStart(6, '0');
 }
+/** A pair nonce: 16 random bytes, base64url (22 characters). */
+export const PAIR_NONCE_RE = /^[A-Za-z0-9_-]{22}$/;
 
 /** WebCrypto versions of the two functions (browsers, Cloudflare Workers, Node 20+). */
 export function webCryptoFns(subtle: SubtleCrypto = globalThis.crypto.subtle): CryptoFns {

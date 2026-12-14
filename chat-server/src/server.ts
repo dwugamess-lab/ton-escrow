@@ -116,7 +116,7 @@ export async function cleanup(env: Env, t = Math.floor(Date.now() / 1000)): Prom
     // Locked chat (items 58, 61): old join requests and waiting devices nobody finished.
     const kdb = env.KEYS_DB ?? env.DB;
     await kdb.batch([
-        kdb.prepare('DELETE FROM key_requests WHERE at < ?').bind(t - 900),
+        kdb.prepare('DELETE FROM pair_requests WHERE at < ?').bind(t - 600),
         kdb.prepare('DELETE FROM key_pending WHERE ready_at < ?').bind(t - 7 * DAY),
     ]);
     const u = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${gone})`).bind(t - DAY, cutoff).first<{ n: number }>();

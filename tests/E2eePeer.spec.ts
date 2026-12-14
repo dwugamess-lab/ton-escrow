@@ -427,12 +427,16 @@ describe('devices: certificates, renewals and on-chain removal (item 61)', () =>
         expect((await replay(b)).account!.stale).toBe(false);
     });
 
-    it('the join code is 6 digits and the same on both screens, different for other keys', async () => {
+    it('the join code is 6 digits, the same on both screens, and changes with either random half, the card or the approver (item 67 review, H3)', async () => {
         const d = dev();
-        const card = { signPk: pk(d.signPk), boxPk: pk(d.boxPk) };
-        const c1 = await pairCode(card, C);
+        const card = { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone' as const, name: 'P' };
+        const p = { n1: 'a'.repeat(22), n2: 'b'.repeat(22), card, approver: pk(dev().signPk) };
+        const c1 = await pairCode(p, C);
         expect(c1).toMatch(/^\d{6}$/);
-        expect(await pairCode({ ...card }, C)).toBe(c1);
-        expect(await pairCode({ ...card, boxPk: pk(dev().boxPk) }, C)).not.toBe(c1);
+        expect(await pairCode({ ...p, card: { ...card } }, C)).toBe(c1);
+        expect(await pairCode({ ...p, n1: 'c'.repeat(22) }, C)).not.toBe(c1);
+        expect(await pairCode({ ...p, n2: 'c'.repeat(22) }, C)).not.toBe(c1);
+        expect(await pairCode({ ...p, card: { ...card, boxPk: pk(dev().boxPk) } }, C)).not.toBe(c1);
+        expect(await pairCode({ ...p, approver: pk(dev().signPk) }, C)).not.toBe(c1);
     });
 });

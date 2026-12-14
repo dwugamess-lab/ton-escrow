@@ -15,10 +15,11 @@ import { ChainReads, NftInfo } from '../chat-server/src/chain';
 import {
     AccountKey, DeviceKeys, deriveDeviceKeys, e2eeReady, fromB64, newAccountKey, newDeviceSeed, parseEnvelope, softSigner, toB64,
 } from '../app/src/e2ee/core';
-import { CERT_SECONDS, GENESIS, b64url, canonical, cancelSigMessage, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
+import { CERT_SECONDS, GENESIS, b64url, canonical, cancelSigMessage, entryHash, entrySigMessage, pairCommit, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
 import { MAINNET_PROVIDERS, PeerEnv, noticeText } from '../app/src/e2ee/peer';
 import { DeviceStore, LockedChat, ServerLockedRow, Transport, accountKeysFor } from '../app/src/e2ee/session';
 import type { DeviceHandle } from '../app/src/e2ee/keystore';
+import { PairApi, answerJoin, forgetHalves, joinCode, joinRows, pairNonce, startJoin } from '../app/src/e2ee/pairing';
 
 function d1(db: DatabaseSync): D1 {
     const stmt = (sql: string, args: any[] = []): D1Stmt => ({
@@ -427,23 +428,94 @@ describe('locked messages: what the server cannot get away with (item 60)', () =
 });
 
 describe('more devices: join requests and older messages (item 61)', () => {
-    it('a new device asks to join, the other device sees it with the same 6-digit code and approves it', async () => {
+    const pairApi = (p: Person): PairApi => {
+        const ok = (x: { status: number; data: any }) => { if (x.status !== 200) throw Object.assign(new Error(x.data?.error ?? 'failed'), { status: x.status, code: x.data?.code }); return x.data; };
+        return {
+            keyRequest: async (r) => ok(await call(p.tg, 'POST', '/api/keys/request', r)),
+            keyRequests: async () => ok(await call(p.tg, 'GET', '/api/keys/requests')),
+            keyPairAnswer: async (rid, n2, device, sig) => ok(await call(p.tg, 'POST', '/api/keys/request/answer', { rid, n2, device, sig })),
+            keyPairReveal: async (rid, n1) => ok(await call(p.tg, 'POST', '/api/keys/request/reveal', { rid, n1 })),
+        };
+    };
+    const rowsFor = async (p: Person, me: DeviceKeys) => joinRows((await call(p.tg, 'GET', '/api/keys/requests')).data.requests, pk(me.signPk), C);
+
+    it('a new device asks to join; the code exists only after both random halves are in, and both screens match (item 67 review, H3)', async () => {
         const a1 = await alice.addDevice('A phone');
         const a2 = deriveDeviceKeys(newDeviceSeed(), CTX);
-        const card = { signPk: pk(a2.signPk), boxPk: pk(a2.boxPk), kind: 'desktop', name: 'A laptop' };
-        const r = await call(alice.tg, 'POST', '/api/keys/request', { card });
-        expect(r.status).toBe(200);
-        const seen = (await call(alice.tg, 'GET', '/api/keys/requests')).data.requests;
-        expect(seen.map((x: any) => x.card)).toEqual([card]);
-        expect(await pairCode(seen[0].card, C)).toBe(await pairCode(card, C));
+        const api = pairApi(alice);
+        const t = await startJoin(api, softSigner(a2), a2.boxPk, 'desktop', 'A | laptop', C);
+        expect(t.card.name).toBe('A   laptop');                       // no "|" in names (it separates the hashed fields)
+        expect(await joinCode(api, t, C)).toBeNull();                   // no code before the other device answers
+        let rows = await rowsFor(alice, a1);
+        expect(rows.map((r) => [r.card.name, r.state, r.code])).toEqual([['A   laptop', 'new', null]]);
         // someone else never sees it
         expect((await call(bob.tg, 'GET', '/api/keys/requests')).data.requests).toEqual([]);
+        // the phone taps "Show code": its random half goes in; the commitment hides n1 until then
+        expect(JSON.stringify((await call(alice.tg, 'GET', '/api/keys/requests')).data)).not.toContain(t.n1);
+        await answerJoin(api, softSigner(a1), t.rid);
+        expect((await rowsFor(alice, a1))[0].state).toBe('waiting');
+        const code = await joinCode(api, t, C);                         // the new device reveals n1 and shows its code
+        expect(code).toMatch(/^\d{6}$/);
+        rows = await rowsFor(alice, a1);
+        expect(rows[0]).toMatchObject({ state: 'ready', code });
+        // a second answer (another device, or a replay) is refused
+        const again = await call(alice.tg, 'POST', '/api/keys/request/answer', { rid: t.rid, n2: pairNonce(), device: pk(a1.signPk), sig: pk(sodium.crypto_sign_detached(new Uint8Array(1), a1.signSk)) });
+        expect(again.status).toBe(403);   // wrong signature first...
+        await expect(answerJoin(api, softSigner(a1), t.rid)).rejects.toMatchObject({ status: 409 });   // ...and taken anyway
+        expect((await rowsFor(alice, a1))[0]).toMatchObject({ state: 'ready', code });  // the first half is kept
         // approved by the phone (device-signed: no 24 h wait), then the request is gone
         await alice.addDevice('A laptop', { keys: a2 });
         expect((await call(alice.tg, 'GET', '/api/keys/requests')).data.requests).toEqual([]);
         const st = await alice.state();
         expect(st.devices.get(pk(a2.signPk))!.byWallet).toBe(false);
-        void a1;
+    });
+
+    it('pairing: a server that swaps a half, the reveal or the card is caught; a device that lost its half asks again (item 67 review, H3)', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const a2 = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const api = pairApi(alice);
+        const t = await startJoin(api, softSigner(a2), a2.boxPk, 'phone', 'New phone', C);
+        await answerJoin(api, softSigner(a1), t.rid);
+        // a reveal that doesn't match the commitment is refused by the server
+        expect((await call(alice.tg, 'POST', '/api/keys/request/reveal', { rid: t.rid, n1: pairNonce() })).status).toBe(400);
+        const code = await joinCode(api, t, C);
+        expect((await rowsFor(alice, a1))[0].code).toBe(code);
+        // the server changes the stored reveal, the approver's half, or the card: the old device never shows "Approve"
+        const row = db.prepare('SELECT * FROM pair_requests WHERE rid = ?').get(t.rid) as any;
+        db.prepare('UPDATE pair_requests SET n1 = ? WHERE rid = ?').run(pairNonce(), t.rid);
+        expect((await rowsFor(alice, a1))[0].state).toBe('bad');
+        db.prepare('UPDATE pair_requests SET n1 = ?, n2 = ? WHERE rid = ?').run(row.n1, pairNonce(), t.rid);
+        expect((await rowsFor(alice, a1))[0].state).toBe('bad');
+        const fake = deriveDeviceKeys(newDeviceSeed(), CTX);
+        db.prepare('UPDATE pair_requests SET n2 = ?, card = ? WHERE rid = ?').run(row.n2, JSON.stringify({ ...JSON.parse(row.card), boxPk: pk(fake.boxPk) }), t.rid);
+        expect((await rowsFor(alice, a1))[0].state).toBe('bad');
+        // a fake device the server made itself must commit before it sees the half: its code is a 1-in-a-million guess
+        const fc = { signPk: pk(fake.signPk), boxPk: pk(fake.boxPk), kind: 'phone' as const, name: 'New phone' };
+        expect(await pairCommit(t.n1, fc, C)).not.toBe(row.commit_h);
+        db.prepare('UPDATE pair_requests SET card = ? WHERE rid = ?').run(row.card, t.rid);
+        // after an app reload the old device no longer knows its half: it never shows a code it can't vouch for
+        forgetHalves();
+        expect((await rowsFor(alice, a1))[0]).toMatchObject({ state: 'other', code: null });
+    });
+
+    it('pairing: a request id is used once, and a request with a wrong time or signature is refused (item 67 review, H3)', async () => {
+        await alice.addDevice('A phone');
+        const a2 = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const card = { signPk: pk(a2.signPk), boxPk: pk(a2.boxPk), kind: 'phone', name: 'P' };
+        const signed = async (rid: string, time: number) => {
+            const commit = await pairCommit(pairNonce(), card as any, C);
+            const { pairRequestSigMessage } = await import('../app/src/e2ee/keylog');
+            return { card, rid, time, commit, sig: pk(sodium.crypto_sign_detached(pairRequestSigMessage(rid, time, commit, card as any), a2.signSk)) };
+        };
+        const rid = pairNonce();
+        expect((await call(alice.tg, 'POST', '/api/keys/request', await signed(rid, now()))).status).toBe(200);
+        expect((await call(alice.tg, 'POST', '/api/keys/request', await signed(rid, now()))).status).toBe(409);   // same id again
+        expect((await call(alice.tg, 'POST', '/api/keys/request', await signed(pairNonce(), now() - 3600))).status).toBe(400);   // an hour old
+        const forged = { ...(await signed(pairNonce(), now())), sig: pk(sodium.crypto_sign_detached(new Uint8Array(3), a2.signSk)) };
+        expect((await call(alice.tg, 'POST', '/api/keys/request', forged)).status).toBe(403);
+        // only an active device of this wallet may answer
+        const stranger = deriveDeviceKeys(newDeviceSeed(), CTX);
+        await expect(answerJoin(pairApi(alice), softSigner(stranger), rid)).rejects.toMatchObject({ status: 403 });
     });
 
     it('item 66 phone test: a message from the seller\'s newly joined device opens on the buyer\'s open chat, and nobody sees a missing message', async () => {
@@ -603,11 +675,15 @@ describe('more devices: join requests and older messages (item 61)', () => {
     it('join requests: junk is refused and at most 3 wait at once', async () => {
         const bad = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: 'x', boxPk: 'y', kind: 'phone', name: 'n' } });
         expect(bad.status).toBe(400);
-        const ctl = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: pk(deriveDeviceKeys(newDeviceSeed(), CTX).signPk), boxPk: pk(deriveDeviceKeys(newDeviceSeed(), CTX).boxPk), kind: 'phone', name: 'bad\u0007name' } });
+        const api = pairApi(alice);
+        const ctlKeys = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const ctlCard = { signPk: pk(ctlKeys.signPk), boxPk: pk(ctlKeys.boxPk), kind: 'phone', name: 'bad\u0007name' };
+        const ctl = await call(alice.tg, 'POST', '/api/keys/request', { card: ctlCard, rid: pairNonce(), time: now(), commit: pk(new Uint8Array(32)), sig: pk(new Uint8Array(64)) });
         expect(ctl.status).toBe(400);
         for (let i = 0; i < 5; i++) {
             const d = deriveDeviceKeys(newDeviceSeed(), CTX);
-            expect((await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone', name: 'P' + i } })).status).toBe(200);
+            const r = startJoin(api, softSigner(d), d.boxPk, 'phone', 'P' + i, C);
+            if (i < 3) await r; else await expect(r).rejects.toMatchObject({ status: 409 });
         }
         expect((await call(alice.tg, 'GET', '/api/keys/requests')).data.requests.length).toBe(3);
     });

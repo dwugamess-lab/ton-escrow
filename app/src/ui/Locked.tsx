@@ -17,7 +17,7 @@ export type LockedPhase =
     | { phase: 'restorable'; error?: string }
     | { phase: 'wiped'; error?: string }
     | { phase: 'pending'; readyAt: number }
-    | { phase: 'joining'; code: string; until: number }
+    | { phase: 'joining'; code: string | null; until: number }
     | { phase: 'removed' }
     | { phase: 'ready' }
     | { phase: 'stopped'; text: string; tamper?: boolean };
@@ -57,8 +57,8 @@ const deviceName = () => {
 export const MISSING_AFTER_MS = 15_000;
 /** A safety stop checks again by itself after this long (item 66 chain-down check). */
 export const STOPPED_RETRY_MS = 30_000;
-/** A join request lasts this long on the server (keys.ts keeps key_requests for 900 s). */
-export const JOIN_WAIT_MS = 15 * 60_000;
+/** A join request lasts this long on the server (keys.ts keeps pair_requests for 600 s, item 67 review H3). */
+export const JOIN_WAIT_MS = 10 * 60_000;
 export function useLocked(api: () => ChatClient, chat: ChatDetail | null, walletProof: (payload: string) => Promise<WalletProof>,
     sendTx?: (to: string, gram: string, payloadBoc: string) => Promise<void>) {
     const serverOn = E2EE_ON && !!chat && chat.lockedChat !== undefined && !!chat.me && !!chat.otherRaw;
@@ -75,6 +75,8 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     const [missing, setMissing] = useState(0);
     const [waiting, setWaiting] = useState<string[]>([]);
     const dev = useRef<DeviceHandle | null>(null);
+    /** The join request this device is waiting on (keeps its secret half n1 in memory only, item 67 review H3). */
+    const ticket = useRef<import('../e2ee/client').JoinTicket | null>(null);
     const session = useRef<LockedChat | null>(null);
     const done = useRef(new Set<string>());
     const lastAckFor = useRef(0);
@@ -225,14 +227,14 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             const r = await c.loadThisDevice(true);
             if (r.state !== 'ready') { await start(false); return; }
             dev.current = r.device;
-            const code = await c.askToJoin(api(), r.device, deviceName());
-            setState({ phase: 'joining', code, until: Date.now() + JOIN_WAIT_MS });
+            ticket.current = await c.askToJoin(api(), r.device, deviceName());
+            setState({ phase: 'joining', code: null, until: Date.now() + JOIN_WAIT_MS });
         } catch (e) {
             setState({ phase: 'setup', error: chatErrorText(e) });
         }
     }, [chat?.me, start]);
     // Cancels the wait on this device only; the request on the server ends by itself (D13).
-    const cancelJoin = useCallback(() => setState({ phase: 'setup', error: 'Cancelled on this device. If your other device still shows the request, tap Decline there; it ends by itself within 15 minutes.' }), []);
+    const cancelJoin = useCallback(() => setState({ phase: 'setup', error: 'Cancelled on this device. If your other device still shows the request, tap Decline there; it ends by itself within 10 minutes.' }), []);
 
     // While waiting for the other device, look every 5 seconds whether it approved this one.
     useEffect(() => {
@@ -241,11 +243,16 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         let busy = false;
         const t = setInterval(async () => {
             if (busy) return;
-            if (Date.now() > until) { clearInterval(t); setState({ phase: 'setup', error: 'The request ran out after 15 minutes. Try again.' }); return; }
+            if (Date.now() > until) { clearInterval(t); setState({ phase: 'setup', error: 'The request ran out after 10 minutes. Try again.' }); return; }
             busy = true;
             try {
                 const c = await import('../e2ee/client');
-                if (await c.isApproved(api(), chat.me!, dev.current!)) { clearInterval(t); await start(false); }
+                // The code appears only after the other device added its random half (item 67 review, H3).
+                if (ticket.current) {
+                    const code = await c.joinCode(api(), ticket.current).catch((e) => { if (/ran out/.test(String(e?.message))) throw e; return null; });
+                    if (code) setState((st) => (st.phase === 'joining' && st.code !== code ? { ...st, code } : st));
+                }
+                if (await c.isApproved(api(), chat.me!, dev.current!)) { clearInterval(t); ticket.current = null; await start(false); }
             } catch { /* try again in 5 s */ } finally { busy = false; }
         }, 5000);
         return () => clearInterval(t);
@@ -498,9 +505,11 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
             {s.phase === 'joining' && (
                 <div className="lockcard small" role="status">
                     <b>Approve this device on your other device.</b>
-                    <div>Open Twinseal there, open any chat, tap ⋯ then Devices, and approve the request that shows this code:</div>
-                    <div className="paircode" aria-label={'Code ' + s.code.split('').join(' ')}>{s.code.slice(0, 3)} {s.code.slice(3)}</div>
-                    <div className="muted2">Only approve if both screens show the same code. Waiting… (the request lasts 15 minutes)</div>
+                    <div>Open Twinseal there, open any chat, tap ⋯ then Devices, and tap "Show code" on the request from this device.</div>
+                    {s.code
+                        ? <div className="paircode" aria-label={'Code ' + s.code.split('').join(' ')}>{s.code.slice(0, 3)} {s.code.slice(3)}</div>
+                        : <div className="muted">Waiting for your other device… The code shows here once you tap "Show code" there.</div>}
+                    <div className="muted2">Only approve if both screens show the same code. The request lasts 10 minutes.</div>
                     <div><button className="link" onClick={v.cancelJoin}>Cancel</button></div>
                 </div>
             )}
