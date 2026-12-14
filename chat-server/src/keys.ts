@@ -201,7 +201,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         let onChain = false;
         if (auth.by === 'wallet' && e.type === 'remove' && activeDevices(state, t).length > 0 && String(env.E2EE_REVOKE ?? '').trim()) {
             try {
-                const rv = await d.withChain(env, m.tg.id, 1, async (r) => r.revocations ? r.revocations(Address.parseRaw(wallet), Address.parse(String(env.E2EE_REVOKE).trim())) : new Map());
+                const rv = await d.withChain(env, m.tg.id, 1, async (r) => r.revocations ? r.revocations(Address.parseRaw(wallet), Address.parse(String(env.E2EE_REVOKE).trim()), t - 7 * 86400) : new Map());
                 onChain = rv.has(e.target!);
             } catch { onChain = false; /* can't read now: it waits like any wallet-only removal */ }
         }
@@ -279,7 +279,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
             if (!isRemoval) try { target = JSON.parse(p.entry)?.device?.signPk ?? JSON.parse(p.entry)?.target ?? ''; } catch { /* checked by applyEntry */ }
             let rv: Map<string, number> | undefined;
             try {
-                rv = await d.withChain(env, m.tg.id, 1, async (r) => r.revocations ? r.revocations(Address.parseRaw(m.wallet!), Address.parse(revokeTo)) : new Map());
+                rv = await d.withChain(env, m.tg.id, 1, async (r) => r.revocations ? r.revocations(Address.parseRaw(m.wallet!), Address.parse(revokeTo), Number(p.at) - 7 * 86400) : new Map());
             } catch { throw d.fail(503, "Can't check the blockchain right now. Try again in a minute.", 'chain-busy'); }
             if (target && rv?.has(target)) {
                 await kdb(env).prepare('DELETE FROM key_pending WHERE wallet = ? AND hash = ?').bind(m.wallet, p.hash).run();
@@ -329,7 +329,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         if (!target || !revokeTo) return { done: false, waiting: true };
         let rv: Map<string, number>;
         try {
-            rv = await d.withChain(env, m.tg.id, 1, async (r) => r.revocations ? r.revocations(Address.parseRaw(m.wallet!), Address.parse(revokeTo)) : new Map());
+            rv = await d.withChain(env, m.tg.id, 1, async (r) => r.revocations ? r.revocations(Address.parseRaw(m.wallet!), Address.parse(revokeTo), Number(p.at) - 7 * 86400) : new Map());
         } catch { return { done: false, waiting: true }; }
         if (!rv.has(target)) return { done: false, waiting: true };
         const t = d.now();

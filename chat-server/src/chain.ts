@@ -19,9 +19,10 @@ export interface ChainReads {
     saleState(address: Address): Promise<SaleState | null>;
     dealState(address: Address): Promise<DealState | null>;
     publicKey(wallet: Address): Promise<string | null>; // 64 hex chars
-    /** Device keys this wallet removed ON-CHAIN (successful text-comment transfers to the removal address), with the time.
-     *  Newest 50 transactions only: used by the server as an extra stop, peers do the full scan (item 67 review, N7). */
-    revocations?(wallet: Address, revokeAddress: Address): Promise<Map<string, number>>;
+    /** Device keys this wallet removed ON-CHAIN (successful text-comment transfers to the removal address), with the time
+     *  (item 67 review, N7). Removal transactions from `wallet` back to time `since` (pages back as far as needed; throws ChainUnavailable
+     *  if that point can't be reached, so "not found" always means "not there"). */
+    revocations?(wallet: Address, revokeAddress: Address, since?: number): Promise<Map<string, number>>;
 }
 
 export interface ResolvedItem { nft: string; collection: string; seller: string; listing: string | null }
@@ -254,12 +255,27 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
             if (!r) return null;
             try { return r.stack.readBigNumber().toString(16).padStart(64, '0'); } catch { return null; }
         },
-        async revocations(wallet, revokeAddress) {
+        async revocations(wallet, revokeAddress, since = 0) {
             const out = new Map<string, number>();
             const get = client.getTransactions;
             if (!get) return out;
-            const txs = await read('wallet transactions', () => get.call(client, wallet, { limit: 50 }));
-            if (txs === null) throw new ChainUnavailable();
+            // Page back until `since` (whole-picture review, round 2, Meta): a busy wallet's removal may be further back
+            // than the newest 50, and peers scan further too. If 6 pages (300) don't reach it, the answer is
+            // "can't tell", never "not removed".
+            const txs: any[] = [];
+            let from: { lt: string; hash: string } | undefined;
+            for (let page = 0; ; page++) {
+                if (page >= 6) throw new ChainUnavailable();
+                // Each extra page is one more toncenter read: it takes budget like a retry does.
+                if (page > 0 && hooks.beforeRetry && !(await hooks.beforeRetry())) throw new ChainUnavailable();
+                const got = await read('wallet transactions', () => get.call(client, wallet, from ? { limit: 50, lt: from.lt, hash: from.hash, inclusive: false } as any : { limit: 50 }));
+                if (got === null) throw new ChainUnavailable();
+                const fresh = from ? got.filter((tx: any) => tx.lt.toString() !== from!.lt) : got;
+                txs.push(...fresh);
+                const last = got[got.length - 1];
+                if (got.length < 50 || !last || last.now < since) break;
+                from = { lt: last.lt.toString(), hash: last.hash().toString('base64') };
+            }
             for (const tx of txs) {
                 const d: any = tx.description;
                 if (d?.aborted || (d?.computePhase?.type === 'vm' && d.computePhase.success === false) || d?.actionPhase?.success === false) continue;
