@@ -223,6 +223,8 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                 {confirm?.kind === 'remove' && (
                     <div className="lockcard small" role="alertdialog" aria-label="Remove device">
                         <b>Remove "{confirm.device.name}"?</b>
+                        {!!confirm.device.alsoRemoves?.length && <div><b>These were added through it and will also be removed: {confirm.device.alsoRemoves.join(', ')}.</b>{confirm.device.removesThis ? ' That includes this device.' : ''} You can add any of them again with a pair code from a device you keep.</div>}
+                        {confirm.device.leavesNone && <div>No device will be left in locked chat. To use it again, you'll set up a device and approve it with your wallet.</div>}
                         <div>Your wallet sends 0.01 GRAM plus a small network fee to Twinseal's removal address. That record on the blockchain is what makes the removal stick, even if our server were hacked. It's public, like every transaction. The removed device can't read new locked messages.</div>
                         <div className="row left"><button className="btn" disabled={busy} onClick={() => onRemove(confirm.device)}>{busy ? 'Waiting for your wallet…' : 'Remove'}</button>
                             <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button></div>

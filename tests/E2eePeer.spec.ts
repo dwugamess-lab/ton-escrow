@@ -396,6 +396,25 @@ describe('devices: certificates, renewals and on-chain removal (item 61)', () =>
         await expect(replay(c, new Map([[pk(thief.signPk), T0 + 150]]))).rejects.toThrow(/removed on the blockchain/);
     });
 
+    it('whole-picture review round 2: a device removing a device it added removes that device\'s helpers too; removing itself does not', async () => {
+        const owner = dev(), phone = dev(), x = dev(), x1 = dev(), x2 = dev(), other = dev();
+        const b = await new LogBuilder(w()).add(owner, 'wallet', T0);
+        await b.add(other, 'wallet', T0 + 30);
+        await b.add(x, owner, T0 + 60);   // a device the owner's phone paired, later stolen
+        await b.add(x1, x, T0 + 120);     // helpers the thief paired through it
+        await b.add(x2, x1, T0 + 180);
+        await b.add(phone, owner, T0 + 200);
+        await b.remove(x, owner, T0 + 300);
+        const s = await replay(b);
+        for (const k of [x, x1, x2]) { expect(s.devices.get(pk(k.signPk))!.removed).toBe(true); expect(s.devices.get(pk(k.signPk))!.removedAt).toBe(T0 + 300); }
+        for (const k of [owner, phone, other]) expect(s.devices.get(pk(k.signPk))!.removed).toBe(false);
+        // the old phone removing ITSELF keeps the phone it paired (swapping phones)
+        await b.remove(owner, owner, T0 + 400);
+        const s2 = await replay(b);
+        expect(s2.devices.get(pk(owner.signPk))!.removed).toBe(true);
+        expect(s2.devices.get(pk(phone.signPk))!.removed).toBe(false);
+    });
+
     it('a renewal can only extend, and never skip over a removal', async () => {
         const d1 = dev(), d2 = dev();
         const b = await new LogBuilder(w()).add(d1, 'wallet', T0);

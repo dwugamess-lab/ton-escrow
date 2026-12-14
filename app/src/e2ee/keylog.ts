@@ -304,7 +304,7 @@ export function approvalTree(s: LogState, root: string): Set<string> {
     return out;
 }
 
-/** Mark a device and its pair-code descendants removed at `at` (wallet or on-chain removal, C1(c)). */
+/** Mark a device and its pair-code descendants removed at `at` (wallet, on-chain or another device's removal, C1(c)). */
 function removeWithTree(s: LogState, target: string, at: number): void {
     for (const k of [target, ...approvalTree(s, target)]) {
         const d = s.devices.get(k);
@@ -422,9 +422,9 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
                 const why = deviceRemoveBlock(state, byDevice, e.target!, at);
                 if (why) throw bad(why);
                 s.lastDeviceRemoveAt = at;
-                t.removed = true;
-                t.removedAt = at;
-                if (s.account?.sealedTo?.includes(e.target!)) s.account.stale = true;
+                // Devices added through the removed one go with it, as for a wallet removal (whole-picture review,
+                // round 2, ChatGPT): they are all inside the signer's own tree anyway.
+                removeWithTree(s, e.target!, at);
             } else if (byDevice) {
                 // Removing itself: always allowed, doesn't use the daily slot.
                 t.removed = true;

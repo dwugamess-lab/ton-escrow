@@ -13,7 +13,7 @@ import {
     DeviceHandle, KeystoreEnv, LoadResult, idbKeyDb, loadDevice, localMarkerStore, restorePhoneKey, startNewDevice, tgMarkerStore,
 } from './keystore';
 import {
-    CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, walletPayload, webCryptoFns,
+    CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, approvalTree, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, walletPayload, webCryptoFns,
 } from './keylog';
 import { MAINNET_PROVIDERS, PeerEnv, Pin, TESTNET_PROVIDERS, checkPeerLog } from './peer';
 import { DeviceStore, LockedChat, Transport, accountKeysFor } from './session';
@@ -521,7 +521,8 @@ export function deviceStatus(state: LogState, device: DeviceHandle): 'active' | 
     return 'active';
 }
 
-export type DeviceRow = { signPk: string; name: string; kind: 'phone' | 'desktop'; addedAt: number; expires: number; thisDevice: boolean; byWallet: boolean };
+export type DeviceRow = { signPk: string; name: string; kind: 'phone' | 'desktop'; addedAt: number; expires: number; thisDevice: boolean; byWallet: boolean;
+    /** Names of active devices added through this one: removing it removes them too (C1(c)). */ alsoRemoves?: string[]; /** Removing it would remove THIS device too. */ removesThis?: boolean; /** Removing it would leave no device (E2(c)). */ leavesNone?: boolean };
 
 /** Everything the Devices sheet shows: active devices, join requests (with codes), a waiting wallet-only device. */
 export async function devicesOverview(api: ChatClient, me: string, device: DeviceHandle): Promise<{
@@ -532,9 +533,17 @@ export async function devicesOverview(api: ChatClient, me: string, device: Devic
     const mine = b64url(device.signer.signPk);
     // Names are sealed to my account key (item 67 review, M20): open them with every generation I hold.
     const keys = await accountKeysFor(entries, device).catch(() => []);
-    const devices = (await Promise.all(activeDevices(state, now).map(async (d) => ({
+    const devices: DeviceRow[] = (await Promise.all(activeDevices(state, now).map(async (d) => ({
         signPk: d.card.signPk, name: await ownDeviceName(d.card, keys), kind: d.card.kind, addedAt: d.addedAt, expires: d.expires, thisDevice: d.card.signPk === mine, byWallet: d.byWallet,
     })))).sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || a.addedAt - b.addedAt);
+    // Which devices go with each one if it is removed (the agreed cascade): shown on the removal screen first.
+    const nameOf = new Map(devices.map((d) => [d.signPk, d.name]));
+    for (const d of devices) {
+        const tree = [...approvalTree(state, d.signPk)].filter((k) => nameOf.has(k));
+        d.alsoRemoves = tree.map((k) => nameOf.get(k)!);
+        d.removesThis = tree.includes(mine);
+        d.leavesNone = tree.length + 1 >= devices.length;
+    }
     const known = new Set(state.devices.keys());
     const reqs = (await api.keyRequests()).requests.filter((r) => !known.has(r.card.signPk));
     const joins = await joinRows(reqs, mine);
