@@ -3,5 +3,17 @@
 
 /** A metadata name as plain text: no control, invisible or text-direction characters, at most 60 characters. */
 export function plainLabel(name: string): string {
-    return name.replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').trim().slice(0, 60);
+    return stripHidden(name).slice(0, 60);
+}
+
+/** The same cleaning without the length cap (for labels we built ourselves, which may carry a marker). */
+export function stripHidden(name: string): string {
+    return name.replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').trim();
+}
+
+/** Outside Telegram's username and number collections, a name that starts like a username or
+ *  number ("@durov", "+888...") is marked, so it can't pass for the real Telegram item. */
+export function notTelegramStyle(label: string, kind: string | null): string {
+    if (kind === 'username' || kind === 'number') return label;
+    return /^[@+＠＋]/.test(label) ? `${label} (not a Telegram ${label.startsWith('+') || label.startsWith('＋') ? 'number' : 'username'})` : label;
 }

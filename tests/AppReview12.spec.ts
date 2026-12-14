@@ -116,3 +116,26 @@ describe('part 12: NFT and market reads', () => {
         expect(bad?.gaps).toEqual([]);
     });
 });
+
+describe('8-AI review part 13: Telegram-looking names only from Telegram collections', () => {
+    const chainSrc = () => readFileSync(join(__dirname, '..', 'app/src/chain.ts'), 'utf8');
+    it('the metadata link is read for @names and +numbers only in Telegram collections', () => {
+        const s = chainSrc();
+        expect(s).toMatch(/\(kind === 'username' \|\| kind === 'number' \|\| kind === 'gift'\) \? labelFromUri\(uri\)/);
+        expect(s).toContain('return notTelegramStyle(clean, kind)');
+    });
+    it('a made-up "@durov" name outside Telegram collections is marked', async () => {
+        const { notTelegramStyle } = await import('../app/src/labelText');
+        expect(notTelegramStyle('@durov', null)).toBe('@durov (not a Telegram username)');
+        expect(notTelegramStyle('+88801234567', 'other')).toBe('+88801234567 (not a Telegram number)');
+        expect(notTelegramStyle('＠durov', 'gift')).toMatch(/not a Telegram username/);
+        expect(notTelegramStyle('@durov', 'username')).toBe('@durov');
+        expect(notTelegramStyle('Cool Cat #5', null)).toBe('Cool Cat #5');
+    });
+    it('the 1 GRAM top-up goes only to an item its Telegram collection confirms', () => {
+        expect(chainSrc()).toContain('isUsernameOrNumberCollection(info.collection) && await nftBelongsTo(nft, info)');
+    });
+    it('names restored from the saved market are cleaned too', () => {
+        expect(chainSrc()).toMatch(/stripHidden\(v\)/);
+    });
+});

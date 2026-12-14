@@ -2,7 +2,7 @@ import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuild
 import { TonClient } from '@ton/ton';
 import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionKind, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { indexFetch, throttledAdapter } from './throttle';
-import { plainLabel } from './labelText';
+import { notTelegramStyle, plainLabel, stripHidden } from './labelText';
 import { DomainCheck, DomainStatus, domainLabel, domainTradeCheck, isTonDnsCollection } from './tonDomains';
 import { TELEMINT_MIN_BALANCE, TG_NUMBERS, TG_USERNAMES, giftImageFromUri, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor } from './telegramItems';
 import { giftOriginText } from './privacy';
@@ -186,13 +186,18 @@ function nftLabel(n: any, meta: any): string {
             if (d) return d;
         }
     } catch { /* fall through */ }
+    // The kind of the collection the item NAMES (our vetted list). Telegram-style labels
+    // ("@name", "+888...") come from the metadata link only for Telegram's own collections;
+    // any other collection could put "/username/durov.json" in its link (8-AI review, part 13).
+    let kind: string | null = null;
+    try { if (n?.collection_address) kind = knownCollectionKind(Address.parse(n.collection_address)); } catch { kind = null; }
     const uri: string = n?.content?.uri ?? '';
-    const fromUri = typeof uri === 'string' ? labelFromUri(uri) : null;
+    const fromUri = typeof uri === 'string' && (kind === 'username' || kind === 'number' || kind === 'gift') ? labelFromUri(uri) : null;
     if (fromUri && !fromUri.includes('#')) return fromUri;   // @username or +888 number
     const name = meta?.token_info?.[0]?.name ?? n?.content?.name;
     // Strip invisible and text-direction characters, so a made-up name can't
     // visually reorder or hide part of itself (e.g. to look like another item).
-    if (typeof name === 'string') { const clean = plainLabel(name); if (clean) return clean; }
+    if (typeof name === 'string') { const clean = plainLabel(name); if (clean) return notTelegramStyle(clean, kind); }
     if (fromUri) return fromUri;                              // gift: "Plushpepe #1081"
     return 'Item #' + String(n?.index ?? '?');
 }
@@ -258,7 +263,7 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
                 rememberImage(n);
                 const giftOrigin = rememberOrigin(n, j.metadata?.[n.address]);
                 const own = collection ? j.metadata?.[n.collection_address]?.token_info?.[0]?.name : null;
-                const ownName = typeof own === 'string' && own.trim() ? own.trim().slice(0, 40) : (collection ? 'Collection ' + collection.toString().slice(-6) : 'No collection');
+                const ownName = typeof own === 'string' && plainLabel(own) ? plainLabel(own).slice(0, 40) : (collection ? 'Collection ' + collection.toString().slice(-6) : 'No collection');
                 const group = { key: collection ? collection.toRawString() : 'none', label: collectionName ?? ownName, vetted: !!collectionName };
                 out.push({ address, collection, name, collectionName, group, giftOrigin });
             } catch { /* skip malformed entries */ }
@@ -320,7 +325,7 @@ export function knownLabels(addrs: Address[]): { names: Map<string, string>; ima
 /** Fills the name and picture lists from the last visit's snapshot, so names show at once
  *  and are not looked up again. A gift picture is kept only if it is a Telegram gift URL. */
 export function seedLabels(names: Map<string, string>, images: Map<string, string>): void {
-    for (const [k, v] of names) if (!nameCache.has(k) && v.length <= 80) nameCache.set(k, v);
+    for (const [k, v] of names) { const clean = typeof v === 'string' && v.length <= 120 ? stripHidden(v) : ''; if (!nameCache.has(k) && clean) nameCache.set(k, clean); }
     for (const [k, v] of images) if (!imageCache.has(k) && /^https:\/\/nft\.fragment\.com\/gift\/[a-z0-9]{1,40}-\d{1,9}\.webp$/.test(v)) imageCache.set(k, v);
 }
 
@@ -521,7 +526,9 @@ export async function telemintTopUp(nft: Address): Promise<bigint> {
     const info = await nftData(nft);
     let nameItem: boolean;
     if (info) {
-        nameItem = isUsernameOrNumberCollection(info.collection);   // gifts and other NFTs: no top-up
+        // gifts and other NFTs: no top-up. The collection the item names must also confirm it
+        // (get_nft_address_by_index), so a look-alike item can't collect the top-up (8-AI review, part 13).
+        nameItem = isUsernameOrNumberCollection(info.collection) && await nftBelongsTo(nft, info);
     } else {
         // Could not read the item's collection: fall back to its own Telegram name, so a
         // username or number is still topped up (its deposit would bounce otherwise).
