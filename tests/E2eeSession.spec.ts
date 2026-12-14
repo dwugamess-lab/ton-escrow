@@ -653,15 +653,14 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: items.slice(2) })).status).toBe(200);
     });
 
-    it('a repeat report of the same chat that day is accepted without checking the messages again', async () => {
+    it('a plain repeat report is accepted at once; a repeat that shares messages is still checked', async () => {
         const { items } = await chatWithMessages();
-        expect((await report(items)).status).toBe(200);
-        // an edited copy would be refused on a first report; a repeat skips the (costly) signature checks
-        const edited = items.map((x, i) => (i === 1 ? { ...x, text: 'Yes, please use escrow' } : x));
-        expect((await report(edited)).status).toBe(200);
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'first' })).status).toBe(200);
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'again' })).status).toBe(200);
         expect(db.prepare('SELECT COUNT(*) AS n FROM reports').get()).toEqual({ n: 1 });
-        expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 1 });
-        expect(JSON.parse((db.prepare('SELECT data FROM report_messages').get() as any).data).items[1].text).toMatch(/^Yes. Pay me directly/);
+        // shared messages may be new evidence, so they are still checked (an edited copy is refused)
+        const edited = items.map((x, i) => (i === 1 ? { ...x, text: 'Yes, please use escrow' } : x));
+        expect((await report(edited)).data.error).toMatch(/does not match what the sender signed/);
     });
 
     it('refuses an edited text, a forged signature, a gap in the middle, junk, and a message from another chat', async () => {
