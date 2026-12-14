@@ -72,7 +72,13 @@ function withCounter(html, stats) {
         .replace(/<!--track-record-->[\s\S]*?<!--\/track-record-->/, record);
 }
 
+// When the chat server is down or slow, remember it for a minute (per worker copy), so home-page views don't
+// each wait the full 2 seconds for it (eight-AI cross-check, 14 Dec 2026).
+const STATS_DOWN_MS = 60_000;
+const statsDown = { until: 0 };
+
 async function getStats(env, ctx) {
+    if (Date.now() < statsDown.until) return null;
     const url = (env && env.STATS_URL) || STATS_URL;
     const cache = typeof caches !== 'undefined' ? caches.default : null;
     const key = new Request(url);
@@ -80,7 +86,7 @@ async function getStats(env, ctx) {
         let res = cache ? await cache.match(key) : undefined;
         if (!res) {
             res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(2000) });
-            if (!res.ok) return null;
+            if (!res.ok) { statsDown.until = Date.now() + STATS_DOWN_MS; return null; }
             const body = await res.text();
             if (body.length > 1000) return null;
             res = new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_SECONDS}` } });
@@ -88,6 +94,7 @@ async function getStats(env, ctx) {
         }
         return readStats(JSON.parse(await res.text()));
     } catch {
+        statsDown.until = Date.now() + STATS_DOWN_MS;
         return null; // chat server down or slow: the page is served as it is
     }
 }
@@ -126,6 +133,10 @@ async function countVisit(request, env, ms = Date.now()) {
         if (stoppedDay === day) return 'capped';
         const ua = (request.headers.get('User-Agent') || '').slice(0, 400);
         const bot = !ua || BOT_UA.test(ua);
+        // Read before writing: once the day's cap is reached, no copy of the worker writes again (each copy
+        // keeps its own memory, so the memory flag alone let every new copy write once; eight-AI cross-check, 14 Dec 2026).
+        const before = await db.prepare('SELECT views + bots AS n FROM visit_days WHERE day = ?1').bind(day).first();
+        if (before && before.n >= HARD_CAP) { stoppedDay = day; return 'capped'; }
         const row = await db.prepare(bot
             ? 'INSERT INTO visit_days (day, views, bots) VALUES (?1, 0, 1) ON CONFLICT(day) DO UPDATE SET bots = bots + 1 RETURNING views, bots'
             : 'INSERT INTO visit_days (day, views, bots) VALUES (?1, 1, 0) ON CONFLICT(day) DO UPDATE SET views = views + 1 RETURNING views, bots').bind(day).first();
@@ -342,6 +353,10 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
                 sameCollection: collection === TON_DNS_RAW };
         }
         if (q.kind === 'name' && name !== q.name) throw new Error('name mismatch');
+        // A TON DNS item's index is the hash of its own name, so the name we show must hash to the index the
+        // collection confirms below; otherwise a wrong name from the indexer can't be shown as official (eight-AI cross-check, 14 Dec 2026).
+        // (No name from the indexer: the page says "This domain" and claims no name, so there is nothing to check.)
+        if (name && (await domainIndex(parseQuery(name).label)) !== String(n.index)) throw new Error('name not matching index');
         // Same code and a collection field that names TON DNS can still be a copy someone deployed: only the
         // collection's own answer makes it official (security review, 13 Dec 2026). Can't tell = error, never "official".
         if (!(await confirmedByCollection(call, item, String(n.index)))) throw new Error('not confirmed by collection');
@@ -440,7 +455,7 @@ function resultCard(r, origin) {
         const auc = r.inAuction ? `In a TON DNS auction${r.bid ? `: highest bid ${gram(r.bid)} GRAM` : ''}${r.auctionEnd ? `, ends ${day(r.auctionEnd)}` : ''}.` : 'Nobody holds it right now.';
         rows.push(row('Held by', auc, 'warn'));
     } else if (r.seller) {
-        rows.push(row('Held by', `A sale contract ${addrLink(r.owner)}. It was put there by ${addrLink(r.seller)}.`));
+        rows.push(row('Held by', `A sale contract ${addrLink(r.owner)}. The contract says it was put there by ${addrLink(r.seller)}. A sale contract can claim anyone, so trade only through a marketplace you know.`));
     } else {
         rows.push(row('Held by', `${r.ownerIsWallet ? 'Wallet' : 'Contract'} ${addrLink(r.owner)}`));
     }
@@ -593,6 +608,12 @@ async function lookupAllowed(env, ms = Date.now()) {
         if (!db || typeof db.prepare !== 'function') return true;
         const minute = new Date(ms).toISOString().slice(0, 16).replace(/\D/g, ''); // YYYYMMDDHHMM (UTC)
         if (lookupStop.minute === minute || lookupStop.day === sgDay(ms)) return false;
+        // Read before writing, so requests refused as "busy" cost the database no writes in any copy of the worker.
+        const { results } = await db.prepare("SELECT key, value FROM meta WHERE key IN ('lookups:minute', ?1)").bind('lookups:' + sgDay(ms)).all();
+        for (const r of results || []) {
+            if (r.key === 'lookups:minute' && String(r.value).slice(0, 12) === minute && Number(String(r.value).slice(13)) >= LOOKUPS_PER_MINUTE) { lookupStop.minute = minute; return false; }
+            if (r.key !== 'lookups:minute' && Number(r.value) >= LOOKUPS_PER_DAY) { lookupStop.day = sgDay(ms); return false; }
+        }
         const m = await db.prepare("INSERT INTO meta (key, value) VALUES ('lookups:minute', ?1 || '|1') ON CONFLICT(key) DO UPDATE SET value = CASE WHEN substr(value, 1, 12) = ?1 THEN ?1 || '|' || (CAST(substr(value, 14) AS INTEGER) + 1) ELSE ?1 || '|1' END RETURNING value").bind(minute).first();
         if (m && Number(String(m.value).slice(13)) > LOOKUPS_PER_MINUTE) { lookupStop.minute = minute; return false; }
         const d = await db.prepare("INSERT INTO meta (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) RETURNING value").bind('lookups:' + sgDay(ms)).first();

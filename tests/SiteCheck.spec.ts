@@ -31,9 +31,11 @@ let calls: string[];
 let tooMany: number;
 let confirmAt: string;  // the address the TON DNS collection names for the item's index
 const bocOf = (raw: string, opts?: any) => beginCell().storeAddress(Address.parse(raw)).endCell().toBoc(opts).toString('base64');
+const IDX: Record<string, string> = {};   // the real TON DNS index of each test name (hash of the name)
+beforeAll(async () => { for (const d of ['sexcontact', 'other', 'foundation']) IDX[d + '.ton'] = await domainIndex(d); });
 function dnsItem(domain = 'sexcontact.ton'): Item {
     return {
-        address: ITEM, init: true, index: '1', collection_address: TON_DNS_RAW, owner_address: OWNER,
+        address: ITEM, init: true, index: IDX[domain] ?? '1', collection_address: TON_DNS_RAW, owner_address: OWNER,
         content: { domain }, code_hash: 'i1/8nr/TkGTY1fVuRlnIJrt1k5I/XKSHKL5NYK9vUfk=', on_sale: false, real_owner: OWNER,
     };
 }
@@ -140,7 +142,7 @@ describe('free .ton lookup (/check)', () => {
         item = { ...dnsItem(), owner_address: OLD, on_sale: true, real_owner: OWNER };
         const { text } = await page('?d=sexcontact.ton');
         expect(text).toContain('A sale contract');
-        expect(text).toContain(`It was put there by <a class="mono" href="https://tonviewer.com/${OWNER_F}"`);
+        expect(text).toContain(`The contract says it was put there by <a class="mono" href="https://tonviewer.com/${OWNER_F}"`);
     });
 
     it('says clearly when a pasted NFT is not from the official collection', async () => {
@@ -207,6 +209,7 @@ describe('free .ton lookup (/check)', () => {
             bind: (...a: any[]) => st(a),
             first: async () => (db.prepare(sql).get(...args) as any) ?? null,
             run: async () => db.prepare(sql).run(...args),
+            all: async () => ({ results: db.prepare(sql).all(...args) }),
         }); return st([]); } };
         const waits: Promise<unknown>[] = [];
         const envDb = { ...env, VISITS: d1 };
@@ -249,10 +252,17 @@ describe('free .ton lookup (/check)', () => {
             bind: (...a: any[]) => st(a),
             first: async () => (db.prepare(sql).get(...args) as any) ?? null,
             run: async () => db.prepare(sql).run(...args),
+            all: async () => ({ results: db.prepare(sql).all(...args) }),
         }); return st([]); } };
         const T = Date.UTC(2026, 11, 13, 5, 30, 10);
         for (let i = 0; i < LOOKUPS_PER_MINUTE; i++) expect(await lookupAllowed({ VISITS: d1 }, T + i)).toBe(true);
         expect(await lookupAllowed({ VISITS: d1 }, T + 500)).toBe(false);          // 41st in the same minute
+        // a new copy of the worker (empty memory) is refused too, and a refusal writes nothing
+        const minuteRow = () => (db.prepare("SELECT value FROM meta WHERE key = 'lookups:minute'").get() as any).value;
+        const was = minuteRow();
+        lookupStop.minute = ''; lookupStop.day = '';
+        expect(await lookupAllowed({ VISITS: d1 }, T + 600)).toBe(false);
+        expect(minuteRow()).toBe(was);
         expect(await lookupAllowed({ VISITS: d1 }, T + 60_000)).toBe(true);        // next minute: allowed again
         db.prepare("UPDATE meta SET value = ? WHERE key LIKE 'lookups:____-__-__'").run(String(LOOKUPS_PER_DAY));
         expect(await lookupAllowed({ VISITS: d1 }, T + 120_000)).toBe(false);      // daily cap reached
@@ -302,5 +312,14 @@ describe('/check only calls a domain official when the TON DNS collection confir
         const { text } = await page('?d=' + ITEM_F);
         expect(text).not.toContain('in the official TON DNS collection');
         expect(calls.some((c) => c.endsWith('get_nft_address_by_index'))).toBe(true);
+    });
+
+    it('an address lookup never shows a name that does not belong to the item', async () => {
+        expect((await page('?d=' + ITEM_F)).text).toContain('in the official TON DNS collection');
+        item = { ...dnsItem(), content: { domain: 'foundation.ton' } };   // the indexer names another domain
+        const { text } = await page('?d=' + ITEM_F);
+        expect(text).not.toContain('in the official TON DNS collection');
+        expect(text).not.toContain('foundation.ton</');
+        expect(text).toContain("We couldn't reach the blockchain service.");
     });
 });

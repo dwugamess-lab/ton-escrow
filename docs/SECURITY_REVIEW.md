@@ -18,7 +18,9 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
 - **Eight-AI cross-check, more fixes.** On a busy day, new-listing alerts and the daily sales recap now read older
   pages of registry activity instead of skipping the listings and trades in between. One trade whose state the
   server can't read no longer stops the public trade counter and the daily sales recap for every other trade. A plain repeat of the same chat
-  report on the same day is now accepted at once, without extra work for the server.
+  report on the same day is now accepted at once, without extra work for the server. On the website, the free .ton check now
+  makes sure a domain's name really belongs to the item it shows, the daily write caps hold across every copy of
+  the server code, and a down chat server no longer slows the home page.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -533,6 +535,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-21 | Low | New-listing alerts and the sales recap read only the newest 50 registry transactions per run, so on a busy stretch the listings and trades in between were skipped for good | Fixed: up to 4 older pages are read in the same run. Test: `tests/ListingAlerts.spec.ts` (found by ChatGPT, Gemini, Perplexity, DeepSeek) |
 | W-22 | Low | The public trade counter and the daily sales recap stopped their whole run on any unexpected error from one trade, and that trade came first again on every later run, so both could stall for good | Fixed: such a trade counts as a failed try (counter) or is looked at again later (recap), and the rest go on. Test: `tests/ListingAlerts.spec.ts` (found by Meta AI) |
 | W-23 | Low | A person who had already reported a chat that day could send the same report again and again, and each repeat still did the full report work before quietly not storing it | Fixed: a repeat that shares no messages is accepted straight away. A repeat that shares messages is still checked, because it may be new evidence. Test: `tests/E2eeSession.spec.ts` (found by Perplexity) |
+| W-24 | Low | The free .ton check showed the domain name the lookup service gave for a pasted address without checking that the name belongs to that item | Fixed: the name must hash to the item's own index, which the official collection confirms; otherwise nothing is shown as official. Test: `tests/SiteCheck.spec.ts` (found by Gemini, Meta AI) |
+| W-25 | Low | The website's daily write caps (visitor count and .ton checks) were remembered only inside each copy of the server code, so every new copy still wrote once after the cap | Fixed: the counters are read first, and nothing is written once a cap is reached, in any copy. Test: `tests/SiteVisits.spec.ts`, `tests/SiteCheck.spec.ts` (found by ChatGPT, DeepSeek, Perplexity, Mistral, Gemini, Meta AI) |
+| W-26 | Low | When the chat server was down or slow, every home-page view waited up to 2 seconds for the trade count | Fixed: a failed answer is remembered for a minute. Test: `tests/SiteCounter.spec.ts` (found by Perplexity, Meta AI) |
+| W-27 | Low | The free .ton check said a listed domain "was put there by" the wallet a sale contract names, but any contract can name anyone | Fixed: the line now says the contract claims it, and to trade only through a marketplace you know (found by Perplexity) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
