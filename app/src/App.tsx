@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Address, fromNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
-import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID, CHAT_API } from './config';
+import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID, CHAT_API, TEST_COPY, TEST_COPY_TEXT } from './config';
 import {
-    scanRegistry, readState, type Child, knownLabels, seedLabels, readVerified, expectedAddress, TxMessage,
+    scanRegistry, readState, type Child, type ScanGap, knownLabels, seedLabels, readVerified, expectedAddress, TxMessage,
     txPauseRegistry, txSetMaxPrice, registryConfig, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, txSetCollection, POST_BETA_FEES, TG_USERNAMES, TG_NUMBERS, collectionTerms, deployRegistryMessage, isDeployed,
     ton, pct,
     resolveTelegramName, telegramNameKind, confirmedCollection,
@@ -13,7 +13,7 @@ import { RecordPage, useRecord } from './ui/Record';
 import { ItemPage, Market, MarketSkeleton, OfferForm, useChecks } from './ui/Market';
 import { PrivateDealForm, SellFlow, cancelListingMsg, lockMsg } from './ui/Sell';
 import { MyTrades, useMyTrades } from './ui/MyTrades';
-import { loadErrorText } from './errors';
+import { classifySendError, loadErrorText } from './errors';
 import { useTgBack } from './tg';
 import { Footer, TermsPage } from './ui/Terms';
 import { knownCollectionName } from './config';
@@ -85,11 +85,14 @@ function useSender() {
         if (!pending) return;
         const m = pending;
         setPending(null);
+        if (TEST_COPY) { setStatus(TEST_COPY_TEXT); return; }
         try {
             await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload, stateInit: m.stateInit }] });
             setStatus('Sent. It usually confirms in 5 to 15 seconds; refresh to see the change.');
-        } catch (e: any) {
-            setStatus('Not sent: ' + (e?.message ?? 'cancelled'));
+        } catch (e) {
+            // Never "Not sent" for an error that may come after signing (8-AI review, part 12).
+            const o = classifySendError(e);
+            setStatus(o.title + '. ' + o.text);
         }
     };
     const modal = pending && (
@@ -166,11 +169,12 @@ function OwnerPage() {
     const act = (m: TxMessage) => { if (multisigOwner) setOrder(m); else sender.request(m); };
     const canAct = multisigOwner || isOwner;
     const send = async (msgs: TxMessage[], done: string) => {
+        if (TEST_COPY) { setStatus(TEST_COPY_TEXT); return; }
         try {
             await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300,
                 messages: msgs.map((m) => ({ address: m.address, amount: m.amount, payload: m.payload })) });
             setStatus(done);
-        } catch (e: any) { setStatus('Not sent: ' + (e?.message ?? 'cancelled')); }
+        } catch (e) { const o = classifySendError(e); setStatus(o.title + '. ' + o.text); }
     };
     const parsedCap = parseGram(newCap);
     const capNano: bigint | null = typeof parsedCap === 'string' ? null : parsedCap;
@@ -361,6 +365,7 @@ function Main() {
     // and when settled trades were last read again.
     const known = useRef(new Map<string, Item>());
     const newestLt = useRef<string | null>(null);
+    const scanGaps = useRef<ScanGap[]>([]);
     const settledReadAt = useRef(0);
     const genuineState = async (c: Child) => {
         const st = await readState(c);
@@ -372,7 +377,7 @@ function Main() {
         if (!REGISTRY) return;
         const list = [...known.current.values()];
         const { names: nm, images } = knownLabels(list.map((i) => i.st.s.cfg.nft));
-        try { localStorage.setItem(cacheKey(NETWORK), encodeSnapshot({ items: list, names: nm, images, savedAt: Date.now(), newestLt: newestLt.current }, NETWORK, REGISTRY)); } catch { /* storage full or unavailable */ }
+        try { localStorage.setItem(cacheKey(NETWORK), encodeSnapshot({ items: list, names: nm, images, savedAt: Date.now(), newestLt: newestLt.current, gaps: scanGaps.current }, NETWORK, REGISTRY)); } catch { /* storage full or unavailable */ }
     };
     const reload = useCallback(async () => {
         if (busy.current) return;
@@ -380,7 +385,7 @@ function Main() {
         setError('');
         try {
             // 1. Only registry transactions newer than the last scan (all of them on a first visit).
-            const scan = await scanRegistry(10, newestLt.current);
+            const scan = await scanRegistry(40, newestLt.current, scanGaps.current);
             const fresh = scan.children.filter((c) => !known.current.has(c.address.toRawString()));
             const open = [...known.current.values()].filter((i) => !i.st.s.closed).map((i) => i.c);
             // 2. Read every new and every open trade live. These decide what can be bought.
@@ -392,7 +397,9 @@ function Main() {
             }));
             const liveSet = new Set<string>();
             for (const x of live) if (x) { known.current.set(x.c.address.toRawString(), x); liveSet.add(x.c.address.toRawString()); }
-            if (!missed) newestLt.current = scan.newestLt;
+            // Save the scan point (and any older stretch still to read) only when every trade found
+            // could be read; otherwise the next Refresh scans the same stretch again.
+            if (!missed) { newestLt.current = scan.newestLt; scanGaps.current = scan.gaps; }
             // An open trade that could not be read now is left off the screen (not shown with old data).
             const show = () => order([...known.current.values()].filter((i) => i.st.s.closed || liveSet.has(i.c.address.toRawString())));
             const list = show();
@@ -400,6 +407,9 @@ function Main() {
             setReady(true);
             setUpdated(Date.now());
             saveSnapshot();
+            // Say so when the history was too long to read in one go, instead of quietly
+            // leaving older trades out (they are safe on-chain either way).
+            if (!scan.complete) setError('Still reading older trades: the full history is too long to read at once. Tap Refresh to read more. Older trades are safe on-chain either way.');
             // From a new-listing alert: open that listing, but only if it is on our own checked list.
             const want = itemLinkUsed ? null : startParamItem();
             if (want) {
@@ -443,6 +453,7 @@ function Main() {
                     seedLabels(snap.names, snap.images);
                     for (const i of snap.items) known.current.set(i.c.address.toRawString(), i as Item);
                     newestLt.current = snap.newestLt;
+                    scanGaps.current = snap.gaps ?? [];
                     setItems(order([...known.current.values()]));
                     setUpdated(snap.savedAt);
                     setLoading(false);
@@ -557,6 +568,7 @@ function Main() {
                 <TonConnectButton />
             </header>
             {!REGISTRY && <div className="warnc">Registry address not configured (VITE_REGISTRY).</div>}
+            {TEST_COPY && <div className="warnc">Test copy of Twinseal: trades are switched off here. Use the real app from @TwinsealBot to buy or sell.</div>}
             {error && <div className="status st-amber"><div className="row"><span className="small">{error}</span><button className="link" onClick={() => { setLoading(true); reload(); }}>Refresh</button></div></div>}
             <StatusCard status={status} onClose={clearStatus} onMyTrades={() => { clearStatus(); setOverlay(null); setTab('trades'); }} />
             <main className="content">{loading && overlay?.kind !== 'terms' && overlay?.kind !== 'chat' ? <MarketSkeleton label="Loading the market…" /> : body}</main>

@@ -2,6 +2,7 @@ import { Address, beginCell, Cell, contractAddress } from '@ton/core';
 import { Sale, SaleState, loadSaleState, storeSaleState, OfferState, loadOfferState, storeOfferState, DealState, loadDealState, storeDealState } from './contracts/Marketplace_Sale';
 import { Offer } from './contracts/Marketplace_Offer';
 import { Deal } from './contracts/Marketplace_Deal';
+import type { ScanGap } from './chain';
 
 /**
  * The market from the last visit, kept on this device so the next open can show it at once
@@ -25,9 +26,11 @@ export type Snapshot = {
     images: Map<string, string>;  // raw NFT address -> gift picture URL
     savedAt: number;              // ms
     newestLt: string | null;      // newest registry transaction already scanned
+    gaps?: ScanGap[];             // older registry history not read yet (continued on the next scans)
 };
 
-const VERSION = 1;
+// 2: names are kept only once the collection confirmed the item (8-AI review, part 13 debate).
+const VERSION = 2;
 const MAX_ITEMS = 3000;
 export const cacheKey = (network: string) => `twinseal_market_v${VERSION}_${network}`;
 
@@ -56,13 +59,27 @@ export async function derivedAddress(st: CachedItem['st']): Promise<Address> {
 
 export function encodeSnapshot(snap: Snapshot, network: string, registry: Address): string {
     return JSON.stringify({
-        v: VERSION, network, registry: registry.toRawString(), savedAt: snap.savedAt, newestLt: snap.newestLt,
+        v: VERSION, network, registry: registry.toRawString(), savedAt: snap.savedAt, newestLt: snap.newestLt, gaps: snap.gaps ?? [],
         items: snap.items.slice(0, MAX_ITEMS).map((i) => ({
             k: i.c.kind, a: i.c.address.toRawString(), t: i.c.createdAt ?? null,
             s: stateCell(i.st).toBoc().toString('base64'),
         })),
         names: [...snap.names], images: [...snap.images],
     });
+}
+
+/** Saved scan gaps, checked field by field. Anything odd drops the saved newest-scan point too
+ *  (see decodeSnapshot), so a damaged entry means a fresh full scan, never a skipped stretch. */
+export function readGaps(v: unknown): ScanGap[] | null {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > 50) return null;
+    const out: ScanGap[] = [];
+    for (const g of v) {
+        if (!g || typeof g.lt !== 'string' || !/^\d{1,20}$/.test(g.lt) || typeof g.hash !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(g.hash)
+            || !(g.stop === null || (typeof g.stop === 'string' && /^\d{1,20}$/.test(g.stop)))) return null;
+        out.push({ lt: g.lt, hash: g.hash, stop: g.stop });
+    }
+    return out;
 }
 
 /** Reads a saved snapshot back. Returns null if it is missing, from another network or
@@ -83,11 +100,14 @@ export async function decodeSnapshot(text: string | null, network: string, regis
                 items.push({ c: { kind: x.k, address, createdAt: typeof x.t === 'number' ? x.t : undefined }, st });
             } catch { /* skip a damaged entry */ }
         }
+        const gaps = readGaps(j.gaps);
         const pairs = (v: any) => new Map<string, string>(Array.isArray(v) ? v.filter((p: any) => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'string') : []);
         return {
             items, names: pairs(j.names), images: pairs(j.images),
             savedAt: typeof j.savedAt === 'number' ? j.savedAt : 0,
-            newestLt: typeof j.newestLt === 'string' && /^\d+$/.test(j.newestLt) ? j.newestLt : null,
+            // Damaged gaps: forget the scan point as well, so the next scan reads everything again.
+            newestLt: gaps !== null && typeof j.newestLt === 'string' && /^\d+$/.test(j.newestLt) ? j.newestLt : null,
+            gaps: gaps ?? [],
         };
     } catch { return null; }
 }
