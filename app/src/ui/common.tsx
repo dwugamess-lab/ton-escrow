@@ -170,7 +170,7 @@ export function useSend(me: string, onSettled: () => void) {
         for (let i = 0; i < 24 && id === poll.current; i++) {
             await new Promise((z) => setTimeout(z, 4000));
             if (!from) break;
-            const r = await checkDelivery(dest, from, sentAt);
+            const r = await checkDelivery(dest, from, sentAt, m.payload);
             if (r === 'ok') {
                 setStatus({ state: 'confirmed', title: m.done ?? 'Done', text: 'Confirmed on the network.' });
                 haptic('success'); onSettled(); return;

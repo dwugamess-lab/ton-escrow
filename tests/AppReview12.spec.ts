@@ -139,3 +139,28 @@ describe('8-AI review part 13: Telegram-looking names only from Telegram collect
         expect(chainSrc()).toMatch(/stripHidden\(v\)/);
     });
 });
+
+describe('8-AI review part 13: delivery check, names, top-up, Sell picker', () => {
+    const f = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
+    it('the delivery check matches the exact body that was sent, not just the newest message', () => {
+        const s = f('app/src/chain.ts');
+        expect(s).toContain('if (want && !im.body.hash().equals(want)) continue;');
+        expect(s).toContain('getTransactions(dest, { limit: 40 })');
+        expect(f('app/src/ui/common.tsx')).toContain('checkDelivery(dest, from, sentAt, m.payload)');
+    });
+    it('names are cached only for the items we asked the indexer about', () => {
+        expect(f('app/src/chain.ts')).toContain('if (!asked.has(raw)) continue;');
+    });
+    it('no top-up when the item cannot be read (a name getter alone never decides where GRAM goes)', () => {
+        const s = f('app/src/chain.ts');
+        const body = s.slice(s.indexOf('export async function telemintTopUp'), s.indexOf('/** txNftTo plus any Telemint top-up'));
+        expect(body).not.toContain('get_telemint_token_name');
+        expect(body).toContain('return 0n;');
+    });
+    it('the Sell screens confirm the picked item with its collection before saying verified', () => {
+        const s = f('app/src/ui/Sell.tsx');
+        expect(s).not.toContain('vetted: n.group.vetted');
+        expect(s.match(/useConfirmPick\(picked, setPicked\);/g)?.length).toBe(2);
+        expect(f('app/src/ui/Picker.tsx')).not.toContain('Twinseal-verified');
+    });
+});

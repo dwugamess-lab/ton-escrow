@@ -263,7 +263,7 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
                 rememberImage(n);
                 const giftOrigin = rememberOrigin(n, j.metadata?.[n.address]);
                 const own = collection ? j.metadata?.[n.collection_address]?.token_info?.[0]?.name : null;
-                const ownName = typeof own === 'string' && plainLabel(own) ? plainLabel(own).slice(0, 40) : (collection ? 'Collection ' + collection.toString().slice(-6) : 'No collection');
+                const ownName = typeof own === 'string' && plainLabel(own) ? plainLabel(own).slice(0, 40) + ' (unverified)' : (collection ? 'Collection ' + collection.toString().slice(-6) : 'No collection');
                 const group = { key: collection ? collection.toRawString() : 'none', label: collectionName ?? ownName, vetted: !!collectionName };
                 out.push({ address, collection, name, collectionName, group, giftOrigin });
             } catch { /* skip malformed entries */ }
@@ -335,11 +335,12 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
     const want = addrs.filter((a) => !nameCache.has(a.toRawString()));
     for (let i = 0; i < want.length; i += 50) {
         const part = want.slice(i, i + 50);
+        const asked = new Set(part.map((a) => a.toRawString()));
         const q = part.map((a) => 'address=' + encodeURIComponent(a.toRawString())).join('&');
         try {
             const j = await indexFetch(`${INDEX_API}/nft/items?${q}&limit=50`);
             for (const n of j.nft_items ?? []) {
-                try { nameCache.set(Address.parse(n.address).toRawString(), nftLabel(n, j.metadata?.[n.address])); rememberImage(n); rememberOrigin(n, j.metadata?.[n.address]); } catch { /* skip */ }
+                try { const raw = Address.parse(n.address).toRawString(); if (!asked.has(raw)) continue; /* only addresses we asked for (8-AI review, part 13) */ nameCache.set(raw, nftLabel(n, j.metadata?.[n.address])); rememberImage(n); rememberOrigin(n, j.metadata?.[n.address]); } catch { /* skip */ }
             }
         } catch { /* names are best effort */ }
     }
@@ -368,13 +369,19 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
 /** After a wallet reports "sent": did the destination process a message from us since
  *  `sinceSec`? 'ok' = processed and accepted, 'failed' = processed but refused (the
  *  value bounces back minus fees), null = not seen yet. Never guesses. */
-export async function checkDelivery(dest: Address, from: Address, sinceSec: number): Promise<'ok' | 'failed' | null> {
+export async function checkDelivery(dest: Address, from: Address, sinceSec: number, payload?: string): Promise<'ok' | 'failed' | null> {
+    // Match THIS message, not just "the newest one from this wallet": the body we asked the wallet
+    // to send must be the body that arrived (8-AI review, part 13). A quick retry or another
+    // message from the same wallet to the same contract can no longer answer for this one.
+    let want: Buffer | null = null;
+    try { want = (payload ? Cell.fromBase64(payload) : beginCell().endCell()).hash(); } catch { want = null; }
     try {
-        const txs = await client.getTransactions(dest, { limit: 15 });
+        const txs = await client.getTransactions(dest, { limit: 40 });
         for (const tx of txs) {
             if (tx.now < sinceSec - 5) continue;
             const im = tx.inMessage;
             if (!im || im.info.type !== 'internal' || !im.info.src.equals(from)) continue;
+            if (want && !im.body.hash().equals(want)) continue;
             const d: any = tx.description;
             const ok = d?.type === 'generic' && !d.aborted && d.computePhase?.type === 'vm' && d.computePhase.success;
             return ok ? 'ok' : 'failed';
@@ -530,15 +537,10 @@ export async function telemintTopUp(nft: Address): Promise<bigint> {
         // (get_nft_address_by_index), so a look-alike item can't collect the top-up (8-AI review, part 13).
         nameItem = isUsernameOrNumberCollection(info.collection) && await nftBelongsTo(nft, info);
     } else {
-        // Could not read the item's collection: fall back to its own Telegram name, so a
-        // username or number is still topped up (its deposit would bounce otherwise).
-        try {
-            const r = await client.runMethod(nft, 'get_telemint_token_name');
-            const label = telemintLabel(r.stack.readString());
-            nameItem = !!label && (label.startsWith('@') || label.startsWith('+'));
-        } catch {
-            return 0n;   // not a Telegram item
-        }
+        // Could not read the item's collection: no top-up. Any contract can answer Telegram's name
+        // getter, so it can't decide where GRAM goes; a real username or number just bounces back
+        // to the seller and can be listed again (8-AI review, part 13).
+        return 0n;
     }
     if (!nameItem) return 0n;
     return telemintTopUpFor(true, await client.getBalance(nft));
