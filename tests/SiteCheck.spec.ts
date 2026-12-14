@@ -9,9 +9,9 @@ const SITE = __dirname + '/../site/';
 const src = readFileSync(SITE + '_worker.js', 'utf8');
 const html = readFileSync(SITE + 'index.html', 'utf8');
 const mod: any = { exports: {} };
-new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY, CHECKS_CAP };')(mod);
+new Function('module', src.replace('export default', 'module.exports =') + '\nmodule.exports.__t = { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY, CHECKS_CAP, toncenterNext };')(mod);
 const worker = mod.exports;
-const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY, CHECKS_CAP } = worker.__t;
+const { parseQuery, domainIndex, lookup, SECURITY_HEADERS, TON_DNS_RAW, DNS_ONE_YEAR, countCheck, checksLine, lookupAllowed, lookupStop, bocAddress, LOOKUPS_PER_MINUTE, LOOKUPS_PER_DAY, CHECKS_CAP, toncenterNext } = worker.__t;
 
 const ITEM = '0:F1E336111A112CABA4666B33CB311DF529E3B1BCBDE9FE7715F2E171346729DE';
 const ITEM_F = 'EQDx4zYRGhEsq6RmazPLMR31KeOxvL3p_ncV8uFxNGcp3m59';
@@ -405,6 +405,16 @@ describe('/check after the eight-AI debate on parts 10-11 (14 Dec 2026)', () => 
         expect(text).toContain("We couldn't reach the blockchain service.");
         item = { ...dnsItem(), code_hash: 'other' };
         expect((await page('?d=' + ITEM_F)).text).toContain('It claims to be in the official TON DNS collection');
+    });
+
+    it('a full toncenter queue refuses at once without pushing the queue further back', async () => {
+        const saved = toncenterNext.at;
+        toncenterNext.at = Date.now() + 9000;            // more than 8 s of calls already waiting
+        const before = toncenterNext.at;
+        const r = await lookup(parseQuery('sexcontact'), env, fakeFetch);
+        expect(r).toMatchObject({ status: 'error', why: 'queue full' });
+        expect(toncenterNext.at).toBe(before);
+        toncenterNext.at = saved;
     });
 
     it('lookups at the same moment share one toncenter spacing in a worker copy', async () => {

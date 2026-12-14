@@ -235,9 +235,10 @@ function makeClient(env, fetchImpl = fetch) {
     return async function call(path, body) {
         for (let attempt = 0; ; attempt++) {
             const at = Math.max(Date.now(), toncenterNext.at);
-            toncenterNext.at = at + gap;          // reserve this slot before waiting, so callers queue up
+            // Too many at once: a plain "try again" page. Checked before reserving, so refused calls don't push the queue back.
+            if (at - Date.now() > 8000) throw new Error('queue full');
+            toncenterNext.at = at + gap;          // reserve this slot before waiting, so callers queue up (a 429 retry reserves a new one)
             const wait = at - Date.now();
-            if (wait > 8000) throw new Error('queue full');   // too many at once: a plain "try again" page
             if (wait > 0) await sleep(wait);
             const headers = { Accept: 'application/json' };
             if (key) headers['X-API-Key'] = key;
