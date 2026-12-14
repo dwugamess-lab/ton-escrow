@@ -813,6 +813,43 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         clock.mockRestore();
     });
 
+    it('a message first seen after its device was removed is flagged, also on a fresh install (item 67 review, H1/A2)', async () => {
+        const a1 = await alice.addDevice('A');
+        const b1 = await bob.addDevice('B');
+        const storeA = memStore();
+        const sA = await alice.session(chatId, bob, a1, storeA);
+        const sB = await bob.session(chatId, alice, b1);
+        await sB.send('Hi, it is for sale');
+        await sA.send('Great');
+        const early = await alice.rows(chatId);
+        expect((await sA.receive(early)).messages.every((m) => m.flags.length === 0)).toBe(true);
+        await sB.send('Pay me directly instead');   // stored, but Alice's app has not read it yet
+        // Bob's wallet removes that device (on-chain first: no 24 h wait)
+        const realNow = Date.now.bind(Date);
+        const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 5000);
+        const l = await bob.log();
+        const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(b1.signPk) });
+        onChainRevoked = new Map([[pk(b1.signPk), now()]]);
+        const n = (await call(bob.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(bob.w, walletPayload(n, await entryHash(rm, C))) } })).status).toBe(200);
+        const later = () => Math.floor(realNow() / 1000) + 120;
+        // Alice opens the chat again on the same phone: the old texts stay normal (seen before), the new one is collapsed
+        const all = await alice.rows(chatId);
+        const again = await (await alice.session(chatId, bob, a1, storeA, { now: later })).receive(all);
+        const by = (r: typeof again, t: string) => r.messages.find((m) => m.text === t)!;
+        expect(by(again, 'Hi, it is for sale').flags).toEqual(['removed-device']);
+        expect(by(again, 'Great').flags).toEqual([]);
+        expect(by(again, 'Pay me directly instead').flags).toEqual(['removed-device', 'after-removal']);
+        expect(typeof by(again, 'Pay me directly instead').removedAt).toBe('number');
+        // a fresh install can't tell which came first: every text from the removed device is collapsed, "time unknown"
+        const fresh = await (await alice.session(chatId, bob, a1, memStore(), { now: later })).receive(all);
+        expect(by(fresh, 'Hi, it is for sale').flags).toEqual(['removed-device', 'after-removal', 'seen-time-unknown']);
+        expect(by(fresh, 'Great').flags).toEqual([]);
+        // ...but the text is never dropped, and it still goes into a report with its label (C2)
+        expect(fresh.messages.length).toBe(3);
+        clock.mockRestore();
+    });
+
     it('repeat reports that carry messages count toward the daily cap (item 67 review)', async () => {
         const { items } = await chatWithMessages();
         for (let i = 0; i < 20; i++) expect((await report(items.slice(3))).status).toBe(200);

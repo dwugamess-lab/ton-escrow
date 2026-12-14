@@ -295,7 +295,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             for (const m of rows) done.current.add(rowKey(m));
             setOpened((old) => {
                 const n = new Map(old);
-                for (const m of r.messages) n.set(m.seq, { id: String(m.seq), seq: m.seq, mine: m.mine, text: m.text, at: m.at, hasLink: m.hasLink, hasAddress: m.hasAddress, locked: true, lockedFlags: m.flags });
+                for (const m of r.messages) n.set(m.seq, { id: String(m.seq), seq: m.seq, mine: m.mine, text: m.text, at: m.at, hasLink: m.hasLink, hasAddress: m.hasAddress, locked: true, lockedFlags: m.flags, lockedRemovedAt: m.removedAt });
                 for (const p of r.problems) n.set(p.seq, { id: String(p.seq), seq: p.seq, mine: false, text: '', at: 0, hasLink: false, locked: true, problem: problemText(p.reason) });
                 return n;
             });

@@ -17,7 +17,7 @@ import {
     timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent, ChatAccess, chatAccess,
     ChatPin, applyPin, pinCheck, pinFrom,
 } from '../chatCore';
-import { isLoginPayload, pinKey } from './lockedRules';
+import { afterRemovalLabel, isAfterRemoval, isLoginPayload, pinKey, usableForDeals } from './lockedRules';
 import { nftData } from '../chain';
 
 const OWNER_CHECK_MS = 30_000;
@@ -631,7 +631,9 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const listing = trades.find((t) => t.kind === 'listing' && t.open);
     // A proposal from a removed device or one that arrived out of order is never used to fill in escrow
     // (security review, 13 Dec 2026): it still shows in the chat, with its warning.
-    const offerNow = latestProposal(shown.filter((m) => !m.problem && !m.lockedFlags?.includes('removed-device') && !m.lockedFlags?.includes('out-of-order')));
+    const offerNow = latestProposal(shown.filter(usableForDeals));
+    // Messages from a removed device first seen after the removal: collapsed until tapped (H1/A2).
+    const [opened, setOpened] = useState<Set<number>>(() => new Set());
     // When the price on the Start escrow button changes (a new proposal arrived), the button waits 3 seconds,
     // so a last-second change can't catch a tap meant for the old price.
     const [escrowReady, setEscrowReady] = useState(true);
@@ -726,6 +728,23 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                     {!chat.messages.length && <div className="sysline">{role === 'buyer' ? 'Say hello, ask a question, or suggest a price. The seller sees this chat once you write.' : 'No messages yet.'}</div>}
                     {shown.map((m) => {
                         if (m.problem) return <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}><span className="btext small">{m.problem}</span><span className="btime">{m.at ? clock(m.at) : ''}</span></div>;
+                        if (isAfterRemoval(m.lockedFlags)) {
+                            const label = afterRemovalLabel(m.lockedRemovedAt, m.lockedFlags);
+                            if (!opened.has(m.seq)) return (
+                                <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}>
+                                    <span className="btext small">{label}</span>
+                                    <button className="link small" onClick={() => setOpened((o) => new Set(o).add(m.seq))}>Show the message</button>
+                                    <span className="btime">{clock(m.at)}</span>
+                                </div>
+                            );
+                            return (
+                                <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}>
+                                    <span className="linkwarn" role="note">{label} Start escrow does not use it.</span>
+                                    <span className="btext">{m.text}</span>
+                                    <span className="btime">{clock(m.at)}</span>
+                                </div>
+                            );
+                        }
                         const p = parseProposal(m.text);
                         if (p) return (
                             <div key={m.seq} className="stack tight">

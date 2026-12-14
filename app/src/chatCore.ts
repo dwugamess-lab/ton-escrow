@@ -21,6 +21,8 @@ export interface ChatMessage {
     /** Locked message that failed a check on this phone (never shown as text). */
     problem?: string;
     lockedFlags?: string[];
+    /** When the sending device was removed (seconds), for the "after removal" label (item 67 review, H1/A2). */
+    lockedRemovedAt?: number;
 }
 export interface LockedAck { mine: boolean; ack: string; sig: string; at: number }
 export interface ChatDetail extends ChatSummary {

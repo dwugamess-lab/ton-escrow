@@ -52,8 +52,14 @@ export type LockedMessage = {
     device: string;
     hasLink: boolean;
     hasAddress: boolean;
-    flags: ('replayed' | 'out-of-order' | 'removed-device')[];
+    flags: ('replayed' | 'out-of-order' | 'removed-device' | 'after-removal' | 'seen-time-unknown')[];
+    /** When its device was removed (seconds), for the 'after-removal' label. */
+    removedAt?: number;
 };
+
+/** How many first-seen times one chat keeps (oldest dropped first). */
+export const SEEN_CAP = 5000;
+type SeenBook = { created: number; m: Record<string, number> };
 
 export type ReceiveResult = {
     messages: LockedMessage[];
@@ -99,6 +105,32 @@ export class LockedChat {
     private counterKey() { return `ctr:${this.o.chatId}:${b64url(this.o.device.signer.signPk)}`; }
     private outboxKey() { return `outbox:${this.o.chatId}`; }
     private sendingKey() { return `outbox-sending:${this.o.chatId}`; }
+    private seenKey() { return `seen:${this.o.chatId}`; }
+    private seen: SeenBook | null = null;
+    private seenDirty = false;
+    /** This app's own record of when it first saw each message (item 67 review, H1/A2). Never from the server. */
+    private async seenBook(): Promise<SeenBook> {
+        if (this.seen) return this.seen;
+        let book: SeenBook | null = null;
+        try {
+            const raw = await this.o.store.get(this.seenKey());
+            const v = raw ? JSON.parse(raw) : null;
+            if (v && typeof v.created === 'number' && v.m && typeof v.m === 'object') book = v;
+        } catch { /* broken record: start again, everything counts as "time unknown" */ }
+        if (!book) { book = { created: this.now(), m: {} }; this.seenDirty = true; }
+        this.seen = book;
+        return book;
+    }
+    private async saveSeen() {
+        if (!this.seen || !this.seenDirty) return;
+        const keys = Object.keys(this.seen.m);
+        if (keys.length > SEEN_CAP) {
+            keys.sort((a, b) => this.seen!.m[a] - this.seen!.m[b]);
+            for (const k of keys.slice(0, keys.length - SEEN_CAP)) delete this.seen.m[k];
+        }
+        await this.o.store.set(this.seenKey(), JSON.stringify(this.seen));
+        this.seenDirty = false;
+    }
     /** Waiting texts that may already have gone out (the app closed while sending one): shown, never resent silently (N4). */
     uncertain: string[] = [];
 
@@ -265,6 +297,7 @@ export class LockedChat {
         if (!this.peerState && rows.some((r) => !r.mine)) await this.checkPeer();
         const out: ReceiveResult = { messages: [], problems: [], missing: [] };
         let refreshed = false, keysReloaded = false;
+        const seen = await this.seenBook();
         for (const row of rows) {
             let opened: OpenedMessage | null = null;
             let reason = 'could not be opened';
@@ -311,8 +344,23 @@ export class LockedChat {
             // that was removed later: Twinseal labels those, so a scammer can't pull his words out of a report by
             // removing his device (item 67 review, C2; replaces the N3 rule).
             this.reportable.add(hash);
-            out.messages.push({ seq: row.seq, mine: fromMe, text: opened.text, at: row.at, hash, device, ...messageFlags(opened.text), flags });
+            // First seen by THIS app (H1/A2): a message from a removed device that this app first saw after the
+            // removal is collapsed and labelled, never shown as normal text and never used for deal actions.
+            let first = seen.m[hash];
+            if (first === undefined) { first = this.now(); seen.m[hash] = first; this.seenDirty = true; }
+            let removedAt: number | undefined;
+            if (ds.removed && ds.removedAt !== undefined) {
+                removedAt = ds.removedAt;
+                if (first > ds.removedAt) {
+                    flags.push('after-removal');
+                    // This app's record started after the removal and the message was in its first load: it can't
+                    // tell whether the message came before the removal (fresh install).
+                    if (seen.created > ds.removedAt && first <= seen.created + 60) flags.push('seen-time-unknown');
+                }
+            }
+            out.messages.push({ seq: row.seq, mine: fromMe, text: opened.text, at: row.at, hash, device, ...messageFlags(opened.text), flags, ...(removedAt !== undefined ? { removedAt } : {}) });
         }
+        await this.saveSeen();
         out.missing = this.missingNow();
         return out;
     }

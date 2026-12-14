@@ -1,6 +1,6 @@
 // Item 67 review, parts 10-11 (all 8 AIs agreed the fix list in rounds 1-3).
 import { buildReport, ChatError } from '../app/src/chatCore';
-import { clampReadyAt, hadLog, isTamperStop, keyTag, LOG_GONE_TEXT, MAX_PENDING_WAIT_S, pendingIsDevice, rememberLog, stopText, uniqueDevices, pinKey, isLoginPayload } from '../app/src/ui/lockedRules';
+import { clampReadyAt, hadLog, isTamperStop, keyTag, LOG_GONE_TEXT, MAX_PENDING_WAIT_S, pendingIsDevice, rememberLog, stopText, uniqueDevices, pinKey, isLoginPayload, afterRemovalLabel, isAfterRemoval, usableForDeals } from '../app/src/ui/lockedRules';
 
 describe('report stretch with gaps (D3)', () => {
     const rows = [1, 2, 3, 4, 5].map((seq) => ({ seq }));
@@ -138,5 +138,21 @@ describe('one padded form per text (item 67 M1)', () => {
         expect(() => unpadText(big)).toThrow(/bad padding/);
         const bom = '﻿pay me here';
         expect(unpadText(padText(bom))).toBe(bom);
+    });
+});
+
+describe('messages first seen after their device was removed (item 67 review, H1/A2)', () => {
+    it('are collapsed with a dated label, and never used for Start escrow', () => {
+        const t = Date.UTC(2026, 11, 14) / 1000;
+        expect(isAfterRemoval(['removed-device', 'after-removal'])).toBe(true);
+        expect(isAfterRemoval(['removed-device'])).toBe(false);
+        expect(afterRemovalLabel(t, ['after-removal'])).toBe("From a device removed on 14 Dec 2026. Not verified, don't act on it.");
+        expect(afterRemovalLabel(t, ['after-removal', 'seen-time-unknown'])).toMatch(/removal time unknown on this device/);
+        expect(afterRemovalLabel(undefined, ['after-removal'])).toMatch(/removal time unknown/);
+        expect(usableForDeals({ lockedFlags: ['after-removal'] })).toBe(false);
+        expect(usableForDeals({ lockedFlags: ['removed-device'] })).toBe(false);
+        expect(usableForDeals({ lockedFlags: ['out-of-order'] })).toBe(false);
+        expect(usableForDeals({ problem: 'x' })).toBe(false);
+        expect(usableForDeals({ lockedFlags: [] })).toBe(true);
     });
 });

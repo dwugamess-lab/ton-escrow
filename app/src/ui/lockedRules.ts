@@ -79,3 +79,20 @@ export const pinKey = (wallet: string | null | undefined, chatId: string): strin
  * approvals are 96 hex characters (nonce + step hash), so the two can never be swapped (item 67 review, H5).
  */
 export const isLoginPayload = (p: unknown): p is string => typeof p === 'string' && /^[0-9a-f]{48}$/.test(p);
+
+/**
+ * A locked message this app first saw AFTER its device was removed (item 67 review, H1/A2): hidden behind a tap,
+ * never deleted, never used for offers, prices or Start escrow. The date is the removal time; on a fresh install
+ * this app can't tell whether the message came before the removal, so it says so.
+ */
+export const isAfterRemoval = (flags: string[] | undefined): boolean => !!flags?.includes('after-removal');
+export function afterRemovalLabel(removedAt: number | undefined, flags: string[] | undefined): string {
+    const unknown = !!flags?.includes('seen-time-unknown') || !removedAt;
+    const when = removedAt ? new Date(removedAt * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    return unknown
+        ? `From a device that was removed${when ? ` on ${when}` : ''} (removal time unknown on this device). Not verified, don't act on it.`
+        : `From a device removed on ${when}. Not verified, don't act on it.`;
+}
+/** Messages Start escrow may use: no problem rows, nothing from a removed device, nothing out of order. */
+export const usableForDeals = (m: { problem?: string; lockedFlags?: string[] }): boolean =>
+    !m.problem && !m.lockedFlags?.includes('removed-device') && !m.lockedFlags?.includes('after-removal') && !m.lockedFlags?.includes('out-of-order');
