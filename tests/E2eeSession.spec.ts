@@ -323,7 +323,7 @@ describe('locked messages: two people, two devices each (item 60)', () => {
         await sA.send('one');
         await bob.addDevice('B new laptop');
         await sA.send('two');
-        expect(sA.notices.map((n) => noticeText(n, 'The seller'))).toContain('The seller added a new phone ("B new laptop"). Their security key changed.');
+        expect(sA.notices.map((n) => noticeText(n, 'The seller'))).toContain('The seller added a new phone. Their security key changed.');
         expect(sA.notices.some((n) => n.kind === 'account-key-changed')).toBe(true);
         void b1;
     });

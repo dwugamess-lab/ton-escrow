@@ -198,7 +198,9 @@ export function parseEntry(text: string): KeyEntry {
             onlyKeys(d, ['signPk', 'boxPk', 'kind', 'name'], 'device');
             if (!KEY32(d.signPk) || !KEY32(d.boxPk)) throw bad('bad device keys');
             if (d.kind !== 'phone' && d.kind !== 'desktop') throw bad('bad device kind');
-            if (typeof d.name !== 'string' || d.name.length < 1 || d.name.length > 40 || /[\u0000-\u001f\u007f]/.test(d.name)) throw bad('bad device name');
+            // A plain name (at most 40 characters) or one sealed to the account key (item 67 review, M20).
+            const sealedOk = typeof d.name === 'string' && /^s1:[A-Za-z0-9_-]{66,280}$/.test(d.name);
+            if (!sealedOk && (typeof d.name !== 'string' || d.name.length < 1 || d.name.length > 40 || /[\u0000-\u001f\u007f]/.test(d.name))) throw bad('bad device name');
             if (!Number.isSafeInteger(o.expires)) throw bad('bad expiry');
             break;
         }

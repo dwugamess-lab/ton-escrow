@@ -18,6 +18,7 @@ import {
 import { MAINNET_PROVIDERS, PeerEnv, Pin, TESTNET_PROVIDERS, checkPeerLog } from './peer';
 import { DeviceStore, LockedChat, Transport, accountKeysFor } from './session';
 import { JoinRow, JoinTicket, answerJoin, joinCode, joinRows, startJoin } from './pairing';
+import { isSealedName, kindName, logDeviceName, ownDeviceName } from './devname';
 import { Address } from '@ton/core';
 
 export const C = webCryptoFns();
@@ -106,13 +107,15 @@ export async function addThisDevice(api: ChatClient, me: string, device: DeviceH
     const now = Math.floor(Date.now() / 1000);
     const myPk = b64url(device.signer.signPk);
     // Already in the log but its 7-day certificate ran out: the wallet renews it (item 61).
-    const known = r.entries.length ? (await myCheckedLog(api, me, device)).state.devices.get(myPk) : undefined;
+    const checked = r.entries.length ? (await myCheckedLog(api, me, device)).state : undefined;
+    const known = checked?.devices.get(myPk);
     if (known?.removed) throw new Error('This device was removed. Set it up as a new device.');
     const entry = known
         ? canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'renew', time: now, target: myPk, expires: now + CERT_SECONDS })
         : canonical({
             v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'add', time: now,
-            device: { signPk: myPk, boxPk: b64url(device.boxPk), kind: device.kind, name: name.slice(0, 40) },
+            // The real name is sealed to my own account key: the people I chat with see "Phone" (item 67 review, M20).
+            device: { signPk: myPk, boxPk: b64url(device.boxPk), kind: device.kind, name: await logDeviceName(name, device.kind, checked?.account?.pk) },
             expires: now + CERT_SECONDS,
         });
     const { nonce } = await api.keyNonce();
@@ -334,9 +337,10 @@ export async function askToJoin(api: ChatClient, device: DeviceHandle, name: str
 export async function approveJoin(api: ChatClient, me: string, device: DeviceHandle, join: JoinRow): Promise<void> {
     // Only after both halves are in and the code was shown on both screens (item 67 review, H3).
     if (join.state !== 'ready' || !join.code) throw new Error('Tap "Show code" first and compare the code on both screens.');
-    const card = join.card;
+    const card = { ...join.card, name: '' };
     const { state } = await myCheckedLog(api, me, device);
     const now = Math.floor(Date.now() / 1000);
+    card.name = await logDeviceName(join.card.name, join.card.kind, state.account?.pk);
     const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'add', time: now, device: card, expires: now + CERT_SECONDS });
     const sig = await device.signer.signRaw(entrySigMessage(entry));
     await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
@@ -439,7 +443,8 @@ export async function activeDeviceList(api: ChatClient, me: string): Promise<{ s
     const r = await api.keyLog(me);
     if (!r.entries.length) return [];
     const res = await checkPeerLog(peerEnv(), NETWORK, me, r.entries as StoredEntry[], null, Math.floor(Date.now() / 1000));
-    return activeDevices(res.state, Math.floor(Date.now() / 1000)).map((d) => ({ signPk: d.card.signPk, name: d.card.name, kind: d.card.kind, addedAt: d.addedAt }));
+    // No device here, so no account key: sealed names show as "Phone" / "Computer" (item 67 review, M20).
+    return activeDevices(res.state, Math.floor(Date.now() / 1000)).map((d) => ({ signPk: d.card.signPk, name: isSealedName(d.card.name) ? kindName(d.card.kind) : d.card.name, kind: d.card.kind, addedAt: d.addedAt }));
 }
 
 /** A ready locked-chat session for one chat on this device. */
@@ -474,12 +479,14 @@ export type DeviceRow = { signPk: string; name: string; kind: 'phone' | 'desktop
 export async function devicesOverview(api: ChatClient, me: string, device: DeviceHandle): Promise<{
     devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash: string; name: string; readyAt: number } | null; canRemove: boolean;
 }> {
-    const { state } = await myCheckedLog(api, me, device);
+    const { state, entries } = await myCheckedLog(api, me, device);
     const now = Math.floor(Date.now() / 1000);
     const mine = b64url(device.signer.signPk);
-    const devices = activeDevices(state, now).map((d) => ({
-        signPk: d.card.signPk, name: d.card.name, kind: d.card.kind, addedAt: d.addedAt, expires: d.expires, thisDevice: d.card.signPk === mine, byWallet: d.byWallet,
-    })).sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || a.addedAt - b.addedAt);
+    // Names are sealed to my account key (item 67 review, M20): open them with every generation I hold.
+    const keys = await accountKeysFor(entries, device).catch(() => []);
+    const devices = (await Promise.all(activeDevices(state, now).map(async (d) => ({
+        signPk: d.card.signPk, name: await ownDeviceName(d.card, keys), kind: d.card.kind, addedAt: d.addedAt, expires: d.expires, thisDevice: d.card.signPk === mine, byWallet: d.byWallet,
+    })))).sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || a.addedAt - b.addedAt);
     const known = new Set(state.devices.keys());
     const reqs = (await api.keyRequests()).requests.filter((r) => !known.has(r.card.signPk));
     const joins = await joinRows(reqs, mine);
@@ -488,7 +495,8 @@ export async function devicesOverview(api: ChatClient, me: string, device: Devic
     if (log.pending && typeof log.pending.entry === 'string') {
         try {
             const e = JSON.parse(log.pending.entry);
-            waiting = { hash: String(log.pending.hash), name: String(e.device?.name ?? state.devices.get(e.target)?.card.name ?? 'Device'), readyAt: Number(log.pending.readyAt) };
+            const card = e.device ?? state.devices.get(e.target)?.card;
+            waiting = { hash: String(log.pending.hash), name: card ? await ownDeviceName({ name: String(card.name ?? ''), kind: card.kind === 'desktop' ? 'desktop' : 'phone' }, keys) : 'Device', readyAt: Number(log.pending.readyAt) };
         } catch { waiting = null; }
     }
     return { devices, joins, waiting, canRemove: !!REVOKE_ADDRESS };

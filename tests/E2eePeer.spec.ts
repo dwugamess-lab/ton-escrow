@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { Address, beginCell, storeStateInit } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
-import { e2eeReady, deriveDeviceKeys, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
+import { e2eeReady, deriveDeviceKeys, newAccountKey, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
+import { isSealedName, logDeviceName, ownDeviceName } from '../app/src/e2ee/devname';
 import { PENDING_KEPT, walletProofTimeOk } from '../app/src/e2ee/peer';
 import { WALLET_ADD_WAIT } from '../app/src/e2ee/keylog';
 import {
@@ -195,14 +196,40 @@ describe('pinning: rollback and fork (item 59)', () => {
         return { w, e, d1, b, first };
     }
 
+    it('device names are sealed to the owner: their own devices read "Kave\'s iPhone", the other person sees "Phone" (item 67 review, M20)', async () => {
+        const { w, e, d1, b, first } = await setup();
+        const s = await e2eeReady();
+        const old = newAccountKey(), cur = newAccountKey();
+        const name = await logDeviceName("Kave's iPhone 📱", 'phone', pk(old.pk));
+        expect(isSealedName(name)).toBe(true);
+        expect(name).not.toContain('Kave');
+        await b.add(dev(), d1, T0 + 60, { name });
+        const st = await checkPeerLog(e, 'mainnet', w.raw, b.entries, first.pin, T0 + 60);   // the log accepts it
+        expect(st.notices[0]).toMatchObject({ kind: 'device-added', name: 'Phone' });
+        expect(noticeText(st.notices[0])).not.toContain('Kave');
+        // own devices open it with any account key generation they hold (older ones come from the key history)
+        expect(await ownDeviceName({ name, kind: 'phone' }, [cur, old])).toBe("Kave's iPhone 📱");
+        expect(await ownDeviceName({ name, kind: 'phone' }, [cur])).toBe('Phone');            // can't open: the kind word
+        expect(await ownDeviceName({ name: 's1:junk', kind: 'desktop' }, [cur])).toBe('Computer');
+        expect(await ownDeviceName({ name: 'Old plain name', kind: 'phone' }, [])).toBe('Old plain name');
+        // a first device (no account key yet) is written as the plain kind word
+        expect(await logDeviceName('My PC', 'desktop', null)).toBe('Computer');
+        // a long name in another script still fits the log's limit
+        expect(isSealedName(await logDeviceName('電話'.repeat(30), 'phone', pk(cur.pk)))).toBe(true);
+        const long = await logDeviceName('電話'.repeat(30), 'phone', pk(cur.pk));
+        await b.add(dev(), d1, T0 + 120, { name: long });
+        await expect(checkPeerLog(e, 'mainnet', w.raw, b.entries, null, T0 + 120)).resolves.toBeTruthy();
+        void s;
+    });
+
     it('pins the newest head; a log that goes back is refused', async () => {
         const { w, e, d1, b, first } = await setup();
         const d2 = dev();
         await b.add(d2, d1, T0 + 60, { name: 'Laptop' });
         const second = await checkPeerLog(e, 'mainnet', w.raw, b.entries, first.pin, T0 + 60);
         expect(second.pin.seq).toBe(2);
-        expect(second.notices).toEqual([{ kind: 'device-added', device: pk(d2.signPk), name: 'Laptop', deviceKind: 'phone' }]);
-        expect(noticeText(second.notices[0])).toBe('This person added a new phone ("Laptop"). Their security key changed.');
+        expect(second.notices).toEqual([{ kind: 'device-added', device: pk(d2.signPk), name: 'Phone', deviceKind: 'phone' }]);
+        expect(noticeText(second.notices[0])).toBe('This person added a new phone. Their security key changed.');
         const err = await checkPeerLog(e, 'mainnet', w.raw, b.entries.slice(0, 1), second.pin, T0 + 120).catch((x) => x);
         expect(err).toBeInstanceOf(PeerCheckError);
         expect(err.code).toBe('rollback');

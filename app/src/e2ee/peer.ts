@@ -14,6 +14,7 @@
 //  - Changes in the other person's devices or account key produce "security key changed" notices,
 //    and both people can compare an optional safety number.
 
+import { publicDeviceName } from './devname';
 import { Address, Cell, contractAddress, loadStateInit } from '@ton/core';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import {
@@ -282,7 +283,8 @@ export async function checkPeerLog(
         const after = new Set(pin.devices);
         for (const d of pin.devices) if (!before.has(d)) {
             const card = state.devices.get(d)!.card;
-            notices.push({ kind: 'device-added', device: d, name: card.name, deviceKind: card.kind });
+            // Never the real device name (item 67 review, M20): "Phone" or "Computer".
+            notices.push({ kind: 'device-added', device: d, name: publicDeviceName(card), deviceKind: card.kind });
         }
         for (const d of pinned.devices) if (!after.has(d) && state.devices.get(d)?.removed) notices.push({ kind: 'device-removed', device: d });
         if (pin.accountGen !== pinned.accountGen || pin.accountPk !== pinned.accountPk) notices.push({ kind: 'account-key-changed', gen: pin.accountGen });
@@ -292,7 +294,7 @@ export async function checkPeerLog(
 
 export function noticeText(n: Notice, who = 'This person'): string {
     switch (n.kind) {
-        case 'device-added': return `${who} added a new ${n.deviceKind === 'desktop' ? 'computer' : 'phone'} ("${n.name}"). Their security key changed.`;
+        case 'device-added': return `${who} added a new ${n.deviceKind === 'desktop' ? 'computer' : 'phone'}. Their security key changed.`;
         case 'device-removed': return `${who} removed a device. Their security key changed.`;
         case 'account-key-changed': return `${who}'s chat key was renewed.`;
         case 'wallet-override': return `${who} reset their devices with their wallet. Their security key changed.`;

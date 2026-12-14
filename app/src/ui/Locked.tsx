@@ -35,7 +35,7 @@ export function problemText(reason: string): string {
 export function noticeLine(n: Notice, role: 'buyer' | 'seller' | undefined): string {
     const who = role === 'buyer' ? 'The seller' : role === 'seller' ? 'The buyer' : 'The other person';
     switch (n.kind) {
-        case 'device-added': return `${who} added a new ${n.deviceKind === 'desktop' ? 'computer' : 'phone'} ("${n.name}"). Their security key changed.`;
+        case 'device-added': return `${who} added a new ${n.deviceKind === 'desktop' ? 'computer' : 'phone'}. Their security key changed.`;
         case 'device-removed': return `${who} removed a device. Their security key changed.`;
         case 'account-key-changed': return `${who}'s chat key was renewed.`;
         case 'wallet-override': return `${who} reset their devices with their wallet. Their security key changed.`;
@@ -149,7 +149,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         setWaiting(await opened.waiting());
         if (log.pending && !thisPending) {
             let name = 'A device';
-            try { const e = JSON.parse(String(log.pending.entry)); if (typeof e?.device?.name === 'string') name = `"${e.device.name}"`; } catch { /* keep the plain name */ }
+            try { const e = JSON.parse(String(log.pending.entry)); if (typeof e?.device?.name === 'string') name = e.device.name.startsWith('s1:') ? `A new ${e.device.kind === 'desktop' ? 'computer' : 'phone'}` : `"${e.device.name}"`; } catch { /* keep the plain name */ }
             setOtherWaiting({ name, readyAt: clampReadyAt(Number(log.pending.readyAt)) });
         } else setOtherWaiting(null);
         setState({ phase: 'ready' });
