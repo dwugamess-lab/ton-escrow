@@ -10,7 +10,9 @@ import { keyTag, uniqueDevices } from './lockedRules';
 export { keyTag, uniqueDevices };
 
 export type Overview = { devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash: string; name: string; readyAt: number } | null; canRemove: boolean };
-export type Backup = { on: boolean | null; available?: boolean; code?: string };
+/** code/groups/step: a new code being made (not saved until the person types two groups back, item 67 review C3).
+ *  exposed: a removed device may know the current code; the old backup stays until a new one is saved. */
+export type Backup = { on: boolean | null; available?: boolean; exposed?: boolean; code?: string; groups?: [number, number]; step?: 'show' | 'confirm' };
 export type Confirm = { kind: 'approve'; join: JoinRow } | { kind: 'remove'; device: DeviceRow }
     | { kind: 'stop'; hash: string; name: string } | { kind: 'backupOff' } | null;
 
@@ -37,7 +39,8 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         const c = await import('../e2ee/client');
         setO(await c.devicesOverview(api(), v.me, device));
         const on = await c.backupIsOn(device);
-        setBackup((b) => ({ ...b, on, available: !!c.cloudStore() }));
+        const exposed = await c.backupExposed().catch(() => false);
+        setBackup((b) => ({ ...b, on, exposed, available: !!c.cloudStore() }));
     }, [v.me]);
 
     useEffect(() => {
@@ -73,7 +76,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
             if (e instanceof Error && /closed|reject|cancel|noproof/i.test(e.message)) throw e;
             throw new Error(`Removing "${d.name}" didn't finish. If your wallet showed a transaction, it was probably sent. Try again from this device within a day: it finishes the removal without asking you to pay again.`);
         }
-        if (r.backupReset) setNote(`Your old backup code was turned off, because "${d.name}" might have it. Turn the backup on again below to get a new code.`);
+        if (r.backupReset) setNote(`"${d.name}" might know your backup code. Make a new code below. Your old backup stays until the new one is saved.`);
     });
     const stopWaiting = (hash: string) => run(async () => {
         const c = await import('../e2ee/client');
@@ -82,8 +85,13 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
 
     const backupOn = () => run(async () => {
         const c = await import('../e2ee/client');
-        const r = await c.turnOnBackup(api(), v.me, v.device()!);
-        setBackup({ on: true, available: true, code: r.code });
+        const d = await c.makeBackupDraft();
+        setBackup((b) => ({ ...b, code: d.code, groups: d.groups, step: 'show' }));
+    });
+    const backupSave = (typed: [string, string]) => run(async () => {
+        const c = await import('../e2ee/client');
+        await c.saveBackupDraft(api(), v.me, v.device()!, { code: backup.code!, groups: backup.groups! }, typed);
+        setBackup({ on: true, available: true, exposed: false });
     });
     const backupOff = () => run(async () => {
         const c = await import('../e2ee/client');
@@ -92,15 +100,20 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     });
     return <DevicesView o={o} error={error} note={note} busy={busy} confirm={confirm} setConfirm={setConfirm} hidden={hidden}
         onDecline={(k) => setHidden((h) => new Set(h).add(k))} declined={hidden.size > 0} onApprove={approve} onRemove={remove} onStop={stopWaiting} onClose={onClose}
-        backup={backup} onBackupOn={backupOn} onBackupOff={backupOff} onCodeSaved={() => setBackup((b) => ({ ...b, code: undefined }))} />;
+        backup={backup} onBackupOn={backupOn} onBackupOff={backupOff} onCodeSaved={() => setBackup((b) => ({ ...b, step: 'confirm' }))}
+        onBackupSave={backupSave} onShowCode={() => setBackup((b) => ({ ...b, step: 'show' }))} onBackupDrop={() => { setError(''); setBackup((b) => ({ ...b, code: undefined, groups: undefined, step: undefined })); }} />;
 }
 
 /** The sheet itself, without loading (also used by the screenshot check). */
-export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onRemove, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved }: {
+export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onRemove, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved, onBackupSave, onShowCode, onBackupDrop }: {
     o: Overview | null; error: string; note?: string; busy: boolean; confirm: Confirm; setConfirm: (c: Confirm) => void; hidden: Set<string>; declined?: boolean;
     onDecline: (signPk: string) => void; onApprove: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onStop: (hash: string) => void; onClose: () => void;
     backup: Backup; onBackupOn: () => void; onBackupOff: () => void; onCodeSaved: () => void;
+    onBackupSave?: (typed: [string, string]) => void; onShowCode?: () => void; onBackupDrop?: () => void;
 }) {
+    if (backup.code && backup.step === 'confirm' && backup.groups) {
+        return <BackupConfirm groups={backup.groups} busy={busy} error={error} onSave={(t) => onBackupSave?.(t)} onBack={() => onShowCode?.()} onDrop={() => onBackupDrop?.()} />;
+    }
     if (backup.code) {
         return (
             <div className="modal" role="dialog" aria-modal="true" aria-label="Your backup code">
@@ -110,7 +123,9 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                     <div className="backupcode" aria-label={'Backup code ' + backup.code.split('').join(' ')}>{backup.code}</div>
                     <div className="lockcard warncard small" role="note"><b>{BACKUP_WARNING}</b></div>
                     <div className="small">Write it down on paper and keep it safe. It is shown only now. With it, your wallet and a new device, you can read older locked messages if you lose all your devices. Anyone who has it AND your Telegram account AND your wallet could do the same.</div>
-                    <div className="row"><button className="btn" onClick={onCodeSaved}>I wrote it down</button></div>
+                    <div className="small muted2">Nothing is saved yet: next you type two groups of it back.</div>
+                    <div className="row"><button className="btn" onClick={onCodeSaved}>I wrote it down</button>
+                        <button className="ghost" onClick={() => onBackupDrop?.()}>Cancel</button></div>
                 </div>
             </div>
         );
@@ -160,7 +175,14 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                 )}
                 {devs.repeated > 0 && <div className="warnc small" role="alert">The server listed the same device more than once. Each device is shown once here. If this keeps happening, don't trust new devices in this list.</div>}
                 {o && !o.canRemove && o.devices.length > 1 && <div className="small muted2">Removing devices isn't switched on yet.</div>}
-                {o && backup.on !== null && backup.available && (
+                {o && backup.exposed && (
+                    <div className="lockcard warncard small" role="alert">
+                        <b>Make a new backup code</b>
+                        <div>A device that was removed might know your backup code. Your old backup stays until you save a new one.</div>
+                        <div><button className="btn" disabled={busy} onClick={onBackupOn}>Make a new backup code</button></div>
+                    </div>
+                )}
+                {o && backup.on !== null && backup.available && !backup.exposed && (
                     <div className="lockcard small">
                         <b>Backup code {backup.on ? 'is on' : '(optional, off)'}</b>
                         <div>{backup.on
@@ -208,6 +230,29 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                 {error && <div className="warnc small" role="alert">{error}</div>}
                 {note && !error && <div className="small" role="status">{note}</div>}
                 <div className="row"><button className="ghost" onClick={onClose}>Close</button></div>
+            </div>
+        </div>
+    );
+}
+
+/** Type two groups of the new code back before it is saved (item 67 review, C3): catches a code written down wrong. */
+export function BackupConfirm({ groups, busy, error, onSave, onBack, onDrop }: {
+    groups: [number, number]; busy: boolean; error: string; onSave: (typed: [string, string]) => void; onBack: () => void; onDrop: () => void;
+}) {
+    const [a, setA] = useState('');
+    const [b, setB] = useState('');
+    return (
+        <div className="modal" role="dialog" aria-modal="true" aria-label="Check your backup code">
+            <div className="sheet">
+                <div className="grab" />
+                <h2 className="h2">Check what you wrote down</h2>
+                <div className="small">Type group {groups[0]} and group {groups[1]} of your code (each group is 4 characters).</div>
+                <label className="small">Group {groups[0]}<input value={a} maxLength={6} autoCapitalize="characters" autoComplete="off" spellCheck={false} onChange={(e) => setA(e.target.value)} /></label>
+                <label className="small">Group {groups[1]}<input value={b} maxLength={6} autoCapitalize="characters" autoComplete="off" spellCheck={false} onChange={(e) => setB(e.target.value)} /></label>
+                {error && <div className="warnc small" role="alert">{error}</div>}
+                <div className="row"><button className="btn" disabled={busy || a.trim().length < 4 || b.trim().length < 4} onClick={() => onSave([a, b])}>{busy ? 'Saving (a few seconds)…' : 'Save the backup'}</button>
+                    <button className="ghost" disabled={busy} onClick={() => { setA(''); setB(''); onBack(); }}>Show the code again</button></div>
+                <div className="row"><button className="ghost" disabled={busy} onClick={onDrop}>Cancel (nothing is saved)</button></div>
             </div>
         </div>
     );

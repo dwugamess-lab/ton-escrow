@@ -312,3 +312,12 @@ CREATE TABLE IF NOT EXISTS legacy_sections (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (chat_id, wallet)
 );
+
+-- Item 67 review (C3/E3): the newest backup generation per Telegram account. Telegram's cloud storage has no
+-- compare-and-set, so a device claims generation g+1 here before it writes a new backup; a stale or competing
+-- device is refused and told a newer code is current. Holds a number only, never a key or a code.
+CREATE TABLE IF NOT EXISTS backup_gens (
+  tg_id      INTEGER PRIMARY KEY,
+  gen        INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);

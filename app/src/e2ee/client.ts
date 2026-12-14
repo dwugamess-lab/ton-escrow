@@ -4,7 +4,7 @@
 import { APP_DOMAIN, CHAIN_ID, E2EE_REVOKE, E2EE_ROOT, NETWORK } from '../config';
 import { rootChecker } from './rootcheck';
 import { LegacyItem, openLegacy } from './legacy';
-import { BackupKey, backupParams, deriveBackupKey, makeCode, newSalt, openBackup, sealBackup } from './backup';
+import { BackupKey, backupGenOf, backupParams, confirmGroups, deriveBackupKey, groupsMatch, makeCode, newSalt, openBackup, openBackupFull, sealBackup } from './backup';
 import { REVOKE_GRAM, paidMemory, revokePayloadBoc } from './revoke';
 import { chainFetch } from '../throttle';
 import type { ChatClient } from '../chatCore';
@@ -197,22 +197,59 @@ async function keysWithGen(api: ChatClient, me: string, device: DeviceHandle): P
     return (await accountKeysFor(entries, device)).map((k) => ({ gen: pkToGen.get(b64url(k.pk)) ?? 0, pk: b64url(k.pk), sk: b64url(k.sk) })).filter((k) => k.gen > 0);
 }
 
+const BACKUP_NEXT = `e2ee_backup_next_${NETWORK}`;
+/** Set (on Telegram's cloud, so every device of this Telegram account sees it) when a removed device may know
+ *  the backup code: the old backup stays until a new one is saved (item 67 review, C3). */
+const BACKUP_EXPOSED = `e2ee_backup_exposed_${NETWORK}`;
+
 export async function backupIsOn(device: DeviceHandle): Promise<boolean> {
     return !!(await vaultStore(device).get('backup'));
 }
 
-/** Turn the backup on: returns the code, to show ONCE. */
-export async function turnOnBackup(api: ChatClient, me: string, device: DeviceHandle): Promise<{ code: string; kept: number }> {
+/** Is there a backup on this Telegram account whose code a removed device may know? */
+export async function backupExposed(): Promise<boolean> {
+    const cloud = cloudStore();
+    return !!cloud && (await cloud.get(BACKUP_EXPOSED)) === '1' && !!(await cloud.get(BACKUP_KEY));
+}
+
+/** A new backup code that is NOT saved yet: shown once, then the person types two of its groups back. */
+export type BackupDraft = { code: string; groups: [number, number] };
+export async function makeBackupDraft(): Promise<BackupDraft> {
+    const s = await e2eeReady();
+    return { code: await makeCode(), groups: confirmGroups(s.randombytes_buf(2)) };
+}
+
+/**
+ * Save a backup draft (item 67 review, C3/E3): the person typed two groups of the code back; this device claims the
+ * next backup number on Twinseal (refused if another device made a newer one), locks the keys, writes them to a
+ * spare slot, reads them back and opens them with the code, and only then replaces the old backup.
+ * If anything fails before the swap, the old backup is untouched.
+ */
+export async function saveBackupDraft(api: ChatClient, me: string, device: DeviceHandle, draft: BackupDraft, typed: [string, string]): Promise<{ kept: number }> {
     const cloud = cloudStore();
     if (!cloud) throw new Error('Backup codes need the Telegram app (Telegram keeps the locked backup).');
-    const code = await makeCode();
+    if (!groupsMatch(draft.code, draft.groups, typed)) throw new Error(`Groups ${draft.groups[0]} and ${draft.groups[1]} don't match the code. Check what you wrote down.`);
+    const keys = await keysWithGen(api, me, device);
+    const current = Math.max((await api.backupGen()).gen, backupGenOf(await cloud.get(BACKUP_KEY)));
+    const gen = current + 1;
+    try { await api.claimBackupGen(gen); } catch (e: any) {
+        if (e?.code === 'backup-newer' || e?.status === 409) throw new Error('A newer backup code was made on another device. That code is the current one; this one was not saved.');
+        throw e;
+    }
     const salt = await newSalt();
-    const lockKey = await deriveBackupKey(code, salt);
-    const { blob, kept } = await sealBackup(lockKey, salt, await keysWithGen(api, me, device));
+    const lockKey = await deriveBackupKey(draft.code, salt);
+    const { blob, kept } = await sealBackup(lockKey, salt, keys, undefined, undefined, gen);
+    await cloud.set(BACKUP_NEXT, blob);
+    const back = await cloud.get(BACKUP_NEXT);
+    if (back !== blob) throw new Error('Telegram did not keep the new backup. Your old backup is unchanged. Try again.');
+    const opened = await openBackupFull(await deriveBackupKey(draft.code, salt), back);
+    if (opened.gen !== gen || opened.keys.length !== kept) throw new Error('The new backup did not check out. Your old backup is unchanged. Try again.');
     await cloud.set(BACKUP_KEY, blob);
+    await cloud.remove(BACKUP_NEXT);
+    await cloud.remove(BACKUP_EXPOSED);
     // The lock key (not the code) stays on this device, encrypted, so weekly new keys can be added.
-    await vaultStore(device).set('backup', JSON.stringify({ key: toB64(lockKey), salt: toB64(salt) }));
-    return { code, kept };
+    await vaultStore(device).set('backup', JSON.stringify({ key: toB64(lockKey), salt: toB64(salt), gen }));
+    return { kept };
 }
 
 /** Re-lock the backup with the newest keys (after a key change), without asking for the code. */
@@ -220,12 +257,24 @@ export async function refreshBackup(api: ChatClient, me: string, device: DeviceH
     const raw = await vaultStore(device).get('backup');
     const cloud = cloudStore();
     if (!raw || !cloud) return;
-    const { key, salt } = JSON.parse(raw);
-    await cloud.set(BACKUP_KEY, (await sealBackup(fromB64(key), fromB64(salt), await keysWithGen(api, me, device))).blob);
+    const { key, salt, gen } = JSON.parse(raw);
+    // Another device made a newer backup, or turned it off: this device's lock key is old. Never overwrite (E3).
+    const stored = await cloud.get(BACKUP_KEY);
+    if (!stored || backupGenOf(stored) !== (gen ?? 0)) { await vaultStore(device).set('backup', ''); return; }
+    await cloud.set(BACKUP_KEY, (await sealBackup(fromB64(key), fromB64(salt), await keysWithGen(api, me, device), undefined, undefined, gen)).blob);
+}
+
+/** A device was removed that may know the backup code: keep the old backup, but mark it to be replaced (C3). */
+export async function markBackupExposed(): Promise<boolean> {
+    const cloud = cloudStore();
+    if (!cloud || !(await cloud.get(BACKUP_KEY))) return false;
+    await cloud.set(BACKUP_EXPOSED, '1');
+    return true;
 }
 
 export async function turnOffBackup(device: DeviceHandle): Promise<void> {
     await cloudStore()?.remove(BACKUP_KEY);
+    await cloudStore()?.remove(BACKUP_EXPOSED);
     await vaultStore(device).set('backup', '');
 }
 
@@ -340,9 +389,9 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
         }
         markPaid(target, false);
         await newAccountGeneration(api, me, device);
-        // The old backup code may have been seen or saved on the removed device: turn it off, and the person makes
-        // a new one (item 67 review, R15/A3). The keys themselves stay on this device.
-        if (await backupIsOn(device)) { await turnOffBackup(device); return { backupReset: true, byWallet }; }
+        // The old backup code may have been seen or saved on the removed device: the old backup stays (so there is
+        // never a moment without one) but is marked to be replaced; every device asks for a new code (C3).
+        if (await markBackupExposed()) return { backupReset: true, byWallet };
     } else markPaid(target, false);
     return { backupReset: false, byWallet };
 }

@@ -299,6 +299,32 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         return { n, proof: await makeProof(C, JSON.parse(row.map), await leafKey(C, net(env), raw)) };
     }
 
+    /**
+     * Claim backup generation `gen` for this Telegram account before writing a new backup (item 67 review, E3):
+     * allowed only as the next number after the one stored (any number for the first claim), in one atomic statement, so two
+     * devices can't both replace the backup. GET tells a device which generation is current.
+     */
+    async function backupGen(req: Request, env: E) {
+        if (!e2eeOn(env)) throw off();
+        const m = await d.auth(req, env);
+        if (req.method === 'GET') {
+            const row = await env.DB.prepare('SELECT gen FROM backup_gens WHERE tg_id = ?').bind(m.tg.id).first() as { gen: number } | null;
+            return { gen: row?.gen ?? 0 };
+        }
+        if (!(await d.allow(env, `kbgen:${m.tg.id}`, 20, 3600))) throw d.fail(429, 'Too many backup changes. Wait an hour.');
+        const body = await d.body(req) as { gen?: unknown };
+        const gen = body?.gen;
+        if (!Number.isSafeInteger(gen) || (gen as number) < 1) throw d.fail(400, 'Bad backup number');
+        const r = await env.DB.prepare(
+            `INSERT INTO backup_gens (tg_id, gen, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (tg_id) DO UPDATE SET gen = excluded.gen, updated_at = excluded.updated_at WHERE backup_gens.gen = excluded.gen - 1`,
+        ).bind(m.tg.id, gen, d.now()).run();
+        if (!r.meta.changes) {
+            throw d.fail(409, 'A newer backup was made on another device. Its code is the current one.', 'backup-newer');
+        }
+        return { gen };
+    }
+
     /** Returns a Response-producing handler or null when the path is not a key route. */
     function match(p: string, method: string): ((req: Request, env: E, ctx: any) => Promise<unknown>) | null {
         if (p === '/api/keys/nonce' && method === 'GET') return (r, e) => nonce(r, e);
@@ -307,6 +333,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         if (p === '/api/keys/pending/cancel' && method === 'POST') return (r, e) => cancel(r, e);
         if (p === '/api/keys/request' && method === 'POST') return (r, e) => request(r, e);
         if (p === '/api/keys/requests' && method === 'GET') return (r, e) => requests(r, e);
+        if (p === '/api/keys/backup-gen' && (method === 'GET' || method === 'POST')) return (r, e) => backupGen(r, e);
         const pr = /^\/api\/keys\/proof\/([A-Za-z0-9_%:\-]{40,80})$/.exec(p);
         if (pr && method === 'GET') return (r, e) => proof(r, e, pr[1]);
         const m = /^\/api\/keys\/([A-Za-z0-9_%:\-]{40,80})$/.exec(p);
@@ -314,7 +341,7 @@ export function keyRoutes<E extends KeysEnv>(d: KeyDeps<E>) {
         return null;
     }
 
-    return { match, nonce, read, write, finish, cancel, request, requests, proof };
+    return { match, nonce, read, write, finish, cancel, request, requests, proof, backupGen };
 }
 
 export { emptyState };

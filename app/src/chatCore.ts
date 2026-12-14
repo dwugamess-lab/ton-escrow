@@ -167,6 +167,8 @@ export function chatClient(base: string, initData: () => string, fetchImpl: Fetc
         legacy: (id: string) => call<{ label: string; section: { accountPk: string; blob: string } | null }>('GET', `/api/chats/${encodeURIComponent(id)}/legacy`),
         keyProof: (wallet: string, n: number) => call<{ n: number; proof: { siblings: string[]; leaf: { key: string; value: string } | null } }>('GET', `/api/keys/proof/${encodeURIComponent(wallet)}?n=${n}`),
         keyCancel: (device: string, sig: string) => call<{ ok: true }>('POST', '/api/keys/pending/cancel', { device, sig }),
+        backupGen: () => call<{ gen: number }>('GET', '/api/keys/backup-gen'),
+        claimBackupGen: (gen: number) => call<{ gen: number }>('POST', '/api/keys/backup-gen', { gen }),
         sendLocked: (id: string, envelope: string) => call<{ id: string; seq: number; at: number }>('POST', `/api/chats/${encodeURIComponent(id)}/messages`, { envelope }),
         ack: (id: string, ack: string, sig: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/ack`, { ack, sig }),
         wait: (id: string) => call<{ ok: true }>('POST', `/api/chats/${encodeURIComponent(id)}/wait`, {}),

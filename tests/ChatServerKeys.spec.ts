@@ -359,6 +359,23 @@ describe('key log: wallet approvals (item 58)', () => {
     });
 });
 
+describe('backup number claims (item 67 review, E3)', () => {
+    it('only the next number is accepted, so two devices can\'t both replace the backup', async () => {
+        expect((await call(ALICE, 'GET', '/api/keys/backup-gen')).data.gen).toBe(0);
+        expect((await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 3 })).status).toBe(200);   // first claim: any number (older backups had none)
+        expect((await call(ALICE, 'GET', '/api/keys/backup-gen')).data.gen).toBe(3);
+        expect((await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 4 })).status).toBe(200);
+        // a second device that also read 3 and wants 4: refused, told a newer code is current
+        const late = await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 4 });
+        expect(late.status).toBe(409);
+        expect(late.data.code).toBe('backup-newer');
+        expect((await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 9 })).status).toBe(409);
+        expect((await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 'x' })).status).toBe(400);
+        // per Telegram account
+        expect((await call(EVE, 'GET', '/api/keys/backup-gen')).data.gen).toBe(0);
+    });
+});
+
 describe('key log rules without the server (item 58)', () => {
     it('applyEntry never changes the old state', async () => {
         const d = dev();

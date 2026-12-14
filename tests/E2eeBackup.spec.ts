@@ -3,7 +3,8 @@
 import { e2eeReady, newAccountKey } from '../app/src/e2ee/core';
 import { b64url } from '../app/src/e2ee/keylog';
 import {
-    BACKUP_MAX_CHARS, BACKUP_WARNING, BackupError, BackupKey, CODE_ALPHABET, deriveBackupKey, makeCode, newSalt, normalizeCode, openBackup, sealBackup,
+    BACKUP_MAX_CHARS, BACKUP_WARNING, BackupError, BackupKey, CODE_ALPHABET, backupGenOf, confirmGroups, deriveBackupKey, groupsMatch, makeCode, newSalt, normalizeCode,
+    openBackup, openBackupFull, sealBackup,
 } from '../app/src/e2ee/backup';
 
 beforeAll(async () => { await e2eeReady(); });
@@ -39,6 +40,37 @@ describe('backup code (item 65)', () => {
         await expect(openBackup('not a code', blob)).rejects.toThrow(/isn't a Twinseal backup code/);
         await expect(openBackup(code, blob.replace(/"ct":"./, '"ct":"A'))).rejects.toThrow(BackupError);
     }, 30000);
+
+    it('item 67 review E3: the backup number is inside the locked part, and a changed outer number is refused', async () => {
+        const code = await makeCode();
+        const salt = await newSalt();
+        const k = keys(2);
+        const { blob } = await sealBackup(await deriveBackupKey(code, salt), salt, k, undefined, undefined, 7);
+        expect(backupGenOf(blob)).toBe(7);
+        expect(backupGenOf(null)).toBe(0);
+        const full = await openBackupFull(await deriveBackupKey(code, salt), blob);
+        expect(full.gen).toBe(7);
+        expect(full.keys.length).toBe(2);
+        expect((await openBackup(code, blob)).length).toBe(2);
+        // someone bumps the outer number to make an old backup look newest: it no longer opens as valid
+        await expect(openBackupFull(await deriveBackupKey(code, salt), blob.replace('"g":7', '"g":9'))).rejects.toThrow(/damaged/);
+        // a backup from before numbers still opens (number 0)
+        const old = await sealBackup(await deriveBackupKey(code, salt), salt, k);
+        expect((await openBackupFull(await deriveBackupKey(code, salt), old.blob)).gen).toBe(0);
+    }, 60000);
+
+    it('item 67 review C3: the person types two different groups of the new code back before it is saved', async () => {
+        for (let i = 0; i < 300; i++) {
+            const [a, b] = confirmGroups(new Uint8Array([Math.floor(Math.random() * 256), Math.floor(Math.random() * 256)]));
+            expect(a).toBeGreaterThanOrEqual(1); expect(b).toBeLessThanOrEqual(5); expect(a).toBeLessThan(b);
+        }
+        const code = 'TS-AB12-CD34-EF56-GH78-JK90';
+        expect(groupsMatch(code, [2, 4], ['CD34', 'GH78'])).toBe(true);
+        expect(groupsMatch(code, [2, 4], ['cd34 ', 'gh-78'])).toBe(true);
+        expect(groupsMatch(code, [1, 5], ['AB12', 'JK9O'])).toBe(true);   // O read as 0
+        expect(groupsMatch(code, [2, 4], ['CD34', 'GH79'])).toBe(false);
+        expect(groupsMatch(code, [2, 4], ['GH78', 'CD34'])).toBe(false);
+    });
 
     it('always fits Telegram CloudStorage: oldest keys are dropped first', async () => {
         const code = await makeCode();
