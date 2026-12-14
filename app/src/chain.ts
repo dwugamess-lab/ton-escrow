@@ -359,12 +359,25 @@ function claimsKnownCollection(n: any): boolean {
     } catch { return false; }
 }
 /** Ask the collections about items whose label depends on them (at most `limit` lookups). */
+const proofTries = new Map<string, number>();
 async function proveItems(addrs: Address[], limit = PROOFS_PER_CALL): Promise<void> {
-    const todo = addrs.filter((a) => needsProof.has(a.toRawString()) && !proven.has(a.toRawString())).slice(0, limit);
+    // Items asked about least often go first, so a few that keep failing can't hold back the
+    // rest of a long list: each retry moves further through it (8-AI review, part 13 round 2).
+    const todo = addrs.filter((a) => needsProof.has(a.toRawString()) && !proven.has(a.toRawString()))
+        .sort((x, y) => (proofTries.get(x.toRawString()) ?? 0) - (proofTries.get(y.toRawString()) ?? 0))
+        .slice(0, limit);
     for (const a of todo) {
+        const k = a.toRawString();
+        proofTries.set(k, (proofTries.get(k) ?? 0) + 1);
         try {
-            const info = await nftData(a);
-            proven.set(a.toRawString(), !!info && await nftBelongsTo(a, info));
+            // Only a clear answer decides. A network error leaves the item undecided (still shown
+            // "(unverified)" and asked again later), never marked as refused for the session.
+            const r = await client.runMethod(a, 'get_nft_data');
+            const init = r.stack.readBigNumber(); const index = r.stack.readBigNumber(); const collection = r.stack.readAddressOpt();
+            if (init === 0n || !collection) { proven.set(k, false); continue; }   // not set up / no collection: a clear no
+            const tb = new TupleBuilder(); tb.writeNumber(index);
+            const c = await client.runMethod(collection, 'get_nft_address_by_index', tb.build());
+            proven.set(k, c.stack.readAddress().equals(a));
         } catch { /* not decided: ask again next time */ }
     }
 }

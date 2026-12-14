@@ -184,7 +184,13 @@ describe('part 13 debate: a label that names a known collection needs that colle
         expect(owned).toContain('await proveItems(');
         expect(owned).toContain("proven.get(k) === false");
         const prove = s.slice(s.indexOf('async function proveItems'), s.indexOf('/** The label to show'));
-        expect(prove).toContain('await nftBelongsTo(a, info)');
+        expect(prove).toContain("'get_nft_address_by_index'");
+        expect(prove).toContain('.equals(a)');
+        // a network error leaves the item undecided (asked again later), never refused
+        expect(prove).toMatch(/catch \{ \/\* not decided/);
+        expect(prove).not.toMatch(/catch[^}]*proven\.set/);
+        // least-asked first, so retries move through a long list
+        expect(prove).toContain('proofTries');
     });
     it('only confirmed labels go into the saved market copy, and old copies are dropped', () => {
         const s = f('app/src/chain.ts');
