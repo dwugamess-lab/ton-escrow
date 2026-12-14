@@ -316,7 +316,7 @@ async function payRemovalOnce(target: string, sendTx: (to: string, gram: string,
  * so the removed device can't read anything new.
  */
 export async function removeDevice(api: ChatClient, me: string, device: DeviceHandle, target: string,
-    sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
+    sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<{ backupReset: boolean }> {
     if (!REVOKE_ADDRESS) throw new Error('Removing devices is not switched on yet.');
     await payRemovalOnce(target, sendTx);
     const { state } = await myCheckedLog(api, me, device);
@@ -327,7 +327,11 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
         await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
         markPaid(target, false);
         await newAccountGeneration(api, me, device);
+        // The old backup code may have been seen or saved on the removed device: turn it off, and the person makes
+        // a new one (item 67 review, R15/A3). The keys themselves stay on this device.
+        if (await backupIsOn(device)) { await turnOffBackup(device); return { backupReset: true }; }
     } else markPaid(target, false);
+    return { backupReset: false };
 }
 
 /**

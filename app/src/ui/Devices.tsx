@@ -29,6 +29,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     const [confirm, setConfirm] = useState<Confirm>(null);
     const [hidden, setHidden] = useState<Set<string>>(new Set());
     const [backup, setBackup] = useState<Backup>({ on: null });
+    const [note, setNote] = useState('');
 
     const load = useCallback(async () => {
         const device = v.device();
@@ -46,7 +47,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     }, [load]);
 
     const run = async (f: () => Promise<void>, ok?: () => void) => {
-        setBusy(true); setError('');
+        setBusy(true); setError(''); setNote('');
         try { await f(); } catch (e) {
             setError(e instanceof Error && /closed|reject|cancel/i.test(e.message) ? 'The wallet did not send anything. Check the list before you try again.'
                 : e instanceof Error && /^Removing "/.test(e.message) ? e.message : chatErrorText(e));
@@ -66,11 +67,13 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     });
     const remove = (d: DeviceRow) => run(async () => {
         const c = await import('../e2ee/client');
-        try { await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx); } catch (e) {
+        let r: { backupReset: boolean };
+        try { r = await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx); } catch (e) {
             // The wallet may already have sent the 0.01 GRAM before a later step failed (round 3, Perplexity).
             if (e instanceof Error && /closed|reject|cancel/i.test(e.message)) throw e;
             throw new Error(`Removing "${d.name}" didn't finish. If your wallet showed a transaction, it was probably sent. Try again from this device within a day: it finishes the removal without asking you to pay again.`);
         }
+        if (r.backupReset) setNote(`Your old backup code was turned off, because "${d.name}" might have it. Turn the backup on again below to get a new code.`);
     });
     const stopWaiting = (hash: string) => run(async () => {
         const c = await import('../e2ee/client');
@@ -87,14 +90,14 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         await c.turnOffBackup(v.device()!);
         setBackup({ on: false, available: true });
     });
-    return <DevicesView o={o} error={error} busy={busy} confirm={confirm} setConfirm={setConfirm} hidden={hidden}
+    return <DevicesView o={o} error={error} note={note} busy={busy} confirm={confirm} setConfirm={setConfirm} hidden={hidden}
         onDecline={(k) => setHidden((h) => new Set(h).add(k))} declined={hidden.size > 0} onApprove={approve} onRemove={remove} onStop={stopWaiting} onClose={onClose}
         backup={backup} onBackupOn={backupOn} onBackupOff={backupOff} onCodeSaved={() => setBackup((b) => ({ ...b, code: undefined }))} />;
 }
 
 /** The sheet itself, without loading (also used by the screenshot check). */
-export function DevicesView({ o, error, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onRemove, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved }: {
-    o: Overview | null; error: string; busy: boolean; confirm: Confirm; setConfirm: (c: Confirm) => void; hidden: Set<string>; declined?: boolean;
+export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onRemove, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved }: {
+    o: Overview | null; error: string; note?: string; busy: boolean; confirm: Confirm; setConfirm: (c: Confirm) => void; hidden: Set<string>; declined?: boolean;
     onDecline: (signPk: string) => void; onApprove: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onStop: (hash: string) => void; onClose: () => void;
     backup: Backup; onBackupOn: () => void; onBackupOff: () => void; onCodeSaved: () => void;
 }) {
@@ -203,6 +206,7 @@ export function DevicesView({ o, error, busy, confirm, setConfirm, hidden, decli
                     </div>
                 )}
                 {error && <div className="warnc small" role="alert">{error}</div>}
+                {note && !error && <div className="small" role="status">{note}</div>}
                 <div className="row"><button className="ghost" onClick={onClose}>Close</button></div>
             </div>
         </div>
