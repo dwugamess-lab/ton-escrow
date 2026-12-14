@@ -136,11 +136,11 @@ class Person {
         return d;
     }
     /** history: older account keys go along, sealed to the new key (like client.newAccountGeneration). */
-    async rotate(opts: { history?: boolean; tamper?: boolean } = {}) {
+    async rotate(opts: { history?: boolean; tamper?: boolean; badSealFor?: DeviceKeys } = {}) {
         const older = opts.history ? await accountKeysFor((await this.log()).entries, softDevice(this.devices[0], sodium)) : [];
         this.account = newAccountKey();
         this.gen++;
-        const seals = this.devices.map((d) => ({ device: pk(d.signPk), box: pk(sodium.crypto_box_seal(this.account!.sk, d.boxPk)) }));
+        const seals = this.devices.map((d) => ({ device: pk(d.signPk), box: pk(sodium.crypto_box_seal(d === opts.badSealFor ? newAccountKey().sk : this.account!.sk, d.boxPk)) }));
         let hist = older.map((k, i) => ({ gen: this.gen - 1 - i, pk: pk(k.pk), sk: pk(k.sk) }));
         if (opts.tamper) hist = hist.map((h) => ({ ...h, sk: pk(newAccountKey().sk) }));
         const history = hist.length ? pk(sodium.crypto_box_seal(new TextEncoder().encode(JSON.stringify(hist)), this.account.pk)) : undefined;
@@ -269,6 +269,16 @@ describe('locked messages: two people, two devices each (item 60)', () => {
         expect(r.problems).toEqual([]);
         expect(r.messages.map((m) => m.text)).toEqual(['one', 'two', 'three']);
         expect(r.messages.every((m) => m.flags.length === 0)).toBe(true);
+    });
+
+    it('a chat key whose secret does not match its public key is never used (item 67 M6)', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const a2 = await alice.addDevice('A laptop');
+        await alice.rotate({ badSealFor: a2 });
+        const keys1 = await accountKeysFor((await alice.log()).entries, softDevice(a1, sodium));
+        const keys2 = await accountKeysFor((await alice.log()).entries, softDevice(a2, sodium));
+        expect(keys1.some((k) => pk(k.pk) === pk(alice.account!.pk))).toBe(true);
+        expect(keys2.some((k) => pk(k.pk) === pk(alice.account!.pk))).toBe(false);
     });
 
     it('a new device on the other side shows a "security key changed" notice before the next send', async () => {

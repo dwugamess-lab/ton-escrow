@@ -124,3 +124,19 @@ describe('sign-in code vs device approval (item 67 H5)', () => {
         expect(isLoginPayload(undefined)).toBe(false);
     });
 });
+
+describe('one padded form per text (item 67 M1)', () => {
+    it('refuses a bigger bucket than needed and keeps a leading byte-order mark', () => {
+        const { padText, unpadText, padSize } = require('../app/src/e2ee/envelope');
+        expect(padSize(0)).toBe(256);
+        expect(padSize(252)).toBe(256);
+        expect(padSize(253)).toBe(1024);
+        const small = padText('hi');
+        expect(unpadText(small)).toBe('hi');
+        const big = new Uint8Array(1024);
+        big.set(small.subarray(0, 6), 0);
+        expect(() => unpadText(big)).toThrow(/bad padding/);
+        const bom = '﻿pay me here';
+        expect(unpadText(padText(bom))).toBe(bom);
+    });
+});

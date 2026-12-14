@@ -387,6 +387,9 @@ export async function accountKeysFor(entries: StoredEntry[], device: DeviceHandl
         let sk: Uint8Array;
         try { sk = await device.openSeal(fromB64url(seal.box)); } catch { continue; }
         const pk = fromB64url(a.pk);
+        // The opened secret must really make the published key (item 67 review, M6/F15): a broken rotation from
+        // another device is not used (messages sealed to it show as not readable here, never as wrong text).
+        if (sk.length !== 32 || b64url(s.crypto_scalarmult_base(sk)) !== a.pk) continue;
         byGen.set(a.gen, { pk, sk });
         if (a.history) {
             try {
