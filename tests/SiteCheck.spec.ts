@@ -398,6 +398,15 @@ describe('/check after the eight-AI debate on parts 10-11 (14 Dec 2026)', () => 
         expect((await page('?d=sexcontact.ton')).text).not.toContain('No NFT has the address you typed');
     });
 
+    it('an owner in an unreadable form is an error, never "Nobody holds it"; a copied code says "claims"', async () => {
+        item = { ...dnsItem(), owner_address: 'EQ-not-a-raw-address' };
+        const { text } = await page('?d=sexcontact.ton');
+        expect(text).not.toContain('Nobody holds it');
+        expect(text).toContain("We couldn't reach the blockchain service.");
+        item = { ...dnsItem(), code_hash: 'other' };
+        expect((await page('?d=' + ITEM_F)).text).toContain('It claims to be in the official TON DNS collection');
+    });
+
     it('lookups at the same moment share one toncenter spacing in a worker copy', async () => {
         const times: number[] = [];
         const spy = async (url: string, init: any) => { times.push(Date.now()); return fakeFetch(url, init); };

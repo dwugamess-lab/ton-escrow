@@ -385,6 +385,8 @@ async function lookup(q, env, fetchImpl, nowSec = Math.floor(Date.now() / 1000))
             if (c !== 'yes') throw new Error('not confirmed by collection');
         }
         const owner = rawOf(n.owner_address);
+        // An owner the indexer gives in a form we can't read must not turn into "Nobody holds it" (eight-AI debate, 14 Dec 2026).
+        if (!owner && n.owner_address) throw new Error('odd owner');
         const realOwner = rawOf(n.real_owner);
         const lf = await call('/runGetMethod', { address: item, method: 'get_last_fill_up_time', stack: [] });
         const lastFill = lf && lf.exit_code === 0 && Array.isArray(lf.stack) ? num(lf.stack[0]) : null;
@@ -469,7 +471,7 @@ function resultCard(r, origin) {
     if (r.status === 'other') {
         const share = shareLink('I checked an NFT with the free @TwinsealApp .ton lookup: it is NOT an official .ton domain. Check before you buy:', origin + '/check');
         return `<article class="ckcard bad"><header><span class="kick">Result</span><h3>Not an official .ton domain.</h3></header>
-      <dl>${row('Collection', r.copy ? 'It claims the official TON DNS collection, but that collection names a different item for this name. This is a copy, not the real domain.' : r.sameCollection ? 'The official TON DNS collection, but the item\'s code is not the usual one. Treat it as unconfirmed.' : `${r.collectionName ? 'Named "' + esc(r.collectionName) + '" · ' : ''}${r.collection ? addrLink(r.collection) : 'none'}. This is not the official TON DNS collection (${addrLink(TON_DNS_FRIENDLY)}). Anyone can make an NFT that looks like a .ton name.`, 'warn')}
+      <dl>${row('Collection', r.copy ? 'It claims the official TON DNS collection, but that collection names a different item for this name. This is a copy, not the real domain.' : r.sameCollection ? 'It claims to be in the official TON DNS collection, but its code is not the usual one. Treat it as unconfirmed.' : `${r.collectionName ? 'Named "' + esc(r.collectionName) + '" · ' : ''}${r.collection ? addrLink(r.collection) : 'none'}. This is not the official TON DNS collection (${addrLink(TON_DNS_FRIENDLY)}). Anyone can make an NFT that looks like a .ton name.`, 'warn')}
       ${row('Item', addrLink(r.address))}</dl>${LIMITS}
       <div class="ckact"><a class="btn b2 sm" href="${esc(share)}">Share on X</a></div></article>`;
     }
