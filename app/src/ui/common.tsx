@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
-import { CHAIN_ID } from '../config';
-import { AnyState, Child, TxMessage, Verification, checkDelivery, nftImage, nftNames, ton } from '../chain';
+import { CHAIN_ID, TEST_COPY, TEST_COPY_TEXT } from '../config';
+import { AnyState, Child, TxMessage, Verification, checkDelivery, nftImage, nftNames, ton, unprovenCount } from '../chain';
 import { classifySendError } from '../errors';
 import { haptic } from '../tg';
 
@@ -21,7 +21,7 @@ export function useNames(addrs: Address[]): Map<string, string> {
         const load = (left: number) => nftNames(addrs).then((m) => {
             if (!live) return;
             setNames(m);
-            if (m.size < new Set(addrs.map((a) => a.toRawString())).size && left > 0) timer = setTimeout(() => load(left - 1), 4000);
+            if ((m.size < new Set(addrs.map((a) => a.toRawString())).size || unprovenCount(addrs) > 0) && left > 0) timer = setTimeout(() => load(left - 1), 4000);
         });
         load(3);
         return () => { live = false; if (timer) clearTimeout(timer); };
@@ -153,6 +153,7 @@ export function useSend(me: string, onSettled: () => void) {
     const go = async () => {
         if (!pending) return;
         const m = pending; setPending(null);
+        if (TEST_COPY) { setStatus({ state: 'not_sent', title: 'Nothing was sent', text: TEST_COPY_TEXT.replace(/^Nothing was sent\. /, '') }); return; }
         const sentAt = Math.floor(Date.now() / 1000);
         try {
             await tc.sendTransaction({ network: CHAIN_ID, validUntil: sentAt + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload, stateInit: m.stateInit }] });
@@ -169,7 +170,7 @@ export function useSend(me: string, onSettled: () => void) {
         for (let i = 0; i < 24 && id === poll.current; i++) {
             await new Promise((z) => setTimeout(z, 4000));
             if (!from) break;
-            const r = await checkDelivery(dest, from, sentAt);
+            const r = await checkDelivery(dest, from, sentAt, m.payload);
             if (r === 'ok') {
                 setStatus({ state: 'confirmed', title: m.done ?? 'Done', text: 'Confirmed on the network.' });
                 haptic('success'); onSettled(); return;

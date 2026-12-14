@@ -7,22 +7,27 @@ export type SendOutcome =
     | { state: 'unknown'; title: string; text: string };
 
 export function classifySendError(e: unknown): SendOutcome {
-    const name = String((e as any)?.name ?? (e as any)?.constructor?.name ?? '');
-    const msg = String((e as any)?.message ?? e ?? '');
-    const all = name + ' ' + msg;
-    if (/UserRejects|reject|declin|cancel/i.test(all)) {
+    // Decided by the error's TYPE only, never by words in its message: a wallet or bridge can put
+    // any text in a message, and a lost connection may come after the wallet signed. The TON Connect
+    // SDK sets these names itself (errorName), so they survive minifying (8-AI review, part 12).
+    const name = String((e as any)?.name ?? '');
+    const msg = String((e as any)?.message ?? '');
+    if (name === 'UserRejectsError') {
         return { state: 'not_sent', title: 'Nothing was sent', text: 'You declined in your wallet. No GRAM or NFT moved. You can safely try again.' };
     }
-    if (/BadRequest|contains errors|Wrong|invalid/i.test(all)) {
+    if (name === 'BadRequestError' || name === 'WrongAddressError' || name === 'ParseHexError' || name === 'MethodNotSupportedError') {
         return { state: 'not_sent', title: 'Nothing was sent', text: 'Your wallet refused the request before signing. No GRAM or NFT moved. Try again; if it repeats, update your wallet app or try another wallet.' };
     }
-    if (/WalletNotConnected|not connected|connect wallet/i.test(all)) {
+    if (name === 'WalletNotConnectedError') {
         return { state: 'not_sent', title: 'Nothing was sent', text: 'Your wallet is not connected. Connect it and try again.' };
     }
-    if (/insufficient|not enough/i.test(all)) {
-        return { state: 'not_sent', title: 'Nothing was sent', text: 'Your wallet does not have enough GRAM for this. Top it up and try again.' };
+    // UnknownError is the wallet's own error answer, but the SDK does not promise that nothing was
+    // broadcast, so it stays "not sure" like every other error. If the wallet's words point at a low
+    // balance, we add that hint, but still ask the user to check first (8-AI review, part 12 round 2).
+    if (name === 'UnknownError' && /insufficient|not enough/i.test(msg)) {
+        return { state: 'unknown', title: "We couldn't confirm whether this was sent", text: "Your wallet may not have enough GRAM for this. Check My trades first, then top up and try again." };
     }
-    // Timeouts, lost connections, unknown wallet errors: the request may have been signed.
+    // Timeouts, lost connections, closed windows, unknown wallet errors: the request may have been signed.
     return { state: 'unknown', title: "We couldn't confirm whether this was sent", text: "Check My trades before trying again, so you don't pay twice." };
 }
 

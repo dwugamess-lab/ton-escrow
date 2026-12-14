@@ -816,6 +816,16 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: items.slice(2) })).status).toBe(200);
     });
 
+    it('a plain repeat report is accepted at once; a repeat that shares messages is still checked', async () => {
+        const { items } = await chatWithMessages();
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'first' })).status).toBe(200);
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'again' })).status).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM reports').get()).toEqual({ n: 1 });
+        // shared messages may be new evidence, so they are still checked (an edited copy is refused)
+        const edited = items.map((x, i) => (i === 1 ? { ...x, text: 'Yes, please use escrow' } : x));
+        expect((await report(edited)).data.error).toMatch(/does not match what the sender signed/);
+    });
+
     it('refuses an edited text, a forged signature, a gap in the middle, junk, and a message from another chat', async () => {
         const { items } = await chatWithMessages();
         const edited = items.map((x, i) => (i === 1 ? { ...x, text: 'Yes, please use escrow' } : x));

@@ -128,7 +128,13 @@ export async function checkTrades(d: RunDeps, t: number): Promise<number> {
         if (d.budget.left < 6 || !(await d.chainBook(4))) break; // 1 read, plus 3 for a sale's item
         const addr = Address.parseRaw(row.address);
         let out: Outcome | null;
-        try { out = await tradeOutcome(d, addr, row.kind); } catch (e) { if (e instanceof ChainUnavailable) break; throw e; }
+        try { out = await tradeOutcome(d, addr, row.kind); } catch (e) {
+            if (e instanceof ChainUnavailable) break; // try again next run, decide nothing
+            // Anything else (an answer we can't read) is treated like "not found yet", so one bad trade can't
+            // stop the recap for every later trade (eight-AI cross-check, 14 Dec 2026).
+            console.log('trade check failed', row.address.slice(0, 12), String((e as any)?.message || e).slice(0, 120));
+            out = null;
+        }
         if (out === null) {
             if (t - row.seen_at > NOT_FOUND_GIVE_UP) await d.db.prepare("UPDATE trades SET state = 'gone' WHERE address = ?").bind(row.address).run();
             else await d.db.prepare('UPDATE trades SET next_check = ?2 WHERE address = ?1').bind(row.address, t + 15 * 60).run();
@@ -143,7 +149,12 @@ export async function checkTrades(d: RunDeps, t: number): Promise<number> {
             continue;
         }
         let item: { label: string | null; kind: number } | null;
-        try { item = await soldItem(d, out.nft, out.collection); } catch (e) { if (e instanceof ChainUnavailable) break; throw e; }
+        try { item = await soldItem(d, out.nft, out.collection); } catch (e) {
+            if (e instanceof ChainUnavailable) break;
+            console.log('sold item check failed', row.address.slice(0, 12), String((e as any)?.message || e).slice(0, 120));
+            await d.db.prepare('UPDATE trades SET next_check = ?2 WHERE address = ?1').bind(row.address, t + TRADE_RECHECK).run();
+            continue;
+        }
         // The lifetime count (stats.ts) takes every genuine completed trade. The recap only takes one it saw
         // open, or one new since the last run (it closed just now).
         const counted = item ? countTrade(d.db, addr, row.kind, out.price, t, out.parties, d.testWallets ?? []) : null;

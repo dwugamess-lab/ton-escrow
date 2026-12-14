@@ -61,7 +61,7 @@ describe('market snapshot on the device', () => {
     it('survives damaged storage without crashing', async () => {
         expect(await decodeSnapshot(null, 'mainnet', REG)).toBeNull();
         expect(await decodeSnapshot('{not json', 'mainnet', REG)).toBeNull();
-        expect(await decodeSnapshot(JSON.stringify({ v: 1, network: 'mainnet', registry: REG.toRawString(), items: [{ k: 'sale', a: 'x', s: '!!' }], newestLt: 'abc' }), 'mainnet', REG))
-            .toEqual({ items: [], names: new Map(), images: new Map(), savedAt: 0, newestLt: null });
+        expect(await decodeSnapshot(JSON.stringify({ v: 2, network: 'mainnet', registry: REG.toRawString(), items: [{ k: 'sale', a: 'x', s: '!!' }], newestLt: 'abc' }), 'mainnet', REG))
+            .toEqual({ items: [], names: new Map(), images: new Map(), savedAt: 0, newestLt: null, gaps: [] });
     });
 });

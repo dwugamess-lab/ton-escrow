@@ -97,10 +97,13 @@ describe('website visit counter (site/_worker.js)', () => {
         db.prepare('INSERT INTO visit_days (day, views, bots) VALUES (?, ?, 0)').run('2026-12-11', __t.SEEN_CAP);
         expect(await __t.countVisit(req(PHONE), env, T)).toBe('view');
         expect(all('SELECT COUNT(*) AS c FROM visit_seen')[0].c).toBe(0);
-        db.prepare('UPDATE visit_days SET views = ?').run(__t.HARD_CAP);
-        expect(await __t.countVisit(req(PHONE), env, T)).toBe('view');
+        db.prepare('UPDATE visit_days SET views = ?').run(__t.HARD_CAP - 1);
+        expect(await __t.countVisit(req(PHONE), env, T)).toBe('view');      // this view reaches the cap
         const before = all('SELECT views FROM visit_days')[0].views;
         expect(await __t.countVisit(req(PHONE), env, T)).toBe('capped');
+        expect(all('SELECT views FROM visit_days')[0].views).toBe(before);
+        // a fresh copy of the worker (its own empty memory) writes nothing either
+        expect(await loadWorker().__t.countVisit(req(PHONE), env, T)).toBe('capped');
         expect(all('SELECT views FROM visit_days')[0].views).toBe(before);
     });
 

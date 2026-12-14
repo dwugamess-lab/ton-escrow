@@ -107,7 +107,7 @@ export function NftPicker({ me, value, onPick }: { me: string; value: string; on
             {!groups.length && <p className="muted small">Nothing matches “{q}”.</p>}
             {vetted.map((g) => (
                 <section key={g.key} className="pgroup">
-                    <div className={'phead' + (open[g.key] && g.items.length > BIG ? ' sticky' : '')}><b>{g.label} <span className="muted">{g.items.length}</span></b><span className="small ok">✓ Twinseal-verified</span></div>
+                    <div className={'phead' + (open[g.key] && g.items.length > BIG ? ' sticky' : '')}><b>{g.label} <span className="muted">{g.items.length}</span></b><span className="small ok">✓ Known collection</span></div>
                     {body(g)}
                 </section>
             ))}

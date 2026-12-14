@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
 import { GAS, HAS_GIFTS, knownCollectionName } from '../config';
-import { OwnedNft, TxMessage, client, domainStatus, giftOrigin, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
+import { OwnedNft, TxMessage, client, confirmedCollection, domainStatus, giftOrigin, nftData, ownedNfts, parsePrice, telemintTopUp, ton, txCancelSale, txCreateDeal, txCreateSale, txNftToChecked } from '../chain';
 import { NftPicker } from './Picker';
 import { GiftWalletNote, Item, Monogram, Send } from './common';
 import { DomainStatus, dayText, domainExpiresAt, isTonDnsCollection } from '../tonDomains';
@@ -18,10 +18,32 @@ function Progress({ step }: { step: Step }) {
 
 function parseAddr(s: string): Address | null { try { return Address.parse(s.trim()); } catch { return null; } }
 
+const CHECKING = 'Checking the collection…';
+
+/** An item from the wallet list. Its collection is only what the item CLAIMS, so it is shown as
+ *  "checking" until the collection itself confirms it (8-AI review, part 13). */
+function fromOwned(n: OwnedNft): Picked {
+    return { address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.vetted ? CHECKING : n.group.label, vetted: false };
+}
+
+/** Asks the collection whether it really holds the picked item, then shows the verified name or "Unverified collection". */
+function useConfirmPick(picked: Picked | null, setPicked: (f: (p: Picked | null) => Picked | null) => void) {
+    const key = picked?.address.toString();
+    useEffect(() => {
+        if (!picked) return;
+        const a = picked.address;
+        let live = true;
+        const apply = (name: string | null) => { if (live) setPicked((p) => p && p.address.equals(a) ? { ...p, vetted: !!name, collectionLabel: name ?? 'Unverified collection', name: name ? p.name.replace(/ \(unverified\)$/, '') : p.name } : p); };
+        confirmedCollection(a).then((c) => apply(c.name)).catch(() => apply(null));
+        return () => { live = false; };
+    }, [key]);
+}
+
 /** The 4-step Sell wizard with two signatures, and the private-deal form. */
 export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: string; items: Item[]; send: Send; onPrivate: () => void; onBackHome: () => void }) {
     const [step, setStep] = useState<Step>('pick');
     const [picked, setPicked] = useState<Picked | null>(null);
+    useConfirmPick(picked, setPicked);
     const [paste, setPaste] = useState('');
     const [price, setPrice] = useState('');
     const [err, setErr] = useState('');
@@ -32,15 +54,14 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
     const [originAck, setOriginAck] = useState(false);
     useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
 
-    const pickOwned = (n: OwnedNft) => { setErr(''); setPaste(''); setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted }); };
+    const pickOwned = (n: OwnedNft) => { setErr(''); setPaste(''); setPicked(fromOwned(n)); };
     const usePaste = async () => {
         setErr('');
         const a = parseAddr(paste); if (!a) return setErr("That isn't a valid TON address.");
         const info = await nftData(a);
         if (!info?.collection) return setErr("That address isn't an NFT item.");
         if (!meA || !info.owner.equals(meA)) return setErr("The connected wallet doesn't own that item.");
-        const label = knownCollectionName(info.collection);
-        setPicked({ address: a, name: `Item ${a.toString().slice(0, 4)}…${a.toString().slice(-4)}`, collection: info.collection, collectionLabel: label ?? 'Unverified collection', vetted: !!label });
+        setPicked({ address: a, name: `Item ${a.toString().slice(0, 4)}…${a.toString().slice(-4)}`, collection: info.collection, collectionLabel: knownCollectionName(info.collection) ? CHECKING : 'Unverified collection', vetted: false });
         // A gift whose public page names people stays on this screen until the seller ticks the warning.
         if (!(await giftOrigin(a))) setStep('price');
     };
@@ -58,14 +79,14 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
                 <div className="row"><input placeholder="NFT item address" value={paste} onChange={(e) => setPaste(e.target.value)} /><button className="ghost" onClick={usePaste}>Use</button></div>
             </details>
             {err && <div className="warnc small">{err}</div>}
-            {picked && !picked.vetted && <div className="warnc small">{picked.name} is from an unverified collection. You can list it, but the Twinseal app does not let buyers buy it yet.</div>}
+            {picked && !picked.vetted && picked.collectionLabel !== CHECKING && <div className="warnc small">{picked.name} is from an unverified collection. You can list it, but the Twinseal app does not let buyers buy it yet.</div>}
             <div className="cta"><button className="btn" disabled={!picked || (!!origin && !originAck)} onClick={() => setStep('price')}>{!picked ? 'Pick an item' : origin && !originAck ? 'Read the note about this gift first' : `Continue with ${picked.name}`}</button></div>
         </div>
     );
 
     if (!picked) { setStep('pick'); return null; }
     const card = (
-        <div className="card itemcard"><Monogram name={picked.name} picSize={96} nft={picked.address} /><div><div className="lname">{picked.name}</div><div className={'small ' + (picked.vetted ? 'ok' : 'warnc')}>{picked.vetted ? `✓ Twinseal-verified · ${picked.collectionLabel}` : 'Unverified collection'}</div></div></div>
+        <div className="card itemcard"><Monogram name={picked.name} picSize={96} nft={picked.address} /><div><div className="lname">{picked.name}</div><div className={'small ' + (picked.vetted ? 'ok' : 'warnc')}>{picked.vetted ? `✓ Twinseal-verified · ${picked.collectionLabel}` : picked.collectionLabel === CHECKING ? CHECKING : 'Unverified collection'}</div></div></div>
     );
 
     if (step === 'price') {
@@ -206,6 +227,7 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
     me: string; send: Send; onBack: () => void; initialBuyer?: string; initialPrice?: string; initialItem?: Address;
 }) {
     const [picked, setPicked] = useState<Picked | null>(null);
+    useConfirmPick(picked, setPicked);
     const [buyerS, setBuyer] = useState(initialBuyer ?? '');
     const [price, setPrice] = useState(initialPrice ?? '');
     // From a chat: pick the chat's item if it is in this wallet now. If it is listed for sale,
@@ -218,7 +240,7 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
         ownedNfts(Address.parse(me)).then((list) => {
             if (!live) return;
             const n = list.find((x) => x.address.equals(initialItem));
-            if (n) { setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted }); setItemNote(''); }
+            if (n) { setPicked(fromOwned(n)); setItemNote(''); }
             else setItemNote("The item from your chat isn't in this wallet right now. If it is listed for sale, cancel the listing first (My trades), then come back.");
         }).catch(() => { if (live) setItemNote("Couldn't check your wallet right now. Pick the item below."); });
         return () => { live = false; };
@@ -255,7 +277,7 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
             {itemNote && <div className={itemNote.startsWith('Looking') ? 'small muted' : 'warnc small'}>{itemNote}</div>}
             <div className="small muted2">For a price you agreed in chat. Both sides deposit; the swap happens automatically. If the deadline passes, everyone gets their deposit back.</div>
             {picked ? <div className="card itemcard"><Monogram name={picked.name} picSize={96} nft={picked.address} /><div className="grow"><div className="lname">{picked.name}</div><div className="small muted">{picked.collectionLabel}</div></div><button className="link" onClick={() => setPicked(null)}>Change</button></div>
-                : <NftPicker me={me} value="" onPick={(n) => setPicked({ address: n.address, name: n.name, collection: n.collection, collectionLabel: n.group.label, vetted: n.group.vetted })} />}
+                : <NftPicker me={me} value="" onPick={(n) => setPicked(fromOwned(n))} />}
             <GiftOriginWarning line={origin} ack={originAck} onAck={setOriginAck} />
             <label className="field"><span className="lbl">Buyer's wallet address</span><input value={buyerS} onChange={(e) => setBuyer(e.target.value)} placeholder="UQ… or EQ…" /></label>
             <div className="row">
