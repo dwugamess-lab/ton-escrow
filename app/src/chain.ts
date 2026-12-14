@@ -383,7 +383,7 @@ export async function checkDelivery(dest: Address, from: Address, sinceSec: numb
             if (!im || im.info.type !== 'internal' || !im.info.src.equals(from)) continue;
             if (want && !im.body.hash().equals(want)) continue;
             const d: any = tx.description;
-            const ok = d?.type === 'generic' && !d.aborted && d.computePhase?.type === 'vm' && d.computePhase.success;
+            const ok = d?.type === 'generic' && !d.aborted && d.computePhase?.type === 'vm' && d.computePhase.success && d.actionPhase?.success !== false;
             return ok ? 'ok' : 'failed';
         }
         return null;

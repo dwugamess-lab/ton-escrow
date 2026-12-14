@@ -29,7 +29,11 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   never says "Nothing was sent" any more (the wallet may have signed), the market no longer quietly leaves out older
   trades when its history is long and says so if it can't read everything at once, an item that isn't set up yet is
   treated as unreadable, hidden or text-flipping characters are removed from item names, and test copies of the
-  app built from other branches can no longer send trades.
+  app built from other branches can no longer send trades. From the next part of the app: a name that looks like a
+  Telegram username or number ("@name", "+888...") is only taken from Telegram's own collections, and anywhere else it
+  is marked "not a Telegram username"; after you send, the app confirms the exact message you signed, not just the
+  newest one from your wallet; the extra 1 GRAM some Telegram items need is only added for an item its Telegram
+  collection confirms; and the Sell screen asks the collection itself before it calls an item verified.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -564,6 +568,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-41 | Low | The app read an NFT's owner without checking that the item was set up | Fixed: an item that isn't set up yet is treated as unreadable (ChatGPT, Gemini, Perplexity). Also: if the app's one-time check of the genuine contract codes ever failed, it stayed failed until a reload; it now tries again (Meta AI) |
 | W-42 | Low | Item names from metadata kept invisible and text-direction characters, which can visually reorder a name | Fixed: those characters are removed before a name is shown (Gemini, Perplexity) |
 | W-43 | Medium | Every pushed branch gets a Cloudflare preview of the mainnet app (used as the locked-chat test copy), so an unreviewed branch could have shown real users a trade to sign | Fixed in the code: preview builds are a "test copy" with trades switched off (a banner says so, and every trade button stops before the wallet opens). Locked chat's own device-removal payment still works there (ChatGPT, Perplexity, Mistral, Meta AI) |
+| W-44 | Medium | An NFT from any collection could show a Telegram-looking name such as "@durov", taken from its own metadata link or name, on market cards, the item page and the offer button (buying stayed off and the offer sheet said "Unverified collection") | Fixed: "@name" and "+888" labels come from the metadata link only for Telegram's own username, number and gift collections; a name that starts with "@" or "+" anywhere else is shown with "(not a Telegram username)" or "(not a Telegram number)" (Claude, Meta AI) |
+| W-45 | Low-Medium | After a send, the app took the newest message from your wallet to the same contract as the result, so a quick retry or another message could be reported as this one ("Done" or "The contract refused this") | Fixed: the app checks that the message that arrived carries exactly the body you signed, reads up to 40 recent transactions, and also requires the action phase to succeed (all seven AIs; DeepSeek on the action phase) |
+| W-46 | Low | The 1 GRAM top-up for Telegram usernames and numbers trusted the collection an item claims, or, if the item was unreadable, its own name getter, so a look-alike item could collect up to 1 GRAM from a seller who deposited it | Fixed: the top-up is added only when the Telegram collection itself confirms the item; an unreadable item gets no top-up (a real one just bounces back and can be listed again) (Claude, ChatGPT, Grok, Mistral, Meta AI) |
+| W-47 | Low | The Sell screen marked an item from the wallet list "Twinseal-verified" by the collection it claims; names from the indexer were cached for addresses the app never asked about; saved names were not cleaned | Fixed: Sell asks the collection to confirm the picked item first ("Checking the collection…"), the wallet list says "Known collection", unknown collection names are marked "(unverified)", only asked-for names are cached, and saved names are cleaned like fresh ones (Claude, Meta AI, Gemini, DeepSeek, Perplexity) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
