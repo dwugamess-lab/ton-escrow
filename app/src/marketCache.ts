@@ -58,8 +58,12 @@ export async function derivedAddress(st: CachedItem['st']): Promise<Address> {
 }
 
 export function encodeSnapshot(snap: Snapshot, network: string, registry: Address): string {
+    // Too many trades to keep them all: save no scan point, so the next visit reads the whole
+    // history again instead of losing the trades left out (8-AI review, part 14).
+    const whole = snap.items.length <= MAX_ITEMS;
     return JSON.stringify({
-        v: VERSION, network, registry: registry.toRawString(), savedAt: snap.savedAt, newestLt: snap.newestLt, gaps: snap.gaps ?? [],
+        v: VERSION, network, registry: registry.toRawString(), savedAt: snap.savedAt,
+        newestLt: whole ? snap.newestLt : null, gaps: whole ? snap.gaps ?? [] : [],
         items: snap.items.slice(0, MAX_ITEMS).map((i) => ({
             k: i.c.kind, a: i.c.address.toRawString(), t: i.c.createdAt ?? null,
             s: stateCell(i.st).toBoc().toString('base64'),
@@ -76,7 +80,7 @@ export function readGaps(v: unknown): ScanGap[] | null {
     const out: ScanGap[] = [];
     for (const g of v) {
         if (!g || typeof g.lt !== 'string' || !/^\d{1,20}$/.test(g.lt) || typeof g.hash !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(g.hash)
-            || !(g.stop === null || (typeof g.stop === 'string' && /^\d{1,20}$/.test(g.stop)))) return null;
+            || !(g.stop === null || (typeof g.stop === 'string' && /^\d{1,20}$/.test(g.stop) && BigInt(g.stop) < BigInt(g.lt)))) return null;
         out.push({ lt: g.lt, hash: g.hash, stop: g.stop });
     }
     return out;
@@ -90,24 +94,32 @@ export async function decodeSnapshot(text: string | null, network: string, regis
         const j = JSON.parse(text);
         if (j?.v !== VERSION || j.network !== network || j.registry !== registry.toRawString() || !Array.isArray(j.items)) return null;
         const items: CachedItem[] = [];
+        // Every saved trade must come back. If one is left out (damaged) or the list is too long,
+        // the saved scan point is dropped too, so the next scan reads the whole history again.
+        let whole = j.items.length <= MAX_ITEMS;
+        const seen = new Set<string>();
         for (const x of j.items.slice(0, MAX_ITEMS)) {
             try {
-                if (x.k !== 'sale' && x.k !== 'offer' && x.k !== 'deal') continue;
+                if (x.k !== 'sale' && x.k !== 'offer' && x.k !== 'deal') { whole = false; continue; }
                 const address = Address.parse(x.a);
+                if (seen.has(address.toRawString())) continue;
                 const st = readStateCell(x.k, x.s);
-                if (st.kind !== x.k || !st.s.deployed || !st.s.registry.equals(registry)) continue;
-                if (!(await derivedAddress(st)).equals(address)) continue;
-                items.push({ c: { kind: x.k, address, createdAt: typeof x.t === 'number' ? x.t : undefined }, st });
-            } catch { /* skip a damaged entry */ }
+                if (st.kind !== x.k || !st.s.deployed || !st.s.registry.equals(registry)) { whole = false; continue; }
+                if (!(await derivedAddress(st)).equals(address)) { whole = false; continue; }
+                seen.add(address.toRawString());
+                items.push({ c: { kind: x.k, address, createdAt: typeof x.t === 'number' && Number.isFinite(x.t) ? x.t : undefined }, st });
+            } catch { whole = false; /* skip a damaged entry */ }
         }
         const gaps = readGaps(j.gaps);
-        const pairs = (v: any) => new Map<string, string>(Array.isArray(v) ? v.filter((p: any) => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'string') : []);
+        // Labels: at most two per saved trade, short strings only (seedLabels checks each one again).
+        const pairs = (v: any) => new Map<string, string>(Array.isArray(v) ? v.slice(0, 2 * MAX_ITEMS).filter((p: any) => Array.isArray(p)
+            && typeof p[0] === 'string' && p[0].length <= 80 && typeof p[1] === 'string' && p[1].length <= 300) : []);
         return {
             items, names: pairs(j.names), images: pairs(j.images),
-            savedAt: typeof j.savedAt === 'number' ? j.savedAt : 0,
-            // Damaged gaps: forget the scan point as well, so the next scan reads everything again.
-            newestLt: gaps !== null && typeof j.newestLt === 'string' && /^\d+$/.test(j.newestLt) ? j.newestLt : null,
-            gaps: gaps ?? [],
+            savedAt: typeof j.savedAt === 'number' && Number.isFinite(j.savedAt) ? Math.min(j.savedAt, Date.now()) : 0,
+            // Damaged gaps or a left-out trade: forget the scan point as well, so the next scan reads everything again.
+            newestLt: whole && gaps !== null && typeof j.newestLt === 'string' && /^\d{1,20}$/.test(j.newestLt) ? j.newestLt : null,
+            gaps: whole ? gaps ?? [] : [],
         };
     } catch { return null; }
 }

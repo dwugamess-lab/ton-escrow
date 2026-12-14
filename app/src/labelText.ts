@@ -3,12 +3,23 @@
 
 /** A metadata name as plain text: no control, invisible or text-direction characters, at most 60 characters. */
 export function plainLabel(name: string): string {
-    return stripHidden(name).slice(0, 60);
+    return cutChars(stripHidden(name), 60);
 }
+
+/** The first `max` characters, never splitting an emoji or other two-part character in half. */
+export function cutChars(s: string, max: number): string {
+    const cps = Array.from(s);
+    return cps.length > max ? cps.slice(0, max).join('') : s;
+}
+
+/** Characters that are invisible or change text direction: controls, soft hyphen, combining
+ *  grapheme joiner, Hangul fillers, zero-width and direction marks, invisible operators, the
+ *  BOM, braille blank and Unicode tag characters (8-AI review, parts 12 and 14). */
+export const HIDDEN_CHARS = /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]/gu;
 
 /** The same cleaning without the length cap (for labels we built ourselves, which may carry a marker). */
 export function stripHidden(name: string): string {
-    return name.replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').trim();
+    return name.replace(HIDDEN_CHARS, '').trim();
 }
 
 /** Outside Telegram's username and number collections, a name that starts like a username or

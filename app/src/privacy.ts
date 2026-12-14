@@ -14,18 +14,19 @@
 import { Address } from '@ton/core';
 import { TG_NUMBERS, TG_USERNAMES } from './telegramItems';
 import { TON_DNS } from './tonDomains';
+import { HIDDEN_CHARS, cutChars } from './labelText';
 export { TON_DNS };
 
 // Control characters, invisible characters and text-direction tricks: metadata is written by
 // whoever sent the gift, so a name could try to rearrange the sentence it sits in.
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁩﻿]/g;
+const HIDDEN = HIDDEN_CHARS;
 const MAX_LINE = 160;
 const MAX_NAME = 40;
 
 function clean(s: unknown, max: number): string {
     if (typeof s !== 'string') return '';
     const t = s.replace(/[\t\n\v\f\r\u2028\u2029]/g, ' ').replace(HIDDEN, '').replace(/\s+/g, ' ').trim();
-    return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
+    return Array.from(t).length > max ? cutChars(t, max - 1).trimEnd() + '…' : t;
 }
 
 /**

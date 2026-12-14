@@ -35,6 +35,12 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   is marked "not a Telegram username"; after you send, the app confirms the exact message you signed, not just the
   newest one from your wallet; the extra 1 GRAM some Telegram items need is only added for an item its Telegram
   collection confirms; and the Sell screen asks the collection itself before it calls an item verified.
+  From part 14: the .ton renewal check refuses to let a buyer pay if any date it works with is unreadable or in the
+  future; the market copy kept on your device can no longer make the app skip trades (if any saved trade can't be
+  read back, or there are too many to keep, the app reads the whole history again); more kinds of invisible
+  characters (such as Hangul fillers and hidden tag characters) are removed from names, and long names are never
+  cut in the middle of an emoji; and the owner page warns if the owner or fee wallet on the chain differ from the
+  ones the app was built for.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -574,6 +580,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-46 | Low | The 1 GRAM top-up for Telegram usernames and numbers trusted the collection an item claims, or, if the item was unreadable, its own name getter, so a look-alike item could collect up to 1 GRAM from a seller who deposited it | Fixed: the top-up is added only when the Telegram collection itself confirms the item; an unreadable item gets no top-up (a real one just bounces back and can be listed again) (Claude, ChatGPT, Grok, Mistral, Meta AI) |
 | W-47 | Low | The Sell screen marked an item from the wallet list "Twinseal-verified" by the collection it claims; names from the indexer were cached for addresses the app never asked about; saved names were not cleaned | Fixed: Sell asks the collection to confirm the picked item first ("Checking the collection…"), the wallet list says "Known collection", unknown collection names are marked "(unverified)", only asked-for names are cached, and saved names are cleaned like fresh ones (Claude, Meta AI, Gemini, DeepSeek, Perplexity) |
 | W-48 | Medium | An item could still show a Telegram or .ton name by only CLAIMING a known collection (through its metadata, its own name getter or get_domain), because the app trusted the collection the item names | Fixed: such names show "(unverified)" until the collection itself confirms the item (get_nft_address_by_index), up to 20 checks per screen and 40 for your own wallet list (a network error leaves an item undecided and asked again, never refused, and each retry moves further down the list); refused items leave the known group in the picker; the saved market copy keeps only confirmed names and older copies are dropped (DeepSeek, Mistral, Perplexity, Gemini; part 13 debate) |
+| W-49 | Low | The .ton renewal check let a buyer pay if a time it was given was not a number (NaN), and accepted a renewal date in the future | Fixed: any unreadable or future date fails closed (ChatGPT, DeepSeek, Perplexity; part 14) |
+| W-50 | Low | The market copy kept on the device kept its scan point even when trades were left out (more than 3,000, or an entry that couldn't be read back), so those trades could stay missing; its label lists, scan point and scan gaps were not size- or order-checked | Fixed: the scan point is dropped whenever a saved trade is left out, so the next visit reads the whole history; duplicates are dropped, label lists and numbers are capped, a gap must end below where it starts, and a future save time is ignored (Mistral, Perplexity, DeepSeek, ChatGPT, Gemini, Meta AI; part 14) |
+| W-51 | Low | Item names and wallet notes kept some invisible characters (Hangul fillers, combining grapheme joiner, braille blank, invisible operators, tag characters), and long names could be cut in the middle of an emoji | Fixed: one shared list removes them everywhere, and names are cut by whole characters (Mistral, Perplexity; part 14) |
+| W-52 | Low | The owner page used the owner and fee wallet it read from the chain without comparing them with the ones the app was built for | Fixed: it warns, before any order is prepared, if either differs (Perplexity; part 14) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
