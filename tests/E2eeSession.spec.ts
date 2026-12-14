@@ -271,6 +271,17 @@ describe('locked messages: two people, two devices each (item 60)', () => {
         expect(r.messages.every((m) => m.flags.length === 0)).toBe(true);
     });
 
+    it('a key log step dated before the step it follows is refused by the other side (item 67 H4)', async () => {
+        await alice.addDevice('A phone');
+        await alice.addDevice('A laptop');
+        const b1 = await bob.addDevice('B phone');
+        const first = (db.prepare('SELECT at FROM key_log WHERE wallet = ? AND seq = 1').get(alice.w.raw) as any).at;
+        const last = (db.prepare('SELECT MAX(seq) AS n FROM key_log WHERE wallet = ?').get(alice.w.raw) as any).n;
+        db.prepare('UPDATE key_log SET at = ? WHERE wallet = ? AND seq = ?').run(first - 100, alice.w.raw, last);
+        const sB = await bob.session(chatId, alice, b1);
+        await expect(sB.send('hello')).rejects.toThrow(/dated before/);
+    });
+
     it('a chat key whose secret does not match its public key is never used (item 67 M6)', async () => {
         const a1 = await alice.addDevice('A phone');
         const a2 = await alice.addDevice('A laptop');

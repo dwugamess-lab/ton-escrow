@@ -268,6 +268,8 @@ export type LogState = {
     /** sealedTo: devices that can open this account key. stale: one of them was removed since (item 61):
      *  nobody should seal new messages to it until a new account key is made. */
     account: { gen: number; pk: string; seq: number; sealedTo?: string[]; stale?: boolean } | null;
+    /** Time of the newest step: a later step may never be dated earlier (item 67 review, H4). */
+    lastAt?: number;
 };
 
 export function emptyState(net: Net, wallet: string): LogState {
@@ -305,6 +307,8 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
     if (e.wallet !== state.wallet) throw bad('wrong wallet');
     if (e.seq !== state.seq + 1) throw bad(e.seq <= state.seq ? 'this step was already taken (fork refused)' : 'a step is missing');
     if (e.prev !== state.head) throw bad('wrong previous hash');
+    // Step times only move forward (H4): a server can't date a step back past a removal or an expiry.
+    if (!Number.isSafeInteger(at) || at < (state.lastAt ?? 0)) throw bad('this step is dated before the step it follows');
     const hash = await entryHash(entryText, c);
     const s = cloneState(state);
     const active = activeDevices(state, at);
@@ -368,6 +372,7 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
     }
     s.seq = e.seq;
     s.head = hash;
+    s.lastAt = at;
     return { state: s, entry: e, hash };
 }
 
