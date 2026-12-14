@@ -28,12 +28,16 @@ const env = {
 const branch = process.env.CF_PAGES_BRANCH || '';
 if (branch && branch !== 'main') {
     env.VITE_E2EE = '1';
+    // A test copy never sends trades (8-AI review, part 12): any branch can be pushed, and its preview
+    // runs against the mainnet registry.
+    env.VITE_TEST_COPY = '1';
     env.VITE_CHAT_API = process.env.VITE_CHAT_API || 'https://twinseal-chat.dwu-gamess.workers.dev';
     // Device removals (item 61) pay 0.01 GRAM to this address; the owner chose the fee wallet (13 Dec 2026).
     env.VITE_E2EE_REVOKE = process.env.VITE_E2EE_REVOKE || cfg.feeWallet;
-    console.log(`Preview build of ${branch}: locked chat test copy (VITE_E2EE=1)`);
-} else if (env.VITE_E2EE === '1') {
-    console.log('Live build with VITE_E2EE=1');
+    console.log(`Preview build of ${branch}: locked chat test copy (VITE_E2EE=1, trades off)`);
+} else {
+    env.VITE_TEST_COPY = ''; // the live app: never a test copy, whatever the host sets
+    if (env.VITE_E2EE === '1') console.log('Live build with VITE_E2EE=1');
 }
 console.log(`Mainnet build: registry ${cfg.registry}, owner ${cfg.owner}, fee wallet ${cfg.feeWallet}, url ${appUrl}`);
 execSync('npm run build', { stdio: 'inherit', env });

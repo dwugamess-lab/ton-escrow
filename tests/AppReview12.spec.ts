@@ -3,22 +3,57 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { classifySendError } from '../app/src/errors';
 import { plainLabel } from '../app/src/labelText';
+import { decodeSnapshot, readGaps } from '../app/src/marketCache';
+import { Address } from '@ton/core';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 const err = (name: string, message: string) => Object.assign(new Error(message), { name });
 
 describe('part 12: "Nothing was sent" only when the wallet really refused', () => {
-    it('a lost connection is "not sure", even if its text says cancel or invalid', () => {
-        for (const n of ['WalletTransportError', 'TimeoutError', 'TonConnectError', 'TonConnectUIError']) {
+    it('judges by error type only: words in a message never make it "not sent"', () => {
+        for (const m of ['cancelled', 'invalid transaction', 'User rejects', 'declined', 'Wrong network', 'not connected', 'insufficient funds']) {
+            expect(classifySendError(new Error(m)).state).toBe('unknown');
+        }
+        for (const n of ['WalletTransportError', 'TimeoutError', 'TonConnectError', 'TonConnectUIError', 'UnknownAppError', 'AbortError']) {
             expect(classifySendError(err(n, '[TON_CONNECT_SDK_ERROR] ' + n + '\nrequest cancelled: invalid state')).state).toBe('unknown');
         }
         expect(classifySendError(new Error('Transaction was not sent')).state).toBe('unknown');
+        expect(classifySendError('cancel').state).toBe('unknown');
+        expect(classifySendError(undefined).state).toBe('unknown');
     });
     it('a real refusal by the wallet still says nothing was sent', () => {
         expect(classifySendError(err('UserRejectsError', 'User rejects the action in the wallet.')).state).toBe('not_sent');
         expect(classifySendError(err('BadRequestError', 'Request to the wallet contains errors.')).state).toBe('not_sent');
-        expect(classifySendError(err('WalletNotConnectedError', 'not connected')).state).toBe('not_sent');
+        expect(classifySendError(err('WalletNotConnectedError', 'x')).state).toBe('not_sent');
+        expect(classifySendError(err('UnknownError', 'Insufficient balance')).text).toMatch(/enough GRAM/);
         expect(classifySendError(err('UnknownError', 'boom')).state).toBe('unknown');
+    });
+    it('the SDK names the errors itself, so minifying cannot change them', () => {
+        // the copy the app is built with (app/package-lock.json), not the repo root's older one
+        const sdk = readFileSync(join(__dirname, '..', 'app/node_modules/@tonconnect/sdk/lib/esm/index.mjs'), 'utf8');
+        for (const n of ['UserRejectsError', 'BadRequestError', 'WalletNotConnectedError', 'UnknownError', 'WrongAddressError', 'ParseHexError', 'MethodNotSupportedError']) {
+            expect(sdk).toContain(`${n}.errorName = '${n}';`);
+        }
+    });
+    it('the owner page and the old sender no longer print "Not sent" for every error', () => {
+        expect(src('app/src/App.tsx')).not.toContain("'Not sent: '");
+    });
+});
+
+describe('part 12: test copies never send trades', () => {
+    it('preview builds set VITE_TEST_COPY and the live build clears it', () => {
+        const b = src('app/scripts/build-mainnet.mjs');
+        expect(b).toMatch(/branch !== 'main'\) \{[\s\S]*?env\.VITE_TEST_COPY = '1';/);
+        expect(b).toContain("env.VITE_TEST_COPY = ''; // the live app");
+    });
+    it('every trade send stops first in a test copy, and the app says so', () => {
+        const a = src('app/src/App.tsx');
+        expect(a.match(/if \(TEST_COPY\) \{ setStatus\(TEST_COPY_TEXT\); return; \}/g)).toHaveLength(2);
+        expect(a).toContain('{TEST_COPY && <div className="warnc">Test copy of Twinseal');
+        expect(src('app/src/ui/common.tsx')).toMatch(/if \(TEST_COPY\) \{ setStatus\(\{ state: 'not_sent'/);
+        // every sendTransaction in the app is one of those three, or locked chat's device removal
+        const all = ['app/src/App.tsx', 'app/src/ui/common.tsx', 'app/src/ui/Chat.tsx'].map((f) => (src(f).match(/tc\.sendTransaction\(/g) ?? []).length);
+        expect(all).toEqual([2, 1, 1]);
     });
 });
 
@@ -42,15 +77,37 @@ describe('part 12: NFT and market reads', () => {
     it('a failed code-hash setup is retried, not cached', () => {
         expect(src('app/src/chain.ts')).toContain('codeHashes.catch(() => { codeHashes = null; });');
     });
-    it('the market scan saves its place only when it read everything new', () => {
+    it('the market scan carries unread stretches over to the next scan', () => {
         const c = src('app/src/chain.ts');
-        expect(c).toMatch(/tx\.lt <= stop\) \{ complete = true; break pages; \}/);
-        expect(c).toContain('if (txs.length < 50) { complete = archival; break; }');
-        expect(c).toContain('.catch(() => { archival = false;');
-        expect(c).toContain('return { children: out, newestLt, complete };');
+        expect(c).toContain('export type ScanGap = { lt: string; hash: string; stop: string | null };');
+        expect(c).toContain('const fresh = await walk({}, since, true);');
+        expect(c).toContain('const still = await walk({ lt: g.lt, hash: g.hash }, g.stop, false);');
+        expect(c).toContain("if (archival || (stop === null && txs.length === 0 && lt === undefined)) return null;");
+        expect(c).toContain('!m.init?.code || !m.init.data) continue;');
         const a = src('app/src/App.tsx');
-        expect(a).toContain('scanRegistry(40, newestLt.current)');
-        expect(a).toContain('if (!missed && scan.complete) newestLt.current = scan.newestLt;');
+        expect(a).toContain('scanRegistry(40, newestLt.current, scanGaps.current)');
+        expect(a).toContain('if (!missed) { newestLt.current = scan.newestLt; scanGaps.current = scan.gaps; }');
         expect(a).toContain('if (!scan.complete) setError(');
+        expect(a).toContain('scanGaps.current = snap.gaps ?? [];');
+    });
+    it('saved gaps are checked field by field', () => {
+        const h = 'A'.repeat(43) + '=';
+        expect(readGaps(undefined)).toEqual([]);
+        expect(readGaps([{ lt: '123', hash: h, stop: null }, { lt: '9', hash: h, stop: '5' }])).toEqual([{ lt: '123', hash: h, stop: null }, { lt: '9', hash: h, stop: '5' }]);
+        expect(readGaps([{ lt: '12x', hash: h, stop: null }])).toBeNull();
+        expect(readGaps([{ lt: '1', hash: 'short', stop: null }])).toBeNull();
+        expect(readGaps([{ lt: '1', hash: h, stop: 5 }])).toBeNull();
+        expect(readGaps('x')).toBeNull();
+        expect(readGaps(new Array(51).fill({ lt: '1', hash: h, stop: null }))).toBeNull();
+    });
+    it('damaged gaps also drop the saved scan point, so nothing is skipped', async () => {
+        const reg = new Address(0, Buffer.alloc(32, 7));
+        const snap = (gaps: unknown) => JSON.stringify({ v: 1, network: 'mainnet', registry: reg.toRawString(), items: [], newestLt: '500', gaps });
+        const ok = await decodeSnapshot(snap([{ lt: '400', hash: 'B'.repeat(43) + '=', stop: '100' }]), 'mainnet', reg);
+        expect(ok?.newestLt).toBe('500');
+        expect(ok?.gaps).toHaveLength(1);
+        const bad = await decodeSnapshot(snap([{ lt: 'x' }]), 'mainnet', reg);
+        expect(bad?.newestLt).toBeNull();
+        expect(bad?.gaps).toEqual([]);
     });
 });

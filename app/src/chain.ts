@@ -42,54 +42,79 @@ function knownCodes() {
     return codeHashes;
 }
 
+/** A stretch of registry history not read yet: continue paging from (lt, hash) down to stop
+ *  (exclusive; null = down to the registry's first transaction). */
+export type ScanGap = { lt: string; hash: string; stop: string | null };
+
 /**
  * Every genuine trade contract is deployed by the registry, so we discover them
  * from the registry's own outgoing deploy messages. Nothing else is shown.
  * since: the newest registry transaction (lt) already scanned. Paging stops there, so a
  * repeat scan reads only what is new (usually one request instead of all history).
+ * gaps: older stretches an earlier scan could not finish (too long, or the node lacked
+ * history). Each scan reads what is new first, then continues the gaps with the pages left,
+ * so a long history is read over several refreshes and nothing is skipped (8-AI review, part 12).
  */
-export async function scanRegistry(maxPages = 10, since: string | null = null): Promise<{ children: Child[]; newestLt: string | null; complete: boolean }> {
-    if (!REGISTRY) return { children: [], newestLt: since, complete: true };
+export async function scanRegistry(maxPages = 10, since: string | null = null, gaps: ScanGap[] = []):
+    Promise<{ children: Child[]; newestLt: string | null; gaps: ScanGap[]; complete: boolean }> {
+    if (!REGISTRY) return { children: [], newestLt: since, gaps: [], complete: true };
     const codes = await knownCodes();
     const out: Child[] = [];
-    const stop = since ? BigInt(since) : null;
+    let budget = maxPages;
     let newestLt: string | null = since;
-    let lt: string | undefined;
-    let hash: string | undefined;
-    let complete = false;
-    pages: for (let page = 0; page < maxPages; page++) {
-        // Archival nodes see the full history, but testnet toncenter often has none
-        // available (HTTP 542), so fall back to a regular node.
-        // to_lt: toncenter returns only transactions newer than the last scan (an empty answer,
-        // about 50 bytes instead of about 120 KB, when nothing changed).
-        const to_lt = since ?? undefined;
-        let archival = true;
-        const txs = await client
-            .getTransactions(REGISTRY, { limit: 50, lt, hash, to_lt, archival: true })
-            .catch(() => { archival = false; return client.getTransactions(REGISTRY!, { limit: 50, lt, hash, to_lt }); });
-        if (page === 0 && txs.length && (newestLt === null || txs[0].lt > BigInt(newestLt))) newestLt = txs[0].lt.toString();
-        for (const tx of txs) {
-            if (stop !== null && tx.lt <= stop) { complete = true; break pages; } // already scanned on an earlier visit
-            for (const m of tx.outMessages.values()) {
-                if (m.info.type !== 'internal' || !m.init?.code) continue;
-                const kind = codes[m.init.code.hash().toString('hex')];
-                // Bind the address to the deployed code+data, so a faulty or
-                // malicious RPC cannot slip a different address into the market.
-                if (kind && contractAddress(0, { code: m.init.code, data: m.init.data! }).equals(m.info.dest)) {
-                    out.push({ kind, address: m.info.dest, createdAt: tx.now });
+    // Read from (lt, hash) down to stop. Returns null when that stretch is fully read,
+    // or where to continue next time.
+    const walk = async (from: { lt?: string; hash?: string }, stopLt: string | null, first: boolean): Promise<ScanGap | null> => {
+        const stop = stopLt ? BigInt(stopLt) : null;
+        let lt = from.lt, hash = from.hash;
+        while (budget > 0) {
+            budget--;
+            // Archival nodes see the full history, but testnet toncenter often has none
+            // available (HTTP 542), so fall back to a regular node.
+            // to_lt: toncenter returns only transactions newer than stop (an empty answer,
+            // about 50 bytes instead of about 120 KB, when nothing changed).
+            const to_lt = stopLt ?? undefined;
+            let archival = true;
+            const txs = await client
+                .getTransactions(REGISTRY!, { limit: 50, lt, hash, to_lt, archival: true })
+                .catch(() => { archival = false; return client.getTransactions(REGISTRY!, { limit: 50, lt, hash, to_lt }); });
+            if (first && txs.length && (newestLt === null || txs[0].lt > BigInt(newestLt))) newestLt = txs[0].lt.toString();
+            first = false;
+            for (const tx of txs) {
+                if (stop !== null && tx.lt <= stop) return null; // reached what an earlier scan read
+                for (const m of tx.outMessages.values()) {
+                    if (m.info.type !== 'internal' || !m.init?.code || !m.init.data) continue;
+                    const kind = codes[m.init.code.hash().toString('hex')];
+                    // Bind the address to the deployed code+data, so a faulty or
+                    // malicious RPC cannot slip a different address into the market.
+                    if (kind && contractAddress(0, { code: m.init.code, data: m.init.data }).equals(m.info.dest)) {
+                        out.push({ kind, address: m.info.dest, createdAt: tx.now });
+                    }
                 }
             }
+            if (txs.length < 50) {
+                // A short page from an archival node = the registry's first transaction. A regular
+                // node may simply not keep older history: keep the place and try again later (Meta AI).
+                if (archival || (stop === null && txs.length === 0 && lt === undefined)) return null;
+                return txs.length ? { lt: txs[txs.length - 1].lt.toString(), hash: txs[txs.length - 1].hash().toString('base64'), stop: stopLt }
+                    : lt && hash ? { lt, hash, stop: stopLt } : null;
+            }
+            const last = txs[txs.length - 1];
+            lt = last.lt.toString();
+            hash = last.hash().toString('base64');
         }
-        // A short page from an archival node = the registry's first transaction. A regular node
-        // may simply not keep older history, so that is not proof we read everything (Meta AI).
-        if (txs.length < 50) { complete = archival; break; }
-        const last = txs[txs.length - 1];
-        lt = last.lt.toString();
-        hash = last.hash().toString('base64');
+        return lt && hash ? { lt, hash, stop: stopLt } : null;
+    };
+    // 1. What is new since the last scan.
+    const rest: ScanGap[] = [];
+    const fresh = await walk({}, since, true);
+    if (fresh) rest.push(fresh);
+    // 2. Older stretches left over from earlier scans, newest first.
+    for (const g of gaps) {
+        const still = await walk({ lt: g.lt, hash: g.hash }, g.stop, false);
+        if (still) rest.push(still);
     }
-    // complete = false: we stopped at maxPages before reaching the last scan (or the start).
-    // The caller must then NOT save newestLt, or the unread gap would be skipped for good.
-    return { children: out, newestLt, complete };
+    return { children: out, newestLt, gaps: rest, complete: rest.length === 0 };
 }
 
 export async function readState(c: Child): Promise<AnyState | null> {

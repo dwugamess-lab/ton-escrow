@@ -12,6 +12,11 @@ export const DEPLOY_FEE_WALLET = import.meta.env.VITE_FEE_WALLET ? Address.parse
 export const BETA_CAP_TEXT = '500 GRAM';
 // Locked (end-to-end encrypted) chat, items 56-67: OFF unless the build sets VITE_E2EE=1. Stays off for
 // everyone until the owner's real-phone test (item 66) passes. The chat server has its own switch (E2EE).
+// Preview builds of other branches (Cloudflare Pages) are a test copy of the mainnet app for locked-chat
+// tests. Trades are switched off there, so an unreviewed branch can never ask anyone to sign a real trade
+// (8-AI review, part 12). Locked chat's own small device-removal payment still works there.
+export const TEST_COPY = (import.meta.env.VITE_TEST_COPY as string | undefined) === '1';
+export const TEST_COPY_TEXT = 'Nothing was sent. This is a test copy of Twinseal, and trades are switched off here. Use the real app from @TwinsealBot to trade.';
 export const E2EE_ON = (import.meta.env.VITE_E2EE as string | undefined) === '1';
 // Where "remove a device" transactions go (item 61). Empty = removing devices is off. Owner decides.
 export const E2EE_REVOKE = (import.meta.env.VITE_E2EE_REVOKE as string | undefined) || '';

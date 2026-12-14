@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
-import { CHAIN_ID } from '../config';
+import { CHAIN_ID, TEST_COPY, TEST_COPY_TEXT } from '../config';
 import { AnyState, Child, TxMessage, Verification, checkDelivery, nftImage, nftNames, ton } from '../chain';
 import { classifySendError } from '../errors';
 import { haptic } from '../tg';
@@ -153,6 +153,7 @@ export function useSend(me: string, onSettled: () => void) {
     const go = async () => {
         if (!pending) return;
         const m = pending; setPending(null);
+        if (TEST_COPY) { setStatus({ state: 'not_sent', title: 'Nothing was sent', text: TEST_COPY_TEXT.replace(/^Nothing was sent\. /, '') }); return; }
         const sentAt = Math.floor(Date.now() / 1000);
         try {
             await tc.sendTransaction({ network: CHAIN_ID, validUntil: sentAt + 300, messages: [{ address: m.address, amount: m.amount, payload: m.payload, stateInit: m.stateInit }] });
