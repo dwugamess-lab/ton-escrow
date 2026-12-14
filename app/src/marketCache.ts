@@ -111,9 +111,11 @@ export async function decodeSnapshot(text: string | null, network: string, regis
             } catch { whole = false; /* skip a damaged entry */ }
         }
         const gaps = readGaps(j.gaps);
-        // Labels: at most two per saved trade, short strings only (seedLabels checks each one again).
+        // Labels: only for an item of a trade that came back above, short strings only (seedLabels
+        // checks each one again). A label for any other address is dropped (8-AI review, part 14 debate).
+        const nfts = new Set(items.map((i) => i.st.s.cfg.nft.toRawString()));
         const pairs = (v: any) => new Map<string, string>(Array.isArray(v) ? v.slice(0, 2 * MAX_ITEMS).filter((p: any) => Array.isArray(p)
-            && typeof p[0] === 'string' && p[0].length <= 80 && typeof p[1] === 'string' && p[1].length <= 300) : []);
+            && typeof p[0] === 'string' && nfts.has(p[0]) && typeof p[1] === 'string' && p[1].length <= 300) : []);
         return {
             items, names: pairs(j.names), images: pairs(j.images),
             savedAt: typeof j.savedAt === 'number' && Number.isFinite(j.savedAt) ? Math.min(j.savedAt, Date.now()) : 0,

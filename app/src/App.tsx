@@ -215,7 +215,7 @@ function OwnerPage() {
                 {list.map((a) => <p key={a.toString()}><code className="addr">{a.toString({ testOnly: NETWORK === 'testnet' })}</code></p>)}
                 {multisigOwner
                     ? list.map((a) => <button key={'p' + a.toString()} className="ghost" onClick={() => setOrder({ ...txPauseRegistry(a), summary: `PAUSE the retired registry ${a.toString()}: it takes no new trades.` })}>Prepare: pause {a.toString().slice(0, 8)}…</button>)
-                    : <button disabled={!isOwner} onClick={() => send(list.map(txPauseRegistry), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>}
+                    : <button disabled={!isOwner} onClick={() => send(list.map((a) => txPauseRegistry(a)), 'Sent. Give it about 30 seconds to confirm.')}>Pause all in wallet</button>}
             </>}
             {order && <MultisigFields m={order} />}
             {!multisigOwner && !me && <p className="muted">Connect the owner wallet to enable the buttons.</p>}

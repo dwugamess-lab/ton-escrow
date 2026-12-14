@@ -70,9 +70,12 @@ describe('part 14: the saved market copy never loses trades', () => {
     });
     it('label lists are capped and odd entries dropped', async () => {
         const j = JSON.parse(encodeSnapshot(snap([await sale(1n)]), 'mainnet', REG));
-        j.names = [['k', 'x'.repeat(301)], ['k'.repeat(81), 'y'], ['ok', 'fine']];
+        const nft = (await sale(1n)).st.s.cfg.nft.toRawString();
+        j.names = [[nft, 'x'.repeat(301)], ['k'.repeat(81), 'y'], [a(77).toRawString(), 'not ours'], [nft, 'fine']];
+        j.images = [[a(77).toRawString(), 'https://nft.fragment.com/gift/plushpepe-1081.webp']];
         const back = await decodeSnapshot(JSON.stringify(j), 'mainnet', REG);
-        expect([...back!.names.keys()]).toEqual(['ok']);
+        expect([...back!.names.entries()]).toEqual([[nft, 'fine']]);
+        expect(back!.images.size).toBe(0);
     });
     it('a scan gap must end below where it starts', () => {
         const hash = 'A'.repeat(43) + '=';
