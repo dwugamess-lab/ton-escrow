@@ -69,7 +69,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         try { await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx); } catch (e) {
             // The wallet may already have sent the 0.01 GRAM before a later step failed (round 3, Perplexity).
             if (e instanceof Error && /closed|reject|cancel/i.test(e.message)) throw e;
-            throw new Error(`Removing "${d.name}" didn't finish. If your wallet showed a transaction, it may have been sent: check the list and your wallet before you try again, so you don't pay twice.`);
+            throw new Error(`Removing "${d.name}" didn't finish. If your wallet showed a transaction, it was probably sent. Try again from this device within a day: it finishes the removal without asking you to pay again.`);
         }
     });
     const stopWaiting = (hash: string) => run(async () => {

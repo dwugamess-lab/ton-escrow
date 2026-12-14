@@ -154,3 +154,28 @@ describe('on-chain device removal (item 61)', () => {
         });
     });
 });
+
+describe('a paid removal is not paid twice (item 67 M18)', () => {
+    it('remembers a paid removal for one day, then forgets it', () => {
+        const { paidMemory, PAID_KEEP_S } = require('../app/src/e2ee/revoke');
+        const mem: Record<string, string> = {};
+        let now = 1_000_000;
+        const p = paidMemory(() => ({ getItem: (k: string) => mem[k] ?? null, setItem: (k: string, v: string) => { mem[k] = v; } }), 'paid', () => now);
+        expect(p.has('dev1')).toBe(false);
+        p.mark('dev1', true);
+        expect(p.has('dev1')).toBe(true);
+        expect(p.has('dev2')).toBe(false);
+        now += PAID_KEEP_S - 1;
+        expect(p.has('dev1')).toBe(true);
+        now += 1;
+        expect(p.has('dev1')).toBe(false);
+        p.mark('dev2', true);
+        p.mark('dev2', false);
+        expect(p.has('dev2')).toBe(false);
+        mem.paid = 'junk';
+        expect(p.has('dev1')).toBe(false);
+        const broken = paidMemory(() => null, 'paid', () => now);
+        broken.mark('x', true);
+        expect(broken.has('x')).toBe(false);
+    });
+});

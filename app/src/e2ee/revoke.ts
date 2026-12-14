@@ -115,3 +115,29 @@ export async function scanRevocations(fetchFn: FetchLike, p: Providers, wallet: 
     if (!same) throw new RevocationError('Two blockchain sources disagree about removed devices. Chat stopped for safety.');
     return ra;
 }
+
+type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void };
+export const PAID_KEEP_S = 86400;
+/**
+ * Removals already paid on-chain from this phone (target device key -> time), kept one day (item 67 review, M18):
+ * a retry after a failed log step must not ask for the 0.01 GRAM again. Storage trouble only means asking again.
+ */
+export function paidMemory(store: () => KV | null, key: string, clock = () => Math.floor(Date.now() / 1000)) {
+    const read = (): Record<string, number> => {
+        try { const v = JSON.parse(store()?.getItem(key) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+    };
+    return {
+        has(target: string): boolean {
+            const t = read()[target], now = clock();
+            return typeof t === 'number' && now >= t && now - t < PAID_KEEP_S;
+        },
+        mark(target: string, on: boolean): void {
+            try {
+                const all = read(), now = clock();
+                for (const k of Object.keys(all)) if (typeof all[k] !== 'number' || now - all[k] >= PAID_KEEP_S) delete all[k];
+                if (on) all[target] = now; else delete all[target];
+                store()?.setItem(key, JSON.stringify(all));
+            } catch { /* storage unavailable */ }
+        },
+    };
+}

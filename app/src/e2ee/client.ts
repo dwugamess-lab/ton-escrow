@@ -5,7 +5,7 @@ import { APP_DOMAIN, CHAIN_ID, E2EE_REVOKE, E2EE_ROOT, NETWORK } from '../config
 import { rootChecker } from './rootcheck';
 import { LegacyItem, openLegacy } from './legacy';
 import { BackupKey, backupParams, deriveBackupKey, makeCode, newSalt, openBackup, sealBackup } from './backup';
-import { REVOKE_GRAM, revokePayloadBoc } from './revoke';
+import { REVOKE_GRAM, paidMemory, revokePayloadBoc } from './revoke';
 import { chainFetch } from '../throttle';
 import type { ChatClient } from '../chatCore';
 import { e2eeReady, fromB64, newAccountKey, toB64, utf8 } from './core';
@@ -299,6 +299,17 @@ export async function stopWaitingDevice(api: ChatClient, device: DeviceHandle, p
     await api.keyCancel(b64url(device.signer.signPk), b64url(sig));
 }
 
+// A removal whose 0.01 GRAM was already sent, kept on this phone for a day, so a retry after a failed log step
+// finishes the log step without paying again (item 67 review, M18).
+const paid = paidMemory(() => (typeof localStorage === 'undefined' ? null : localStorage), `e2ee_revoke_paid_${NETWORK}`);
+const removalPaid = (target: string) => paid.has(target);
+const markPaid = (target: string, on: boolean) => paid.mark(target, on);
+async function payRemovalOnce(target: string, sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>) {
+    if (!REVOKE_ADDRESS || removalPaid(target)) return;
+    await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
+    markPaid(target, true);
+}
+
 /**
  * Remove a device: first the on-chain transaction from the person's own wallet (sendTx asks TON
  * Connect; the person pays about 0.01 GRAM plus network fee), then the log step, then a new account key
@@ -307,15 +318,16 @@ export async function stopWaitingDevice(api: ChatClient, device: DeviceHandle, p
 export async function removeDevice(api: ChatClient, me: string, device: DeviceHandle, target: string,
     sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
     if (!REVOKE_ADDRESS) throw new Error('Removing devices is not switched on yet.');
-    await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
+    await payRemovalOnce(target, sendTx);
     const { state } = await myCheckedLog(api, me, device);
     if (target !== b64url(device.signer.signPk)) {
         const now = Math.floor(Date.now() / 1000);
         const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'remove', time: now, target });
         const sig = await device.signer.signRaw(entrySigMessage(entry));
         await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
+        markPaid(target, false);
         await newAccountGeneration(api, me, device);
-    }
+    } else markPaid(target, false);
 }
 
 /**
@@ -325,13 +337,14 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
  */
 export async function removeWithWallet(api: ChatClient, me: string, target: string,
     walletProof: (payload: string) => Promise<WalletProof>, sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
-    if (REVOKE_ADDRESS) await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
+    await payRemovalOnce(target, sendTx);
     const r = await api.keyLog(me);
     const now = Math.floor(Date.now() / 1000);
     const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'remove', time: now, target });
     const { nonce } = await api.keyNonce();
     const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
     await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    markPaid(target, false);
 }
 
 /** The devices in my log right now (for the "remove with wallet" list on the waiting card). */
