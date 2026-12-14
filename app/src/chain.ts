@@ -63,9 +63,10 @@ export async function scanRegistry(maxPages = 10, since: string | null = null): 
         // to_lt: toncenter returns only transactions newer than the last scan (an empty answer,
         // about 50 bytes instead of about 120 KB, when nothing changed).
         const to_lt = since ?? undefined;
+        let archival = true;
         const txs = await client
             .getTransactions(REGISTRY, { limit: 50, lt, hash, to_lt, archival: true })
-            .catch(() => client.getTransactions(REGISTRY!, { limit: 50, lt, hash, to_lt }));
+            .catch(() => { archival = false; return client.getTransactions(REGISTRY!, { limit: 50, lt, hash, to_lt }); });
         if (page === 0 && txs.length && (newestLt === null || txs[0].lt > BigInt(newestLt))) newestLt = txs[0].lt.toString();
         for (const tx of txs) {
             if (stop !== null && tx.lt <= stop) { complete = true; break pages; } // already scanned on an earlier visit
@@ -79,7 +80,9 @@ export async function scanRegistry(maxPages = 10, since: string | null = null): 
                 }
             }
         }
-        if (txs.length < 50) { complete = true; break; } // reached the registry's first transaction
+        // A short page from an archival node = the registry's first transaction. A regular node
+        // may simply not keep older history, so that is not proof we read everything (Meta AI).
+        if (txs.length < 50) { complete = archival; break; }
         const last = txs[txs.length - 1];
         lt = last.lt.toString();
         hash = last.hash().toString('base64');

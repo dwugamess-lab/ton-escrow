@@ -45,7 +45,8 @@ describe('part 12: NFT and market reads', () => {
     it('the market scan saves its place only when it read everything new', () => {
         const c = src('app/src/chain.ts');
         expect(c).toMatch(/tx\.lt <= stop\) \{ complete = true; break pages; \}/);
-        expect(c).toMatch(/txs\.length < 50\) \{ complete = true; break; \}/);
+        expect(c).toContain('if (txs.length < 50) { complete = archival; break; }');
+        expect(c).toContain('.catch(() => { archival = false;');
         expect(c).toContain('return { children: out, newestLt, complete };');
         const a = src('app/src/App.tsx');
         expect(a).toContain('scanRegistry(40, newestLt.current)');
