@@ -107,7 +107,7 @@ describe('part 12: NFT and market reads', () => {
     });
     it('damaged gaps also drop the saved scan point, so nothing is skipped', async () => {
         const reg = new Address(0, Buffer.alloc(32, 7));
-        const snap = (gaps: unknown) => JSON.stringify({ v: 1, network: 'mainnet', registry: reg.toRawString(), items: [], newestLt: '500', gaps });
+        const snap = (gaps: unknown) => JSON.stringify({ v: 2, network: 'mainnet', registry: reg.toRawString(), items: [], newestLt: '500', gaps });
         const ok = await decodeSnapshot(snap([{ lt: '400', hash: 'B'.repeat(43) + '=', stop: '100' }]), 'mainnet', reg);
         expect(ok?.newestLt).toBe('500');
         expect(ok?.gaps).toHaveLength(1);
@@ -162,5 +162,37 @@ describe('8-AI review part 13: delivery check, names, top-up, Sell picker', () =
         expect(s).not.toContain('vetted: n.group.vetted');
         expect(s.match(/useConfirmPick\(picked, setPicked\);/g)?.length).toBe(2);
         expect(f('app/src/ui/Picker.tsx')).not.toContain('Twinseal-verified');
+    });
+});
+
+describe('part 13 debate: a label that names a known collection needs that collection to confirm the item', () => {
+    const f = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
+    it('withUnverified marks a label once', () => {
+        const { withUnverified } = require('../app/src/labelText');
+        expect(withUnverified('@durov')).toBe('@durov (unverified)');
+        expect(withUnverified('@durov (unverified)')).toBe('@durov (unverified)');
+    });
+    it('every known-collection label path (indexer, name getter, get_domain, owned items) needs proof', () => {
+        const s = f('app/src/chain.ts');
+        const names = s.slice(s.indexOf('export async function nftNames'), s.indexOf('/** After a wallet reports "sent"'));
+        expect(names).toContain('if (claimsKnownCollection(n)) needsProof.add(raw);');
+        expect(names.match(/needsProof\.add\(a\.toRawString\(\)\)/g)?.length).toBe(2);   // getter + get_domain
+        expect(names).toContain('await proveItems(addrs);');
+        expect(names).toContain('shownLabel(k, n)');
+        const owned = s.slice(s.indexOf('export async function ownedNfts'), s.indexOf('export async function confirmedCollection'));
+        expect(owned).toContain('needsProof.add(address.toRawString())');
+        expect(owned).toContain('await proveItems(');
+        expect(owned).toContain("proven.get(k) === false");
+        const prove = s.slice(s.indexOf('async function proveItems'), s.indexOf('/** The label to show'));
+        expect(prove).toContain('await nftBelongsTo(a, info)');
+    });
+    it('only confirmed labels go into the saved market copy, and old copies are dropped', () => {
+        const s = f('app/src/chain.ts');
+        expect(s).toContain("if (n && (!needsProof.has(k) || proven.get(k) === true)) names.set(k, n);");
+        expect(f('app/src/marketCache.ts')).toContain('const VERSION = 2;');
+        const { decodeSnapshot: dec } = require('../app/src/marketCache');
+        const reg = Address.parse('0:' + 'a'.repeat(64));
+        return dec(JSON.stringify({ v: 1, network: 'mainnet', registry: reg.toRawString(), items: [], newestLt: '5' }), 'mainnet', reg).then((r: unknown) => expect(r).toBeNull());
+        expect(f('app/src/ui/common.tsx')).toContain('unprovenCount(addrs) > 0');
     });
 });

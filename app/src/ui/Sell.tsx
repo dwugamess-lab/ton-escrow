@@ -33,7 +33,7 @@ function useConfirmPick(picked: Picked | null, setPicked: (f: (p: Picked | null)
         if (!picked) return;
         const a = picked.address;
         let live = true;
-        const apply = (name: string | null) => { if (live) setPicked((p) => p && p.address.equals(a) ? { ...p, vetted: !!name, collectionLabel: name ?? 'Unverified collection' } : p); };
+        const apply = (name: string | null) => { if (live) setPicked((p) => p && p.address.equals(a) ? { ...p, vetted: !!name, collectionLabel: name ?? 'Unverified collection', name: name ? p.name.replace(/ \(unverified\)$/, '') : p.name } : p); };
         confirmedCollection(a).then((c) => apply(c.name)).catch(() => apply(null));
         return () => { live = false; };
     }, [key]);

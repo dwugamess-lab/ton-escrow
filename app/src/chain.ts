@@ -2,7 +2,7 @@ import { Address, contractAddress, beginCell, Cell, fromNano, toNano, TupleBuild
 import { TonClient } from '@ton/ton';
 import { ENDPOINT, INDEX_API, TONCENTER_KEY, REGISTRY, GAS, knownCollectionKind, knownCollectionName, DEPLOY_OWNER, DEPLOY_FEE_WALLET } from './config';
 import { indexFetch, throttledAdapter } from './throttle';
-import { notTelegramStyle, plainLabel, stripHidden } from './labelText';
+import { notTelegramStyle, plainLabel, stripHidden, withUnverified } from './labelText';
 import { DomainCheck, DomainStatus, domainLabel, domainTradeCheck, isTonDnsCollection } from './tonDomains';
 import { TELEMINT_MIN_BALANCE, TG_NUMBERS, TG_USERNAMES, giftImageFromUri, isUsernameOrNumberCollection, labelFromUri, telemintLabel, telemintTopUpFor } from './telegramItems';
 import { giftOriginText } from './privacy';
@@ -260,6 +260,7 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
                 const collection = n.collection_address ? Address.parse(n.collection_address) : null;
                 const collectionName = collection ? knownCollectionName(collection) : null;
                 const name = nftLabel(n, j.metadata?.[n.address]);
+                if (claimsKnownCollection(n)) needsProof.add(address.toRawString());
                 rememberImage(n);
                 const giftOrigin = rememberOrigin(n, j.metadata?.[n.address]);
                 const own = collection ? j.metadata?.[n.collection_address]?.token_info?.[0]?.name : null;
@@ -269,6 +270,18 @@ export async function ownedNfts(owner: Address, max = 500): Promise<OwnedNft[]> 
             } catch { /* skip malformed entries */ }
         }
         if (items.length < 100) break;
+    }
+    // Items that claim a known collection: ask the collection (first ones first). A refused claim
+    // leaves the known group; an item not checked yet keeps " (unverified)" on its name.
+    await proveItems(out.map((o) => o.address), 40);
+    for (const o of out) {
+        const k = o.address.toRawString();
+        if (!needsProof.has(k)) continue;
+        if (proven.get(k) === false && o.collection) {
+            o.group = { key: 'claim:' + o.collection.toRawString(), label: `Claims to be ${o.collectionName ?? 'a known collection'} (unverified)`, vetted: false };
+            o.collectionName = null;
+        }
+        o.name = shownLabel(k, o.name);
     }
     out.sort((a, b) => Number(!!b.collectionName) - Number(!!a.collectionName) || a.name.localeCompare(b.name));
     return out;
@@ -317,7 +330,7 @@ export function knownLabels(addrs: Address[]): { names: Map<string, string>; ima
     const names = new Map<string, string>(), images = new Map<string, string>();
     for (const a of addrs) {
         const k = a.toRawString();
-        const n = nameCache.get(k); if (n) names.set(k, n);
+        const n = nameCache.get(k); if (n && (!needsProof.has(k) || proven.get(k) === true)) names.set(k, n);   // unproven claims are not kept
         const i = imageCache.get(k); if (i) images.set(k, i);
     }
     return { names, images };
@@ -331,6 +344,38 @@ export function seedLabels(names: Map<string, string>, images: Map<string, strin
 
 /** Display names for many NFTs at once (labels only; trades always use addresses). */
 const nameCache = new Map<string, string>();
+/** Items whose label only means something if the item really is in the known collection it
+ *  names (a Telegram username/number/gift or a .ton domain). Anyone can deploy an item that
+ *  CLAIMS such a collection and calls itself "@durov", so these labels carry " (unverified)"
+ *  until the collection itself confirms the item (8-AI review, part 13 debate). */
+const needsProof = new Set<string>();
+const proven = new Map<string, boolean>();
+const PROOFS_PER_CALL = 20;
+function claimsKnownCollection(n: any): boolean {
+    try {
+        if (!n?.collection_address) return false;
+        const c = Address.parse(n.collection_address);
+        return isTonDnsCollection(c) || knownCollectionKind(c) !== null;
+    } catch { return false; }
+}
+/** Ask the collections about items whose label depends on them (at most `limit` lookups). */
+async function proveItems(addrs: Address[], limit = PROOFS_PER_CALL): Promise<void> {
+    const todo = addrs.filter((a) => needsProof.has(a.toRawString()) && !proven.has(a.toRawString())).slice(0, limit);
+    for (const a of todo) {
+        try {
+            const info = await nftData(a);
+            proven.set(a.toRawString(), !!info && await nftBelongsTo(a, info));
+        } catch { /* not decided: ask again next time */ }
+    }
+}
+/** The label to show: unproven claims of a known collection are marked. */
+function shownLabel(raw: string, label: string): string {
+    return needsProof.has(raw) && proven.get(raw) !== true ? withUnverified(label) : label;
+}
+/** How many of these items still wait for their collection to confirm them (for a retry). */
+export function unprovenCount(addrs: Address[]): number {
+    return addrs.filter((a) => needsProof.has(a.toRawString()) && !proven.has(a.toRawString()) && nameCache.has(a.toRawString())).length;
+}
 export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
     const want = addrs.filter((a) => !nameCache.has(a.toRawString()));
     for (let i = 0; i < want.length; i += 50) {
@@ -340,7 +385,7 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
         try {
             const j = await indexFetch(`${INDEX_API}/nft/items?${q}&limit=50`);
             for (const n of j.nft_items ?? []) {
-                try { const raw = Address.parse(n.address).toRawString(); if (!asked.has(raw)) continue; /* only addresses we asked for (8-AI review, part 13) */ nameCache.set(raw, nftLabel(n, j.metadata?.[n.address])); rememberImage(n); rememberOrigin(n, j.metadata?.[n.address]); } catch { /* skip */ }
+                try { const raw = Address.parse(n.address).toRawString(); if (!asked.has(raw)) continue; /* only addresses we asked for (8-AI review, part 13) */ if (claimsKnownCollection(n)) needsProof.add(raw); nameCache.set(raw, nftLabel(n, j.metadata?.[n.address])); rememberImage(n); rememberOrigin(n, j.metadata?.[n.address]); } catch { /* skip */ }
             }
         } catch { /* names are best effort */ }
     }
@@ -349,7 +394,7 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
         try {
             const r = await client.runMethod(a, 'get_telemint_token_name');
             const label = telemintLabel(r.stack.readString());
-            if (label) nameCache.set(a.toRawString(), label);
+            if (label) { needsProof.add(a.toRawString()); nameCache.set(a.toRawString(), label); }
         } catch { /* not a Telegram item */ }
     }
     // .ton domains name themselves too (get_domain), when the indexer had nothing.
@@ -358,11 +403,12 @@ export async function nftNames(addrs: Address[]): Promise<Map<string, string>> {
             const info = await nftData(a);
             if (!info || !isTonDnsCollection(info.collection)) continue;
             const label = domainLabel((await client.runMethod(a, 'get_domain')).stack.readCell().beginParse().loadStringTail());
-            if (label) nameCache.set(a.toRawString(), label);
+            if (label) { needsProof.add(a.toRawString()); nameCache.set(a.toRawString(), label); }
         } catch { /* best effort */ }
     }
+    await proveItems(addrs);
     const out = new Map<string, string>();
-    for (const a of addrs) { const n = nameCache.get(a.toRawString()); if (n) out.set(a.toRawString(), n); }
+    for (const a of addrs) { const k = a.toRawString(); const n = nameCache.get(k); if (n) out.set(k, shownLabel(k, n)); }
     return out;
 }
 

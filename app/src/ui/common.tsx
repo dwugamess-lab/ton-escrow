@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Address } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
 import { CHAIN_ID, TEST_COPY, TEST_COPY_TEXT } from '../config';
-import { AnyState, Child, TxMessage, Verification, checkDelivery, nftImage, nftNames, ton } from '../chain';
+import { AnyState, Child, TxMessage, Verification, checkDelivery, nftImage, nftNames, ton, unprovenCount } from '../chain';
 import { classifySendError } from '../errors';
 import { haptic } from '../tg';
 
@@ -21,7 +21,7 @@ export function useNames(addrs: Address[]): Map<string, string> {
         const load = (left: number) => nftNames(addrs).then((m) => {
             if (!live) return;
             setNames(m);
-            if (m.size < new Set(addrs.map((a) => a.toRawString())).size && left > 0) timer = setTimeout(() => load(left - 1), 4000);
+            if ((m.size < new Set(addrs.map((a) => a.toRawString())).size || unprovenCount(addrs) > 0) && left > 0) timer = setTimeout(() => load(left - 1), 4000);
         });
         load(3);
         return () => { live = false; if (timer) clearTimeout(timer); };

@@ -29,7 +29,8 @@ export type Snapshot = {
     gaps?: ScanGap[];             // older registry history not read yet (continued on the next scans)
 };
 
-const VERSION = 1;
+// 2: names are kept only once the collection confirmed the item (8-AI review, part 13 debate).
+const VERSION = 2;
 const MAX_ITEMS = 3000;
 export const cacheKey = (network: string) => `twinseal_market_v${VERSION}_${network}`;
 

@@ -17,3 +17,8 @@ export function notTelegramStyle(label: string, kind: string | null): string {
     if (kind === 'username' || kind === 'number') return label;
     return /^[@+＠＋]/.test(label) ? `${label} (not a Telegram ${label.startsWith('+') || label.startsWith('＋') ? 'number' : 'username'})` : label;
 }
+
+/** A label whose item has not been confirmed by the collection it names. */
+export function withUnverified(label: string): string {
+    return label.endsWith(' (unverified)') ? label : `${label} (unverified)`;
+}
