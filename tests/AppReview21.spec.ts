@@ -97,6 +97,11 @@ describe('part 21 debate: follow-ups', () => {
         expect(isRevokePayload(beginCell().storeUint(0x0f8a7ea5, 32).storeUint(0, 64).endCell().toBoc().toString('base64'))).toBe(false);
         expect(isRevokePayload(beginCell().storeUint(0, 32).storeStringTail('twinseal-revoke v1 ' + pk).storeRef(beginCell().endCell()).endCell().toBoc().toString('base64'))).toBe(false);
         expect(isRevokePayload('not a boc')).toBe(false);
+        // Perplexity round 2: no trailing bits, exact key length and alphabet
+        expect(isRevokePayload(beginCell().storeUint(0, 32).storeStringTail('twinseal-revoke v1 ' + pk).storeBit(1).endCell().toBoc().toString('base64'))).toBe(false);
+        expect(isRevokePayload(beginCell().storeUint(0, 32).storeStringTail('twinseal-revoke v1 ' + 'A'.repeat(42)).endCell().toBoc().toString('base64'))).toBe(false);
+        expect(isRevokePayload(beginCell().storeUint(0, 32).storeStringTail('twinseal-revoke v1 ' + 'A'.repeat(42) + '+').endCell().toBoc().toString('base64'))).toBe(false);
+        expect(isRevokePayload(beginCell().storeUint(0, 32).storeStringTail('twinseal-revoke v1 ' + pk + ' ').endCell().toBoc().toString('base64'))).toBe(false);
         expect(chat).toMatch(/gram !== REVOKE_GRAM \|\| !isRevokePayload\(payload\)\) throw/);
     });
     it('only the newest ownership read updates the screen', () => {

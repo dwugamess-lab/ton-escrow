@@ -24,7 +24,9 @@ export function revokeComment(deviceSignPk: string): string {
     return REVOKE_PREFIX + deviceSignPk;
 }
 
-/** The body must be exactly a text comment "twinseal-revoke v1 <key>" (op 0), nothing else. */
+/** The body must be exactly a text comment "twinseal-revoke v1 <key>" (op 0), nothing else:
+ *  a 43-char device key, no references, no extra bits. Checked by rebuilding the canonical cell
+ *  and comparing hashes, so any other encoding of the same text is refused too. */
 export function isRevokePayload(boc: string): boolean {
     try {
         const c = Cell.fromBase64(boc);
@@ -32,7 +34,10 @@ export function isRevokePayload(boc: string): boolean {
         const sl = c.beginParse();
         if (sl.loadUint(32) !== 0) return false;
         const text = sl.loadStringTail();
-        return text.startsWith(REVOKE_PREFIX) && /^[A-Za-z0-9+/=_-]{16,128}$/.test(text.slice(REVOKE_PREFIX.length));
+        if (!text.startsWith(REVOKE_PREFIX)) return false;
+        const key = text.slice(REVOKE_PREFIX.length);
+        if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return false;
+        return Cell.fromBase64(revokePayloadBoc(key)).hash().equals(c.hash());
     } catch { return false; }
 }
 
