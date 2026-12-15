@@ -1,6 +1,7 @@
 {
   "name": "twinseal-security-lint",
   "private": true,
+  "license": "BUSL-1.1",
   "description": "Lint tools for .github/workflows/chat-security-scan.yml (eslint.security.cjs). Not part of the app or the chat server.",
   "devDependencies": {
     "@microsoft/eslint-plugin-sdl": "1.1.0",
