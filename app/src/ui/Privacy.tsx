@@ -21,6 +21,27 @@ export function useGiftOrigin(nft: Address | null | undefined): string | null {
     return line;
 }
 
+/** The same lookup for the Sell screens, which also need to know whether it is still running:
+ *  a gift's warning must not be skippable while it loads (8-AI review, part 17). A failed lookup
+ *  ends the wait (best effort), so selling never hangs on the indexer. */
+export function useGiftOriginCheck(nft: Address | null | undefined): { line: string | null; loading: boolean } {
+    const key = nft ? nft.toRawString() : '';
+    const first = nft ? cachedGiftOrigin(nft) : null;
+    const [state, setState] = useState<{ key: string; line: string | null; loading: boolean }>({ key, line: first ?? null, loading: !!nft && first === undefined });
+    useEffect(() => {
+        if (!nft) { setState({ key, line: null, loading: false }); return; }
+        const now = cachedGiftOrigin(nft);
+        if (now !== undefined) { setState({ key, line: now, loading: false }); return; }
+        let live = true;
+        setState({ key, line: null, loading: true });
+        giftOrigin(nft).then((l) => { if (live) setState({ key, line: l ?? null, loading: false }); })
+            .catch(() => { if (live) setState({ key, line: null, loading: false }); });
+        return () => { live = false; };
+    }, [key]);
+    // Until the effect for a new item has run, the old item's answer must not count.
+    return state.key === key ? { line: state.line, loading: state.loading } : { line: null, loading: !!nft };
+}
+
 /** Before listing or a private deal: the seller ticks that they saw the gift's public line. */
 export function GiftOriginWarning({ line, ack, onAck }: { line: string | null; ack: boolean; onAck: (v: boolean) => void }) {
     if (!line) return null;

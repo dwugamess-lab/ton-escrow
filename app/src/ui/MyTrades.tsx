@@ -21,22 +21,32 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
     const [soldByOffer, setSoldByOffer] = useState<string[]>([]);
     // .ton domains in my live listings: their yearly renewal (security review 13 Dec 2026).
     const [domains, setDomains] = useState<Record<string, DomainCheck>>({});
-    const key = items.map((i) => i.c.address.toString()).join(',') + me;
+    // State changes count too (a listing closing, an item delivered), not only new addresses (8-AI review, part 17).
+    const key = items.map((i) => `${i.c.address.toString()}:${i.st.s.closed ? 1 : 0}${i.st.kind === 'sale' && i.st.s.active ? 'a' : ''}:${i.st.s.nftTo ? i.st.s.nftTo.toRawString() : ''}`).join(',') + '|' + me;
+    // A wallet switch clears every answer about the old wallet at once (8-AI review, part 17).
+    useEffect(() => { setOffersOnMine([]); setStuck([]); setSoldByOffer([]); setDomains({}); }, [me]);
     useEffect(() => {
-        if (!meA) { setOffersOnMine([]); setStuck([]); return; }
-        const open = items.filter((i) => i.st.kind === 'offer' && !i.st.s.closed && now < Number(i.st.s.cfg.expiry) && !i.st.s.cfg.buyer.equals(meA));
-        Promise.all(open.map(async (i) => ((await nftData(i.st.s.cfg.nft))?.owner.equals(meA) ? i.c.address.toString() : null)))
-            .then((r) => setOffersOnMine(r.filter((x): x is string => !!x)));
+        if (!meA) return;
+        // Answers for an earlier wallet or item list must never land after a switch (8-AI review, part 17).
+        let live = true;
+        const nowS = Math.floor(Date.now() / 1000);
+        const owner = (nft: Address) => nftData(nft).then((d) => d?.owner ?? null).catch(() => null);
+        const open = items.filter((i) => i.st.kind === 'offer' && !i.st.s.closed && nowS < Number(i.st.s.cfg.expiry) && !i.st.s.cfg.buyer.equals(meA));
+        Promise.all(open.map(async (i) => ((await owner(i.st.s.cfg.nft))?.equals(meA) ? i.c.address.toString() : null)))
+            .then((r) => { if (live) setOffersOnMine(r.filter((x): x is string => !!x)); });
         const done = items.filter((i) => i.st.s.closed && i.st.s.nftTo && i.st.s.nftTo.equals(meA));
-        Promise.all(done.map(async (i) => ((await nftData(i.st.s.cfg.nft))?.owner.equals(i.c.address) ? i.c.address.toString() : null)))
-            .then((r) => setStuck(r.filter((x): x is string => !!x)));
+        Promise.all(done.map(async (i) => ((await owner(i.st.s.cfg.nft))?.equals(i.c.address) ? i.c.address.toString() : null)))
+            .then((r) => { if (live) setStuck(r.filter((x): x is string => !!x)); });
         // Accepted offers where someone else was the buyer: did this wallet send the item in?
         const accepted = items.filter((i) => i.st.kind === 'offer' && i.st.s.closed && i.st.s.nftTo && i.st.s.nftTo.equals(i.st.s.cfg.buyer) && !i.st.s.cfg.buyer.equals(meA));
         const myDomains = items.filter((i) => i.st.kind === 'sale' && !i.st.s.closed && i.st.s.active && i.st.s.cfg.seller.equals(meA) && isTonDnsCollection(i.st.s.cfg.collection));
-        Promise.all(myDomains.map(async (i) => [i.c.address.toString(), await checkDomainNow(i.st.s.cfg.nft)] as const))
-            .then((r) => setDomains(Object.fromEntries(r))).catch(() => { /* checked again on the next refresh */ });
+        // One domain that can't be read must not hide the others' renewal notes.
+        Promise.all(myDomains.map(async (i) => [i.c.address.toString(), await checkDomainNow(i.st.s.cfg.nft).catch(() => null)] as const))
+            .then((r) => { if (live) setDomains(Object.fromEntries(r.filter((x): x is readonly [string, DomainCheck] => !!x[1]))); });
         if (!accepted.length) setSoldByOffer([]);
-        else nftSentTo(meA).then((sent) => setSoldByOffer(accepted.filter((i) => sent.has(i.c.address.toRawString())).map((i) => i.c.address.toString())));
+        else nftSentTo(meA).then((sent) => { if (live) setSoldByOffer(accepted.filter((i) => sent.has(i.c.address.toRawString())).map((i) => i.c.address.toString())); })
+            .catch(() => { /* checked again on the next refresh */ });
+        return () => { live = false; };
     }, [key]);
 
     const rows: Row[] = [];

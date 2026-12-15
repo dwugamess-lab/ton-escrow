@@ -15,6 +15,14 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 15 Dec 2026
+- **Eight-AI cross-check, part 17 (the Sell screens, the item picker and My trades).** Signature 2 of a new listing now
+  locks the item only into the listing made in that same flow: listings of the item that already existed when you
+  started are left out, and so is any listing whose creation time is unknown. If the app can't prepare signature 2
+  on a busy network, it now says so (nothing is sent) instead of a button that does nothing. A .ton domain whose
+  renewal and auction state can't be read can no longer be listed until a retry reads it, and an unreadable
+  Telegram top-up is shown as unknown instead of zero. The "this gift's public page names people" note can't be
+  skipped while it is still loading. My trades drops late answers that belong to a wallet you switched away from,
+  re-checks when a trade changes state, and one unreadable .ton domain no longer hides the others' renewal notes.
 - **Eight-AI cross-check, part 16 (the market screen and the "check before you sign" sheet).** The sign sheet now
   shows "Twinseal-verified" only when the screen that built it has confirmed the item with its collection (an
   explicit yes/no, not the collection's name text), and the short sheets (change price, cancel, withdraw, commit)
@@ -608,6 +616,11 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-58 | Low | Short sign sheets (change price, cancel, withdraw, commit, deliver) did not show the address the wallet sends to | Fixed: every sheet shows the full address; a move without an item card shows where the item moves to (Meta AI, ChatGPT, DeepSeek, Mistral; part 16) |
 | W-59 | Low | A quick double tap could open two wallet requests; an older send's status checks could overwrite a newer one's; checks stopped after about 96 s although the wallet may still send the message for 5 minutes; a failed name load was never retried | Fixed: one request at a time, a new request ends the old checks, checks continue quietly until the wallet's deadline, and name loads retry (Gemini, ChatGPT, DeepSeek, Mistral, Perplexity; part 16) |
 | W-60 | Low | A listing check that failed because the network was busy kept Buy off for the whole visit; a failed domain or collection lookup gave no message | Fixed: such checks run again on the next market refresh, up to 3 times, one at a time per listing; the lookups now show "couldn't check" messages (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 16) |
+| W-61 | Low | Sell step 4 could accept a listing with no known creation time (only the seller's own listing of the same item at the same price, so nothing could be lost), and a phone clock more than 5 minutes fast left the screen waiting | Fixed: listings of the item that existed at signature 1 are excluded, a known creation time is required, the newest match wins, 30 minutes of clock slack, and a "Didn't sign it? Go back" button (Claude, ChatGPT, Gemini, Grok, DeepSeek, Mistral, Perplexity, Meta AI; part 17) |
+| W-62 | Low | "Continue: signature 2" did nothing if reading the item failed on a busy network | Fixed: the error is shown with "Nothing was sent" (Claude, Gemini, Mistral; part 17) |
+| W-63 | Low-Medium | The Sell review step let a .ton domain be listed when its renewal and auction state couldn't be read, showed an unreadable Telegram top-up as 0, and could take a late answer for another item | Fixed: unreadable domain state blocks Start with "Try again", an unknown top-up is said (the signature 2 sheet shows the exact amount), late answers are dropped, and an item with no collection explains why Start is off (ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 17) |
+| W-64 | Low | The gift "public page names people" note could be skipped while it was still loading | Fixed: Continue and Review wait for the lookup; a failed lookup ends the wait (Gemini, DeepSeek, Perplexity, Meta AI; part 17) |
+| W-65 | Low | My trades background checks had no guard after a wallet switch, no error handling, and did not re-run when a trade changed state; one unreadable domain hid all renewal notes | Fixed: late answers dropped, every lookup caught, state changes re-run the checks, a wallet switch clears old answers, domains checked one by one (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 17) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
