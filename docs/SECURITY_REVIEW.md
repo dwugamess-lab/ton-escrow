@@ -41,6 +41,12 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   characters (such as Hangul fillers and hidden tag characters) are removed from names, and long names are never
   cut in the middle of an emoji; and the owner page warns if the owner or fee wallet on the chain differ from the
   ones the app was built for.
+  From part 15: in "Make an offer", a slow answer for an earlier search can no longer put a different item under
+  the price you typed, and a lookup that fails says so instead of "not a Telegram collectible"; an item page whose
+  trade could not be read just now is shown as old data with Buy off; a trade the chain says was never set up can
+  no longer make the market re-read the same history on every refresh; a new-listing link waits until the history
+  is fully read before saying the listing is gone; refreshes asked for while one runs are no longer dropped; and the
+  owner and deploy pages say they are for the team only.
 
 ### 13 Dec 2026
 - **Whole-system review, eight-AI cross-check (in progress).** ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
@@ -584,6 +590,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-50 | Low | The market copy kept on the device kept its scan point even when trades were left out (more than 3,000, or an entry that couldn't be read back), so those trades could stay missing; its label lists, scan point and scan gaps were not size- or order-checked | Fixed: the scan point is dropped whenever a saved trade is left out, so the next visit reads the whole history; duplicates are dropped, a saved name or picture is kept only for an item of a trade that came back, label lists and numbers are capped, a gap must end below where it starts, and a future save time is ignored (Mistral, Perplexity, DeepSeek, ChatGPT, Gemini, Meta AI; part 14 and its debate) |
 | W-51 | Low | Item names and wallet notes kept some invisible characters (Hangul fillers, combining grapheme joiner, braille blank, invisible operators, tag characters), and long names could be cut in the middle of an emoji | Fixed: one shared list removes them everywhere, and names are cut by whole characters (Mistral, Perplexity; part 14) |
 | W-52 | Low | The owner page used the owner and fee wallet it read from the chain without comparing them with the ones the app was built for | Fixed: it warns, before any order is prepared, if either differs (Perplexity; part 14) |
+| W-53 | Low | In "Make an offer", a slow lookup answer could replace a newer one, so the form could show a different item than the one searched for, and a failed lookup was reported as "not a Telegram collectible" | Fixed: only the newest lookup fills the form, editing clears the old item, Enter waits, and failed lookups say "couldn't check" (Mistral, Perplexity, ChatGPT; part 15) |
+| W-54 | Low | One trade the registry announced but whose setup failed on-chain would stop the market from ever saving its scan point, so every refresh read the same history again | Fixed: a trade the chain says does not exist on 3 refreshes in a row, at least 2 minutes after the registry announced it, no longer holds the scan point back; read errors never count (Perplexity; part 15) |
+| W-55 | Low | An item page kept showing a listing's last state as current after its trade dropped out of the live list, and a new-listing link said "no longer for sale" while older history was still being read | Fixed: such a page is marked as old data with no checks (Buy stays off), and the link is tried again until the history is fully read (ChatGPT, Gemini, Perplexity; part 15) |
+| W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 
