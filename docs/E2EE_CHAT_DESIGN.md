@@ -36,7 +36,7 @@ secrecy and no post-compromise security.
 ## 3. Tying keys to the wallet
 - Key log per wallet: linear chain, sequence numbers, each entry signs the previous hash; entries: add device,
   account-key generation, renew device, remove device. Raw addresses `0:hex`.
-- Add a device: signature of an existing device (same code on both screens; normal path), or the wallet: TON
+- Add a device: signature of an existing device (the new device shows a 6-digit code that the person types on the existing device; normal path), or the wallet: TON
   Connect signData text ("Add Twinseal chat device 'iPhone', code 4F2A-91C3, for wallet 0:…") when the wallet
   lists SignData at runtime, else ton_proof with payload = 96 hex chars (single-use server nonce + device-card
   hash), and the app says which method it uses. Wallet-only adds wait 24 h unless an existing device approves;

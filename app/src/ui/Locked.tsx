@@ -523,9 +523,9 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
             {s.phase === 'joining' && (
                 <div className="lockcard small" role="status">
                     <b>Approve this device on your other device.</b>
-                    <div>Open Twinseal there, open any chat, tap ⋯ then Devices, and approve the request that shows this code:</div>
+                    <div>Open Twinseal there, open any chat, tap ⋯ then Devices, tap Approve, and type this code there:</div>
                     <div className="paircode" aria-label={'Code ' + s.code.split('').join(' ')}>{s.code.slice(0, 3)} {s.code.slice(3)}</div>
-                    <div className="muted2">Only approve if both screens show the same code. Waiting… (the request lasts about 14 minutes)</div>
+                    <div className="muted2">Never read this code to anyone or type it on a device you don't hold. Waiting… (the request lasts about 14 minutes)</div>
                     <div><button className="link" onClick={v.cancelJoin}>Cancel</button></div>
                 </div>
             )}
