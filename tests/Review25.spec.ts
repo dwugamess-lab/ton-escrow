@@ -70,3 +70,25 @@ describe('part 25 round 1: Perplexity and Meta findings', () => {
         expect((s.match(/\| sed 's\/::\/: :\/g'/g) || []).length).toBe(3);
     });
 });
+
+describe('part 25 round 1: ChatGPT D and G', () => {
+    it('the Mini App build runs on its own machine; the hosting token only reaches a fresh publish job that never ran build code', () => {
+        const s = wf('deploy-app.yml');
+        const build = s.slice(s.indexOf('\n  build:'), s.indexOf('\n  publish:'));
+        const publish = s.slice(s.indexOf('\n  publish:'));
+        expect(build).toContain('npm run build');
+        expect(build).not.toContain('TGCLOUD_TOKEN');
+        expect(build).toMatch(/upload-artifact@[0-9a-f]{40}/);
+        expect(publish).not.toContain('npm run build');
+        expect(publish).toMatch(/run: npm ci --ignore-scripts\n/);
+        expect(publish).toMatch(/download-artifact@[0-9a-f]{40}/);
+        expect(publish.indexOf('download-artifact')).toBeLessThan(publish.indexOf('TGCLOUD_TOKEN'));
+        expect(publish).toMatch(/needs: build/);
+    });
+    it('a TSA crash, time-out or missing report turns the scan red (after the reports are saved)', () => {
+        const s = wf('security-scan.yml');
+        expect((s.match(/FAILED="\$FAILED /g) || []).length).toBe(2);
+        expect(s).toMatch(/echo "::error::TSA did not finish for:\$FAILED"\n\s+exit 1/);
+        expect(s.slice(s.indexOf('TSA did not finish')).match(/upload-artifact@[0-9a-f]{40}[^\n]*\n\s+if: always\(\)/)).not.toBeNull();
+    });
+});

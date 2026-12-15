@@ -83,6 +83,7 @@ jobs:
       - name: Run TSA on each contract
         run: |
           mkdir -p reports
+          FAILED=""
           # TSA calls the Tact compiler itself; make the project's copy reachable.
           export PATH="$PWD/node_modules/.bin:$PATH"
           for c in Marketplace Sale Offer Deal; do
@@ -90,8 +91,11 @@ jobs:
             set +e
             timeout 25m java -Xmx6g -jar /tmp/tsa/tsa-cli.jar tact -c tact.config.json -p Marketplace -i "$c" \
               --no-user-errors --timeout 900 -o "reports/tsa-$c.sarif" > "reports/tsa-$c.log" 2>&1
-            echo "exit $?"
+            code=$?
+            echo "exit $code"
             set -e
+            # A crash, time-out or missing report must not look like a clean run (part 25 review, round 1).
+            if [ $code -ne 0 ] || ! jq -e '.runs' "reports/tsa-$c.sarif" >/dev/null 2>&1; then FAILED="$FAILED $c(exit $code)"; fi
             tail -40 "reports/tsa-$c.log" | cut -c1-400 | sed 's/::/: :/g'
             ls -la "reports/tsa-$c.sarif" 2>/dev/null && head -c 1500 "reports/tsa-$c.sarif" | sed 's/::/: :/g'; echo
             echo "::endgroup::"
@@ -112,6 +116,7 @@ jobs:
               tail -15 "reports/tsa-state-$c.log" | cut -c1-400 | sed 's/::/: :/g'
             done
             set -e
+            if [ $code -ne 0 ] || ! jq -e '.runs' "reports/tsa-state-$c.sarif" >/dev/null 2>&1; then FAILED="$FAILED $c-live-state(exit $code)"; fi
             echo "::endgroup::"
           done
           echo '--- TSA results per contract (exit code, instruction, count) ---'
@@ -132,6 +137,12 @@ jobs:
               jq -r '.runs[].results[] | "  - " + (.ruleId // "?") + ": " + (.message.text // "")' "$f" 2>/dev/null | head -20 || true
             done
           } >> "$GITHUB_STEP_SUMMARY"
+          # Reports are saved by the next step (always), then the run goes red.
+          if [ -n "$FAILED" ]; then
+            echo "- **TSA did not finish for:**$FAILED" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::TSA did not finish for:$FAILED"
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: tsa-report, path: reports/ }
