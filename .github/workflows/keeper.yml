@@ -67,13 +67,19 @@ jobs:
         run: npm run build
       # Remember which registry transactions were already scanned, so every
       # run only reads new ones and older offers/deals are never skipped.
+      # The saved state only lives for one calendar week (the week is part of the cache key), so every week
+      # starts with a full walk of the registry history, whatever a saved file says (part 24 review).
+      - name: This week
+        id: week
+        if: steps.check.outputs.ready == 'true'
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: Restore keeper state
         if: steps.check.outputs.ready == 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: keeper-state.json
-          key: keeper-state-${{ env.NETWORK }}-${{ github.run_id }}
-          restore-keys: keeper-state-${{ env.NETWORK }}-
+          key: keeper-state-${{ env.NETWORK }}-${{ steps.week.outputs.week }}-${{ github.run_id }}
+          restore-keys: keeper-state-${{ env.NETWORK }}-${{ steps.week.outputs.week }}-
       - name: Run one keeper sweep
         if: steps.check.outputs.ready == 'true'
         env:
@@ -87,4 +93,4 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: keeper-state.json
-          key: keeper-state-${{ env.NETWORK }}-${{ github.run_id }}
+          key: keeper-state-${{ env.NETWORK }}-${{ steps.week.outputs.week }}-${{ github.run_id }}

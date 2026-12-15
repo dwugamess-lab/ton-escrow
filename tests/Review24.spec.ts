@@ -213,3 +213,13 @@ describe('part 24 (Perplexity half 2): checker and scanner', () => {
         expect(wf).toMatch(/message hidden: it can quote the value/);
     });
 });
+
+describe('part 24 debate round 2: the saved keeper state lives one week', () => {
+    it('the cache key carries the ISO week, so a new week always starts fresh', () => {
+        const wf = readFileSync(__dirname + '/../.github/workflows/keeper.yml', 'utf8');
+        expect(wf).toMatch(/date -u \+%G-W%V/);
+        const keys = wf.match(/(?:key|restore-keys): keeper-state-[^\n]*/g)!;
+        expect(keys.length).toBe(3);
+        for (const k of keys) expect(k).toMatch(/steps\.week\.outputs\.week/);
+    });
+});
