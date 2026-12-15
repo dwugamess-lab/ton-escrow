@@ -59,7 +59,7 @@ describe('cards use chain data only', () => {
     });
     it('offer card: expiry and accepted/withdrawn from the contract', () => {
         expect(tradeFromChain(offer(), NOW)).toMatchObject({ kind: 'offer', open: true, expiry: NOW + 3600, priceNano: 390_000_000_000n });
-        expect(tradeFromChain(offer({ expiry: NOW - 1 }), NOW)).toMatchObject({ open: false, stage: 'Expired' });
+        expect(tradeFromChain(offer({ expiry: NOW - 1 }), NOW)).toMatchObject({ open: false, stage: 'Expired, GRAM not yet returned' });
         expect(tradeFromChain(offer({ closed: true, nftTo: BUYER }), NOW).stage).toBe('Accepted');
         expect(tradeFromChain(offer({ closed: true, nftTo: STRANGER }), NOW).stage).toBe('Withdrawn or closed');
     });
