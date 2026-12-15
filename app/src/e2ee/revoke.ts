@@ -7,7 +7,7 @@
 // providers (toncenter and tonapi), page by page back to a start time, and both must agree. If they
 // disagree or a read fails, the check fails visibly (chat stops), never silently.
 
-import { Address, beginCell } from '@ton/core';
+import { Address, Cell, beginCell } from '@ton/core';
 import type { FetchLike, Providers } from './peer';
 import { KEY32_RE } from './keylog';
 
@@ -23,6 +23,23 @@ export type Tx = { lt: string; utime: number; to: string | null; comment: string
 export function revokeComment(deviceSignPk: string): string {
     if (!KEY32_RE.test(deviceSignPk)) throw new RevocationError('bad device key');
     return REVOKE_PREFIX + deviceSignPk;
+}
+
+/** The body must be exactly a text comment "twinseal-revoke v1 <key>" (op 0), nothing else:
+ *  a 43-char device key, no references, no extra bits. Checked by rebuilding the canonical cell
+ *  and comparing hashes, so any other encoding of the same text is refused too. */
+export function isRevokePayload(boc: string): boolean {
+    try {
+        const c = Cell.fromBase64(boc);
+        if (c.refs.length) return false;
+        const sl = c.beginParse();
+        if (sl.loadUint(32) !== 0) return false;
+        const text = sl.loadStringTail();
+        if (!text.startsWith(REVOKE_PREFIX)) return false;
+        const key = text.slice(REVOKE_PREFIX.length);
+        if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return false;
+        return Cell.fromBase64(revokePayloadBoc(key)).hash().equals(c.hash());
+    } catch { return false; }
 }
 
 /** The TON Connect message body: a plain text comment (op 0 + text). */
@@ -136,9 +153,9 @@ async function scanOnce(fetchFn: FetchLike, p: Providers, wallet: string, revoke
 }
 
 type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void };
-export const PAID_KEEP_S = 86400;
+export const PAID_KEEP_S = 7 * 86400;
 /**
- * Removals already paid on-chain from this phone (target device key -> time), kept one day (item 67 review, M18):
+ * Removals already paid on-chain from this phone (target device key -> time), kept 7 days (item 67 review M18, part 22 review):
  * a retry after a failed log step must not ask for the 0.01 GRAM again. Storage trouble only means asking again.
  */
 export function paidMemory(store: () => KV | null, key: string, clock = () => Math.floor(Date.now() / 1000)) {

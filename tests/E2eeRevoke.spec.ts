@@ -188,8 +188,9 @@ describe('on-chain device removal (item 61)', () => {
 });
 
 describe('a paid removal is not paid twice (item 67 M18)', () => {
-    it('remembers a paid removal for one day, then forgets it', () => {
+    it('remembers a paid removal for 7 days (part 22 review), then forgets it', () => {
         const { paidMemory, PAID_KEEP_S } = require('../app/src/e2ee/revoke');
+        expect(PAID_KEEP_S).toBe(7 * 86400);
         const mem: Record<string, string> = {};
         let now = 1_000_000;
         const p = paidMemory(() => ({ getItem: (k: string) => mem[k] ?? null, setItem: (k: string, v: string) => { mem[k] = v; } }), 'paid', () => now);

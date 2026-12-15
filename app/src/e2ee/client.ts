@@ -416,7 +416,7 @@ export async function stopWaitingDevice(api: ChatClient, device: DeviceHandle, p
     await api.keyCancel(b64url(device.signer.signPk), b64url(sig));
 }
 
-// A removal whose 0.01 GRAM was already sent, kept on this phone for a day, so a retry after a failed log step
+// A removal whose 0.01 GRAM was already sent, kept on this phone for 7 days (part 22 review), so a retry after a failed log step
 // finishes the log step without paying again (item 67 review, M18).
 const paid = paidMemory(() => (typeof localStorage === 'undefined' ? null : localStorage), `e2ee_revoke_paid_${NETWORK}`);
 const removalPaid = (target: string) => paid.has(target);
@@ -446,7 +446,7 @@ async function landRemoval(api: ChatClient, r: { pending: boolean; readyAt?: num
     return false;
 }
 // Says only what is known: the wallet sent it; nobody has seen it on the blockchain yet (round 2, Perplexity).
-export const REMOVAL_SLOW = "Your wallet sent the removal, but the blockchain doesn't show it yet. Once it does (usually within a few minutes), your other devices and the people you chat with treat that device as removed. Open Devices again in a few minutes. You won't pay again if you retry today, and without the transaction the removal still goes through after 24 hours.";
+export const REMOVAL_SLOW = "Your wallet sent the removal, but the blockchain doesn't show it yet. Once it does (usually within a few minutes), your other devices and the people you chat with treat that device as removed. Open Devices again in a few minutes. You won't pay again if you retry within 7 days, and without the transaction the removal still goes through after 24 hours.";
 
 /**
  * Remove a device: first the on-chain transaction from the person's own wallet (sendTx asks TON
@@ -534,12 +534,20 @@ export const REMOVED_KEYS_LEFT = "This device is removed from locked chat, but i
 export async function removeWithWallet(api: ChatClient, me: string, target: string,
     walletProof: (payload: string) => Promise<WalletProof>, sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
     await payRemovalOnce(target, sendTx);
-    const r = await api.keyLog(me);
-    const now = Math.floor(Date.now() / 1000);
-    const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'remove', time: now, target });
-    const { nonce } = await api.keyNonce();
-    const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
-    const step = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    let step: { pending: boolean; readyAt?: number };
+    try {
+        const r = await api.keyLog(me);
+        const now = Math.floor(Date.now() / 1000);
+        const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'remove', time: now, target });
+        const { nonce } = await api.keyNonce();
+        const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
+        step = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    } catch (e) {
+        // The 0.01 GRAM already left the wallet (now or on an earlier try): say so, so the person isn't told "nothing
+        // changed"; the paid mark is kept, so a retry only asks for the free approval (part 22 review, M18).
+        if (REVOKE_ADDRESS && removalPaid(target)) throw Object.assign(e instanceof Error ? e : new Error(String(e)), { revokeTxSent: true });
+        throw e;
+    }
     // The removed device may know the backup code: marked as soon as the removal is accepted, also when it still
     // has to land (round 2, Perplexity).
     await markBackupExposed().catch(() => false);
