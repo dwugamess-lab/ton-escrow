@@ -99,8 +99,9 @@ export function GiftOriginLine({ line }: { line: string | null }) {
 export const EXPOSURE_RECHECK_MS = 10 * 60_000;
 const checkedAt = new Map<string, { e: Exposure | null; at: number }>();
 const checked = {
-    has: (w: string) => { const c = checkedAt.get(w); return !!c && Date.now() - c.at < EXPOSURE_RECHECK_MS; },
-    get: (w: string) => { const c = checkedAt.get(w); return c && Date.now() - c.at < EXPOSURE_RECHECK_MS ? c.e : undefined; },
+    /** One read: the fresh answer, or undefined when there is none (expiry checked once). */
+    peek: (w: string): { e: Exposure | null } | undefined => { const c = checkedAt.get(w); return c && Date.now() - c.at < EXPOSURE_RECHECK_MS ? { e: c.e } : undefined; },
+    get: (w: string) => checked.peek(w)?.e,
     set: (w: string, e: Exposure | null) => { checkedAt.set(w, { e, at: Date.now() }); },
 };
 
@@ -112,7 +113,8 @@ export function WalletPrivacyNote({ wallet }: { wallet: string }) {
     const [hidden, setHidden] = useState(false);
     useEffect(() => {
         setHidden(false);
-        if (checked.has(wallet)) { setState({ wallet, found: checked.get(wallet) }); return; }
+        const hit = checked.peek(wallet);
+        if (hit) { setState({ wallet, found: hit.e }); return; }
         setState({ wallet, found: undefined });
         let live = true;
         let addr: Address;
