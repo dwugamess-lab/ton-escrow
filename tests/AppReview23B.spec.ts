@@ -1,0 +1,70 @@
+// Whole-system review part 23 findings, applied to PR 97's Devices sheet / older messages / removeDevice (part 23B).
+import path from 'path';
+import { readFileSync } from 'fs';
+import { approveCheck } from '../app/src/e2ee/deviceCheck';
+
+const read = (f: string) => readFileSync(path.join(__dirname, '..', f), 'utf8');
+const devices = read('app/src/ui/Devices.tsx');
+const older = read('app/src/ui/Older.tsx');
+const client = read('app/src/e2ee/client.ts');
+const locked = read('app/src/ui/Locked.tsx');
+
+describe('part 23B: removal payment', () => {
+    it('a failure after the 0.01 GRAM went out is tagged, and the sheet never says "Nothing changed" for it', () => {
+        expect(client).toMatch(/if \(removalPaid\(target\)\) throw Object\.assign\(e instanceof Error \? e : new Error\(String\(e\)\), \{ revokeTxSent: true \}\);/);
+        expect(client).toMatch(/const \{ state \} = await paidStep\(\(\) => myCheckedLog\(api, me, device\)\);/);
+        const i = devices.indexOf('export function deviceRemoveErrorText');
+        const body = devices.slice(i, i + 900);
+        expect(body.indexOf('revokeTxSent')).toBeLessThan(body.indexOf('Nothing changed'));
+        expect(devices).toMatch(/\(e\) => deviceRemoveErrorText\(e, nameOf\(d\.name\)\)\);/);
+    });
+});
+
+describe('part 23B: Devices sheet', () => {
+    it('every device name is shown through plainLabel', () => {
+        expect(devices).toMatch(/const nameOf = \(n: string\) => plainLabel\(n\) \|\| 'Unnamed device';/);
+        for (const n of ['o.waiting.name', 'j.card.name', 'd.name', 'confirm.device.name', 'confirm.join.card.name', 'confirm.name']) expect(devices).toContain(`nameOf(${n})`);
+        expect(devices).not.toMatch(/\{(o\.waiting|j\.card|d|confirm\.device|confirm\.join\.card)\.name\}/);
+        expect(devices).toContain('alsoRemoves.map(nameOf)');
+    });
+    it('the approver types the code; the sheet never shows it; a twin code is refused', () => {
+        expect(devices).not.toMatch(/paircode inline/);
+        expect(devices).not.toMatch(/Does the new device show/);
+        expect(devices).toMatch(/disabled=\{busy \|\| check !== 'ok'\}/);
+        expect(locked).toMatch(/tap Approve, and type this code there/);
+        const a = { code: '123456' }, b = { code: '654321' };
+        expect(approveCheck(a, '123456', [a, b])).toBe('ok');
+        expect(approveCheck(a, '123 456', [a, b])).toBe('ok');
+        expect(approveCheck(a, '123457', [a, b])).toBe('wrong');
+        expect(approveCheck(a, '123456', [a, { code: '123456' }])).toBe('twin');
+        expect(approveCheck({ code: null }, '', [])).toBe('wrong');
+        expect(approveCheck({ code: '12345' }, '12345', [])).toBe('wrong');
+    });
+    it('one action at a time, newest refresh wins, a stale approve card closes', () => {
+        expect(devices).toMatch(/if \(busyNow\.current\) return; \/\/ one action at a time/);
+        expect(devices).toMatch(/const no = \+\+loadNo\.current;/);
+        expect(devices).toMatch(/if \(no !== loadNo\.current\) return;/);
+        expect(devices).toMatch(/cf\?\.kind === 'approve' && !next\.joins\.some\(\(j\) => j\.rid === cf\.join\.rid && j\.state === 'ready' && j\.code === cf\.join\.code\) \? null : cf/);
+    });
+    it('Close and the backdrop wait while busy; key + kind + date on the remove confirm; honest remove text; new backup code', () => {
+        expect(devices).toMatch(/onClick=\{\(\) => \{ if \(!busy\) onClose\(\); \}\}/);
+        expect(devices).toMatch(/<button className="ghost" disabled=\{busy\} onClick=\{onClose\}>/);
+        expect(devices).toMatch(/key \{keyTag\(confirm\.device\.signPk\)\} · added \{day\(confirm\.device\.addedAt\)\}/);
+        expect(devices).toMatch(/Messages it already opened stay on it\./);
+        expect(devices).toMatch(/Lost the code or didn't write it down\?/);
+        expect(devices).toMatch(/setConfirm\(\{ kind: 'stop'/);
+        expect(devices).toMatch(/setConfirm\(\{ kind: 'backupOff' \}\)/);
+    });
+});
+
+describe('part 23B: older messages', () => {
+    it('plain errors that do not stick, one open at a time, opens when locked chat turns on, hidden when off, honest copy text', () => {
+        expect(older).toMatch(/if \(items \|\| !v\.active \|\| opening\.current\) return;/);
+        expect(older).toMatch(/chatErrorText\(e\)/);
+        expect(older).toMatch(/useEffect\(\(\) => \{ if \(open && v\.active && !items\) void load\(\); \}, \[open, v\.active\]\)/);
+        expect(older).toMatch(/if \(!v\.active\) \{ setItems\(null\); setError\(''\); \}/);
+        expect(older).toMatch(/Copied \$\{plain\.length\} message/);
+        expect(older).toMatch(/don't carry the sender's own signature/);
+        expect(older).toMatch(/navigator\.clipboard \? navigator\.clipboard\.writeText/);
+    });
+});

@@ -398,7 +398,7 @@ export async function askToJoin(api: ChatClient, device: DeviceHandle, name: str
 /** An existing device approves a join request (instant: no 24 h wait, it's signed by a device). */
 export async function approveJoin(api: ChatClient, me: string, device: DeviceHandle, join: JoinRow): Promise<void> {
     // Only after both halves are in and the code was shown on both screens (item 67 review, H3).
-    if (join.state !== 'ready' || !join.code) throw new Error('Tap "Show code" first and compare the code on both screens.');
+    if (join.state !== 'ready' || !join.code) throw new Error('Tap "Make the code" first, then type the code the new device shows.');
     const card = { ...join.card, name: '' };
     const { state } = await myCheckedLog(api, me, device);
     const now = Math.floor(Date.now() / 1000);
@@ -461,7 +461,15 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
     // The screen never offers this; if anything asks, nothing is paid for a step that wouldn't be sent (Meta W3).
     if (target === self) throw new Error('To take this device out, use "Remove this device" on it.');
     await payRemovalOnce(target, sendTx);
-    const { state } = await myCheckedLog(api, me, device);
+    // A failure between the payment and an accepted log step says the 0.01 GRAM already went out (the paid mark is
+    // kept, so a retry only asks for the free step), never "nothing changed" (part 23 review).
+    const paidStep = async <T,>(f: () => Promise<T>): Promise<T> => {
+        try { return await f(); } catch (e) {
+            if (removalPaid(target)) throw Object.assign(e instanceof Error ? e : new Error(String(e)), { revokeTxSent: true });
+            throw e;
+        }
+    };
+    const { state } = await paidStep(() => myCheckedLog(api, me, device));
     let byWallet = false;
     if (target !== self) {
         const now = Math.floor(Date.now() / 1000);
@@ -469,13 +477,17 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
         // This device may sign the removal only for a device added through it, and never to end up alone with
         // its own tree; otherwise the wallet signs the step (item 67 review, F1-F3).
         if (deviceRemoveBlock(state, self, target, now) === null) {
-            const sig = await device.signer.signRaw(entrySigMessage(entry));
-            await api.keyStep(entry, { by: 'device', device: self, sig: b64url(sig) });
+            await paidStep(async () => {
+                const sig = await device.signer.signRaw(entrySigMessage(entry));
+                return api.keyStep(entry, { by: 'device', device: self, sig: b64url(sig) });
+            });
         } else {
             if (!walletProof) throw new Error('Removing this device needs your wallet to approve it.');
-            const { nonce } = await api.keyNonce();
-            const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
-            const r = await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+            const r = await paidStep(async () => {
+                const { nonce } = await api.keyNonce();
+                const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
+                return api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+            });
             byWallet = true;
             await markBackupExposed().catch(() => false); // also when it still has to land (round 2, Perplexity)
             if (!(await landRemoval(api, r))) throw new Error(REMOVAL_SLOW); // paid mark kept: a retry won't pay again

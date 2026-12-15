@@ -2,12 +2,13 @@
 //  - Before the switch date: a notice with "Copy older messages", so people can keep their own copy.
 //  - After: a separate, clearly labelled section that only this person can open (sealed to their own
 //    key). Never mixed in with locked messages and never shown as verified.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { chatErrorText } from '../chatCore';
 import type { ChatClient, ChatDetail, ChatMessage } from '../chatCore';
 import type { LockedView } from './Locked';
 import type { LegacyItem } from '../e2ee/legacy';
 
-const LABEL = "Older messages, from before end-to-end encryption. Twinseal's server could read these.";
+const LABEL = "Older messages, from before end-to-end encryption. Twinseal's server could read these and moved them here. Unlike locked messages, they don't carry the sender's own signature.";
 const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const dateOnly = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -19,8 +20,8 @@ export function LegacyNotice({ chat, otherName }: { chat: ChatDetail; otherName:
     const [copied, setCopied] = useState('');
     const plain = chat.messages.filter((m: ChatMessage) => !m.locked && m.text);
     if (!chat.legacyNotice || !plain.length) return null;
-    const copy = () => navigator.clipboard?.writeText(olderAsText(plain, otherName))
-        .then(() => setCopied('Copied. Paste it somewhere you keep notes.'))
+    const copy = () => (navigator.clipboard ? navigator.clipboard.writeText(olderAsText(plain, otherName)) : Promise.reject(new Error('no clipboard')))
+        .then(() => setCopied(`Copied ${plain.length} message${plain.length === 1 ? '' : 's'}, from ${when(plain[0].at)} to ${when(plain[plain.length - 1].at)}. Paste it somewhere you keep notes.`))
         .catch(() => setCopied("Couldn't copy here. Select the messages and copy them by hand."));
     return (
         <div className="lockcard small" role="note">
@@ -36,16 +37,28 @@ export function OlderMessages({ v, chat, otherName, api }: { v: LockedView; chat
     const [open, setOpen] = useState(false);
     const [items, setItems] = useState<LegacyItem[] | null>(null);
     const [error, setError] = useState('');
-    if (!chat.legacySection) return null;
-    const show = async () => {
-        setOpen(true);
-        if (items || !v.active) return;
+    const opening = useRef(false);
+    const load = async () => {
+        if (items || !v.active || opening.current) return;
+        opening.current = true;
+        setError('');
         try {
             const c = await import('../e2ee/client');
             const r = await c.openOlderMessages(api(), chat.id, v.me, v.device()!);
-            setItems(r?.items ?? []);
-        } catch (e) { setError(e instanceof Error ? e.message : "Couldn't open the older messages."); }
+            if (activeNow.current) setItems(r?.items ?? []);
+        } catch (e) {
+            // Part 23 review: a plain message, and a later open tries again (the error no longer sticks).
+            setError(`Couldn't open the older messages. Close and open this section to try again. (${chatErrorText(e)})`);
+        } finally { opening.current = false; }
     };
+    // Locked chat turned on while the section is open: open the messages now. Turned off (this device
+    // removed, or another account): forget what was opened, so nothing stays on screen (part 23 review).
+    const activeNow = useRef(v.active);
+    activeNow.current = v.active;
+    useEffect(() => { if (open && v.active && !items) void load(); }, [open, v.active]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { if (!v.active) { setItems(null); setError(''); } }, [v.active]);
+    if (!chat.legacySection) return null;
+    const show = () => { setOpen(true); void load(); };
     return (
         <div className="oldersec">
             <button className="olderhead" aria-expanded={open} onClick={() => (open ? setOpen(false) : show())}>
@@ -57,8 +70,8 @@ export function OlderMessages({ v, chat, otherName, api }: { v: LockedView; chat
                     {!v.active && <div className="small">Turn on locked chat on this device to open them.</div>}
                     {error && <div className="small warnc" role="alert">{error}</div>}
                     {v.active && !items && !error && <div className="small muted">Opening…</div>}
-                    {items?.length === 0 && <div className="small muted">Nothing here.</div>}
-                    {items?.map((m) => (
+                    {v.active && items?.length === 0 && <div className="small muted">Nothing here.</div>}
+                    {v.active && items?.map((m) => (
                         <div key={m.seq} className="olderrow">
                             <span className="small muted">{m.from === v.me ? 'You' : otherName} · {when(m.at)}</span>
                             <span className="btext">{m.text}</span>
