@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RecordStrip, SellerRecord, TradeRecord } from './Record';
 import { Address, toNano } from '@ton/core';
 import { EXPLORER, GAS, HAS_DOMAINS, HAS_GIFTS, knownCollectionKind, knownCollectionName } from '../config';
@@ -11,19 +11,36 @@ import { GiftWalletNote, Item, Monogram, Send, TrustLabel, ago, nameOf } from '.
 type Cat = 'all' | 'user' | 'num' | 'gift' | 'dom';
 type Sort = 'new' | 'low' | 'high' | 'name';
 
-/** Verification of each live listing (fails closed: unverified = no Buy button). */
-export function useChecks(sales: Item[]) {
+/** Results that can come from a busy or unreachable network rather than from the item itself:
+ *  these are checked again on the next market refresh (8-AI review, part 16). */
+export const RETRY_LABELS = /^(Could not verify|Could not read fee terms|Collection does not confirm this item)/;
+export const MAX_CHECK_RETRIES = 3;
+
+/** Verification of each live listing (fails closed: unverified = no Buy button). A check that
+ *  failed for a reason that may be the network is tried again on the next refresh (`round`),
+ *  at most MAX_CHECK_RETRIES times per listing, one check per listing at a time. */
+export function useChecks(sales: Item[], round = 0) {
     const [checks, setChecks] = useState<Record<string, Verification>>({});
+    const done = useRef<Record<string, Verification>>({});
+    const tries = useRef<Record<string, number>>({});
+    const running = useRef(new Set<string>());
     useEffect(() => {
         sales.forEach(async (i) => {
             if (i.st.kind !== 'sale') return;
             const k = i.c.address.toString();
-            if (checks[k]?.ok) return;
+            const old = done.current[k];
+            if (running.current.has(k)) return;
+            if (old && (old.ok || !RETRY_LABELS.test(old.label) || (tries.current[k] ?? 0) >= MAX_CHECK_RETRIES)) return;
+            if (old) tries.current[k] = (tries.current[k] ?? 0) + 1;
+            running.current.add(k);
             const c = i.st.s.cfg;
-            const v = await verifyItem({ nft: c.nft, collection: c.collection, feeBps: c.feeBps, royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr });
+            const v = await verifyItem({ nft: c.nft, collection: c.collection, feeBps: c.feeBps, royaltyBps: c.royaltyBps, royaltyAddr: c.royaltyAddr })
+                .catch((): Verification => ({ ok: false, label: 'Could not verify (network error), try again later', collection: null }));
+            running.current.delete(k);
+            done.current[k] = v;
             setChecks((p) => ({ ...p, [k]: v }));
         });
-    }, [sales.map((s) => s.c.address.toString()).join(',')]);
+    }, [sales.map((s) => s.c.address.toString()).join(','), round]);
     return checks;
 }
 
@@ -135,14 +152,15 @@ export function ItemPage({ item, me, names, v, send, onBack, rec, onMessage, sta
         if (isDomain) {
             // Re-read the domain right before paying: refuse if its renewal is now too close.
             setChecking(true);
-            const d = await checkDomainNow(s.cfg.nft).finally(() => setChecking(false));
+            const d = await checkDomainNow(s.cfg.nft).catch(() => null).finally(() => setChecking(false));
+            if (!d) return setErr("Couldn't check this domain right now. Nothing was sent. Try again in a moment.");
             if (!d.ok) return setErr(d.reason);
         }
         doBuy();
     };
     const doBuy = () => send({
         ...txBuy(item.c.address, s.price),
-        item: { name: n, collection: v?.ok ? v.label : 'Unverified collection', address: s.cfg.nft.toString() },
+        item: { name: n, collection: v?.ok ? v.label : 'Unverified collection', address: s.cfg.nft.toString(), verified: !!v?.ok },
         action: `Yes, buy ${n}`,
         lines: [['Price', `${ton(s.price)} GRAM`], ['Gas (unused part refunded)', `${GAS.buyExtra} GRAM`],
             ...(isDomain && v?.domainExpiresAt ? [['Yearly renewal', `Renewed for a year when it reaches you (was due ${dayText(v.domainExpiresAt)})`] as [string, string]] : [])],
@@ -214,11 +232,13 @@ export function OfferForm({ nft, collection, name, send, initialPrice }: { nft: 
         // collection (security review, 13 Dec 2026). Anything else gets the "unverified" warning and tick box.
         setChecking(true);
         let c: { collection: Address | null; name: string | null };
-        try { c = await confirmedCollection(nft); } finally { setChecking(false); }
+        try { c = await confirmedCollection(nft); }
+        catch { c = { collection: null, name: null }; }
+        finally { setChecking(false); }
         if (!c.collection) return setErr("Couldn't read this item from the TON network. Check your connection and try again.");
         const m = txCreateOffer(nft, c.collection, p, BigInt(hours));
         send({
-            ...m, item: { name, collection: c.name ?? (collection.equals(c.collection) ? 'Unverified collection' : 'Unverified collection (the listing names a different one)'), address: nft.toString() },
+            ...m, item: { name, collection: c.name ?? (collection.equals(c.collection) ? 'Unverified collection' : 'Unverified collection (the listing names a different one)'), address: nft.toString(), verified: !!c.name },
             action: `Yes, offer ${ton(p)} GRAM for ${name}`,
             lines: [['Offer (held in escrow until accepted or withdrawn)', `${ton(p)} GRAM`], ['Gas (unused part refunded)', `${GAS.offerExtra} GRAM`]],
             dest: { title: 'Your GRAM goes to: the Twinseal registry', explain: 'It creates your own offer contract that holds the GRAM. You can withdraw any time before the owner accepts.', tag: 'Goes to' },
