@@ -48,7 +48,8 @@ jobs:
           ./node_modules/.bin/misti -A -C -m medium tact.config.json > reports/misti-medium-plus.txt 2>&1 || true
           [ -s reports/misti-all.txt ] || { echo "::error::Misti did not run (empty report)"; exit 1; }
           echo '--- Misti findings (excluding gas hints from the test NFT) ---'
-          cat reports/misti-all.txt
+          # Tool output is printed with '::' broken up, so it can't act as a workflow command (part 25 review).
+          sed 's/::/: :/g' reports/misti-all.txt
           {
             echo '## Misti'
             echo '```'
@@ -91,8 +92,8 @@ jobs:
               --no-user-errors --timeout 900 -o "reports/tsa-$c.sarif" > "reports/tsa-$c.log" 2>&1
             echo "exit $?"
             set -e
-            tail -40 "reports/tsa-$c.log" | cut -c1-400
-            ls -la "reports/tsa-$c.sarif" 2>/dev/null && head -c 1500 "reports/tsa-$c.sarif"; echo
+            tail -40 "reports/tsa-$c.log" | cut -c1-400 | sed 's/::/: :/g'
+            ls -la "reports/tsa-$c.sarif" 2>/dev/null && head -c 1500 "reports/tsa-$c.sarif" | sed 's/::/: :/g'; echo
             echo "::endgroup::"
           done
           # Second pass: real live state (from the Sandbox), so only the incoming
@@ -108,7 +109,7 @@ jobs:
               code=$?
               echo "format $fmt exit $code"
               [ $code -eq 0 ] && break
-              tail -15 "reports/tsa-state-$c.log" | cut -c1-400
+              tail -15 "reports/tsa-state-$c.log" | cut -c1-400 | sed 's/::/: :/g'
             done
             set -e
             echo "::endgroup::"

@@ -50,6 +50,7 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         env:
           NETWORK: mainnet
+          NODE_OPTIONS: ''   # ignore anything an earlier step wrote into the job's settings (part 25 review)
           KEYROOT_MNEMONIC: ${{ secrets.KEYROOT_MNEMONIC_MAINNET }}
           TONCENTER_KEY: ${{ secrets.TONCENTER_KEY_MAINNET }}
         run: ./node_modules/.bin/tsx scripts/publishKeyRoot.ts   # never npx: it could fetch a package from npm (part 25 review)

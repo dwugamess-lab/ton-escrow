@@ -36,6 +36,7 @@ jobs:
       - name: Deploy on testnet
         env:
           NETWORK: testnet
+          NODE_OPTIONS: ''   # ignore anything an earlier step wrote into the job's settings (part 25 review)
           # A separate deployer wallet if you set DEPLOYER_MNEMONIC; otherwise the keeper's.
           KEEPER_MNEMONIC: ${{ secrets.DEPLOYER_MNEMONIC || secrets.KEEPER_MNEMONIC }}
           TONCENTER_KEY: ${{ secrets.TONCENTER_KEY }}

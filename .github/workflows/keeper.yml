@@ -47,7 +47,19 @@ jobs:
           # Fall back to the registry address committed for this network.
           if [ -z "$REGISTRY" ] && [ -f "config/registry.$NETWORK.json" ]; then
             REGISTRY=$(node -p "require('./config/registry.$NETWORK.json').registry || ''")
+            # Only a plain TON address may go into the job's settings (no spaces or new lines) (part 25 review).
+            if ! printf '%s' "$REGISTRY" | grep -qE '^([A-Za-z0-9_-]{48}|-?[0-9]+:[0-9a-fA-F]{64})$'; then
+              echo "::error::config/registry.$NETWORK.json does not hold a valid registry address"; exit 1
+            fi
             echo "REGISTRY=$REGISTRY" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$REGISTRY" ] && ! printf '%s' "$REGISTRY" | grep -qE '^([A-Za-z0-9_-]{48}|-?[0-9]+:[0-9a-fA-F]{64})$'; then
+            echo "::error::REGISTRY is not a valid TON address"; exit 1
+          fi
+          # Mainnet is live: a missing secret or registry must turn the run red, not skip quietly (part 25 review).
+          if [ "$NETWORK" = mainnet ] && { [ -z "$REGISTRY" ] || [ "$HAS_KEY" != "true" ]; }; then
+            echo "::error::Mainnet keeper is not set up (needs config/registry.mainnet.json and the secret KEEPER_MNEMONIC_MAINNET), so expired offers and deals are not being closed."
+            exit 1
           fi
           if [ -z "$REGISTRY" ] || [ "$HAS_KEY" != "true" ]; then
             echo "Keeper for $NETWORK not configured yet (needs a registry address and its secret: KEEPER_MNEMONIC for testnet, KEEPER_MNEMONIC_MAINNET for mainnet). Skipping."
@@ -86,6 +98,7 @@ jobs:
         env:
           STATE_FILE: keeper-state.json
           RUN_ONCE: '1'
+          NODE_OPTIONS: ''   # ignore anything an earlier step wrote into the job's settings (part 25 review)
           KEEPER_MNEMONIC: ${{ matrix.network == 'mainnet' && secrets.KEEPER_MNEMONIC_MAINNET || matrix.network == 'testnet' && secrets.KEEPER_MNEMONIC || '' }}
           TONCENTER_KEY: ${{ matrix.network == 'mainnet' && secrets.TONCENTER_KEY_MAINNET || matrix.network == 'testnet' && secrets.TONCENTER_KEY || '' }}
         run: ./node_modules/.bin/ts-node scripts/keeper.ts   # never npx: it could fetch a package from npm (part 25 review)

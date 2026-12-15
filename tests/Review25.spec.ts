@@ -50,3 +50,23 @@ describe('part 25: the 8 AIs\' workflow findings', () => {
         expect((s.match(/timeout-minutes:/g) || []).length).toBeGreaterThanOrEqual(2);
     });
 });
+
+describe('part 25 round 1: Perplexity and Meta findings', () => {
+    it('mainnet keeper fails red when its secret or registry is missing; REGISTRY must be a plain address', () => {
+        const s = wf('keeper.yml');
+        expect(s).toMatch(/\[ "\$NETWORK" = mainnet \][^\n]*\n\s+echo "::error::Mainnet keeper is not set up[^\n]*\n\s+exit 1/);
+        expect((s.match(/grep -qE '\^\(\[A-Za-z0-9_-\]\{48\}\|-\?\[0-9\]\+:\[0-9a-fA-F\]\{64\}\)\$'/g) || []).length).toBe(2);
+        const re = /^([A-Za-z0-9_-]{48}|-?[0-9]+:[0-9a-fA-F]{64})$/;
+        expect(re.test(require('../config/registry.mainnet.json').registry)).toBe(true);
+        expect(re.test(require('../config/registry.testnet.json').registry)).toBe(true);
+        expect(re.test('EQ' + 'a'.repeat(46) + '\nNODE_OPTIONS=--require=/tmp/x')).toBe(false);
+    });
+    it('every step that holds secret words clears NODE_OPTIONS', () => {
+        for (const f of ['keeper.yml', 'keyroot.yml', 'deploy-testnet.yml']) expect(wf(f)).toMatch(/NODE_OPTIONS: ''/);
+    });
+    it('raw scanner output cannot act as workflow commands', () => {
+        const s = wf('security-scan.yml');
+        expect(s).not.toMatch(/\n\s+cat reports\/misti-all\.txt\n/);
+        expect((s.match(/\| sed 's\/::\/: :\/g'/g) || []).length).toBe(3);
+    });
+});
