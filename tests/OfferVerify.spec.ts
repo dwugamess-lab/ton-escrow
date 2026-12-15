@@ -48,9 +48,10 @@ describe('offers on items that claim a known collection', () => {
 describe('signing screens never pick up the wrong listing or a last-second price (security review, 13 Dec 2026)', () => {
     it('Sell step 4 locks the item only into the listing made in this flow, and shows its price', () => {
         const sell = src('app/src/ui/Sell.tsx');
-        const find = sell.slice(sell.indexOf('const listing = items.find'), sell.indexOf('const live ='));
+        const find = sell.slice(sell.indexOf('const listing = items.filter'), sell.indexOf('const live ='));
         expect(find).toContain('i.st.s.price === priceN');
-        expect(find).toContain('startedAt - 300');
+        expect(find).toContain('startedAt - 1800'); // 8-AI review part 17: wider slack, older listings excluded by the list taken at signature 1
+        expect(find).toContain('!before.has(');
         expect(sell).toContain("['Listing price (buyers pay this)'");
         expect(sell).toContain('lockMsg(picked, meA!, listing.c.address, priceN)');
         expect(src('app/src/ui/MyTrades.tsx')).toContain('lockMsg({ address: s.cfg.nft, name: n }, meA, i.c.address, s.price)');
@@ -59,7 +60,7 @@ describe('signing screens never pick up the wrong listing or a last-second price
     it('chat Start escrow ignores flagged proposals, waits after a price change, and warns above the listing', () => {
         const chat = src('app/src/ui/Chat.tsx');
         expect(chat).toMatch(/latestProposal\(shown\.filter\(\(m\) => !m\.problem && !m\.lockedFlags\?\.includes\('removed-device'\) && !m\.lockedFlags\?\.includes\('out-of-order'\)\)\)/);
-        expect(chat).toContain('disabled={!escrowReady}');
+        expect(chat).toContain('disabled={!escrowReady || tapCheck}');
         expect(chat).toContain("hold.state !== 'ok' || !escrowReady) return;");
         expect(chat).toContain('That is more than the listed price');
     });

@@ -12,10 +12,10 @@ const BIG = 50;
 
 type Group = { key: string; label: string; vetted: boolean; items: OwnedNft[] };
 
-export function NftPicker({ me, value, onPick }: { me: string; value: string; onPick: (n: OwnedNft) => void }) {
+export function NftPicker({ me, value, onPick, paste }: { me: string; value: string; onPick: (n: OwnedNft) => void; paste?: boolean }) {
     const [list, setList] = useState<OwnedNft[] | null>(null);
     const [failed, setFailed] = useState(false);
-    const saved = (() => { try { return JSON.parse(localStorage.getItem('twinseal.picker') || '{}'); } catch { return {}; } })();
+    const saved = (() => { try { return JSON.parse(localStorage.getItem('twinseal.picker') || '{}') ?? {}; } catch { return {}; } })();
     const [view, setView] = useState<'tiles' | 'list'>(saved.view === 'list' ? 'list' : 'tiles');
     const [desc, setDesc] = useState(false);
     const [q, setQ] = useState('');
@@ -48,7 +48,7 @@ export function NftPicker({ me, value, onPick }: { me: string; value: string; on
     if (!me) return <p className="muted small">Connect your wallet to see your items.</p>;
     if (failed) return (
         <div className="stack">
-            <p className="muted small">Couldn't load your items: the network data service is busy. Try again in a moment, or paste the item's address below.</p>
+            <p className="muted small">Couldn't load your items: the network data service is busy. Try again in a moment{paste ? ", or paste the item's address below" : ''}.</p>
             <button className="ghost" onClick={() => setAttempt((a) => a + 1)}>Try again</button>
         </div>
     );
@@ -107,7 +107,7 @@ export function NftPicker({ me, value, onPick }: { me: string; value: string; on
             {!groups.length && <p className="muted small">Nothing matches “{q}”.</p>}
             {vetted.map((g) => (
                 <section key={g.key} className="pgroup">
-                    <div className={'phead' + (open[g.key] && g.items.length > BIG ? ' sticky' : '')}><b>{g.label} <span className="muted">{g.items.length}</span></b><span className="small ok">✓ Known collection</span></div>
+                    <div className={'phead' + (open[g.key] && g.items.length > BIG ? ' sticky' : '')}><b>{g.label} <span className="muted">{g.items.length}</span></b><span className="small ok">✓ Known collection · each item is checked when picked</span></div>
                     {body(g)}
                 </section>
             ))}

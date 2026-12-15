@@ -5,7 +5,7 @@ import { OwnedNft, TxMessage, client, confirmedCollection, domainStatus, giftOri
 import { NftPicker } from './Picker';
 import { GiftWalletNote, Item, Monogram, Send } from './common';
 import { DomainStatus, dayText, domainExpiresAt, isTonDnsCollection } from '../tonDomains';
-import { GiftOriginWarning, useGiftOrigin } from './Privacy';
+import { GiftOriginWarning, giftOriginUnread, useGiftOriginCheck } from './Privacy';
 
 type Picked = { address: Address; name: string; collection: Address | null; collectionLabel: string; vetted: boolean };
 type Step = 'pick' | 'price' | 'review' | 'sign';
@@ -48,9 +48,12 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
     const [price, setPrice] = useState('');
     const [err, setErr] = useState('');
     const [startedAt, setStartedAt] = useState(0);
+    // Listings of this item that already existed when signature 1 was asked for: never the one to lock into.
+    const [before, setBefore] = useState<Set<string>>(new Set());
+    const [lockErr, setLockErr] = useState('');
     const meA = me ? Address.parse(me) : null;
     // A gift whose public page names people (item 52): the seller ticks that they saw it.
-    const origin = useGiftOrigin(picked?.address);
+    const { line: origin, loading: originLoading } = useGiftOriginCheck(picked?.address, picked?.collection);
     const [originAck, setOriginAck] = useState(false);
     useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
 
@@ -63,7 +66,9 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
         if (!meA || !info.owner.equals(meA)) return setErr("The connected wallet doesn't own that item.");
         setPicked({ address: a, name: `Item ${a.toString().slice(0, 4)}…${a.toString().slice(-4)}`, collection: info.collection, collectionLabel: knownCollectionName(info.collection) ? CHECKING : 'Unverified collection', vetted: false });
         // A gift whose public page names people stays on this screen until the seller ticks the warning.
-        if (!(await giftOrigin(a))) setStep('price');
+        // An unreadable page (undefined) counts as clear only for items that can't be gifts (8-AI debate, part 17).
+        const o = await giftOrigin(a);
+        if (o === null || (o === undefined && !giftOriginUnread(info.collection))) setStep('price');
     };
 
     if (step === 'pick') return (
@@ -72,7 +77,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
             <Progress step="pick" />
             <h1 className="h1">What do you want to sell?</h1>
             <button className="link left" onClick={onPrivate}>Selling to someone you already agreed with? Sell to a specific person ›</button>
-            <NftPicker me={me} value={picked?.address.toString() ?? ''} onPick={pickOwned} />
+            <NftPicker me={me} value={picked?.address.toString() ?? ''} onPick={pickOwned} paste />
             {picked && <GiftOriginWarning line={origin} ack={originAck} onAck={setOriginAck} />}
             {HAS_GIFTS && <GiftWalletNote selling />}
             <details className="small"><summary className="muted">Paste an item address instead</summary>
@@ -80,11 +85,11 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
             </details>
             {err && <div className="warnc small">{err}</div>}
             {picked && !picked.vetted && picked.collectionLabel !== CHECKING && <div className="warnc small">{picked.name} is from an unverified collection. You can list it, but the Twinseal app does not let buyers buy it yet.</div>}
-            <div className="cta"><button className="btn" disabled={!picked || (!!origin && !originAck)} onClick={() => setStep('price')}>{!picked ? 'Pick an item' : origin && !originAck ? 'Read the note about this gift first' : `Continue with ${picked.name}`}</button></div>
+            <div className="cta"><button className="btn" disabled={!picked || originLoading || (!!origin && !originAck)} onClick={() => setStep('price')}>{!picked ? 'Pick an item' : originLoading ? 'Checking this item…' : origin && !originAck ? 'Read the note about this gift first' : `Continue with ${picked.name}`}</button></div>
         </div>
     );
 
-    if (!picked) { setStep('pick'); return null; }
+    if (!picked) return <BackToPick onPick={() => setStep('pick')} />;
     const card = (
         <div className="card itemcard"><Monogram name={picked.name} picSize={96} nft={picked.address} /><div><div className="lname">{picked.name}</div><div className={'small ' + (picked.vetted ? 'ok' : 'warnc')}>{picked.vetted ? `✓ Twinseal-verified · ${picked.collectionLabel}` : picked.collectionLabel === CHECKING ? CHECKING : 'Unverified collection'}</div></div></div>
     );
@@ -114,6 +119,9 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
     if (step === 'review') return <Review me={me} picked={picked} price={priceN} card={card} onBack={() => setStep('price')}
         onStart={() => {
             if (!picked.collection) return;
+            // Every listing of this item that exists now is older than this flow (8-AI review, part 17).
+            setBefore(new Set(items.filter((i) => i.st.kind === 'sale' && i.st.s.cfg.nft.equals(picked.address)).map((i) => i.c.address.toRawString())));
+            setLockErr('');
             send({
                 ...txCreateSale(picked.address, picked.collection, priceN),
                 item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString(), verified: picked.vetted },
@@ -128,11 +136,14 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
         }} />;
 
     // step === 'sign'
-    // Only the listing made in THIS flow: same price, and created after signature 1 was asked for. An older
-    // half-finished listing of the same item (maybe at another price) must never receive the item here
-    // (security review, 13 Dec 2026). A few minutes of slack cover a phone clock that runs ahead.
-    const listing = items.find((i) => i.st.kind === 'sale' && meA && i.st.s.cfg.seller.equals(meA) && i.st.s.cfg.nft.equals(picked.address) && !i.st.s.closed
-        && i.st.s.price === priceN && (i.c.createdAt === undefined || i.c.createdAt >= startedAt - 300));
+    // Only the listing made in THIS flow: same seller, item and price, not one that already existed when
+    // signature 1 was asked for, with a known creation time after that moment, newest first. An older
+    // half-finished listing of the same item must never receive the item here (security review 13 Dec,
+    // 8-AI review part 17). 30 minutes of slack cover a phone clock that runs ahead; an older listing
+    // is excluded by the list taken at signature 1 anyway, and can be finished under My trades.
+    const listing = items.filter((i) => i.st.kind === 'sale' && meA && i.st.s.cfg.seller.equals(meA) && i.st.s.cfg.nft.equals(picked.address) && !i.st.s.closed
+        && i.st.s.price === priceN && !before.has(i.c.address.toRawString()) && i.c.createdAt !== undefined && i.c.createdAt >= startedAt - 1800)
+        .sort((a, b) => (b.c.createdAt ?? 0) - (a.c.createdAt ?? 0))[0];
     const live = listing && listing.st.kind === 'sale' && listing.st.s.active;
     const waiting = listing && listing.st.kind === 'sale' && !listing.st.s.active;
     return (
@@ -144,9 +155,18 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
                 <div><b>Signature 1 of 2 · {listing ? 'Listing created' : 'Create the listing'}</b><div className="small muted">{listing ? 'Confirmed on the network.' : 'Waiting for your wallet and the network… this screen updates by itself.'}</div></div></div>
             <div className="steprow"><span className={'dot ' + (live ? 'done' : waiting ? 'now' : '')}>{live ? '✓' : '2'}</span>
                 <div><b>Signature 2 of 2 · Lock {picked.name}</b><div className="small muted">{live ? 'Locked. Buyers can see it now.' : 'Moves the item into your listing contract. It goes live as soon as it arrives.'}</div></div></div>
+            {lockErr && <div className="warnc small" role="alert">{lockErr}</div>}
             {!live && <div className="note small">Need a break? You can leave now. Your listing waits under My trades with a Finish button, and you can cancel it instead to get the setup GRAM back.</div>}
             <div className="cta stack">
-                {waiting && listing && <button className="btn" onClick={async () => send(await lockMsg(picked, meA!, listing.c.address, priceN))}>Continue: signature 2 of 2</button>}
+                {waiting && listing && <button className="btn" onClick={async () => {
+                    setLockErr('');
+                    // Reading the item can fail (network busy): say so instead of a button that does nothing (8-AI review, part 17).
+                    let m: TxMessage;
+                    try { m = await lockMsg(picked, meA!, listing.c.address, priceN); }
+                    catch { setLockErr("Couldn't prepare signature 2: the network data service is busy. Nothing was sent. Try again in a moment."); return; }
+                    send(m);
+                }}>Continue: signature 2 of 2</button>}
+                {!listing && <button className="ghost" onClick={() => setStep('review')}>Didn't sign it? Go back</button>}
                 {live ? <button className="btn" onClick={onBackHome}>Done</button> : <button className="ghost" onClick={onBackHome}>Finish later</button>}
             </div>
         </div>
@@ -159,11 +179,18 @@ function Review({ me, picked, price, card, onBack, onStart }: { me: string; pick
     const isDomain = isTonDnsCollection(picked.collection);
     // .ton domains: undefined = still reading, null = could not read.
     const [dom, setDom] = useState<DomainStatus | null | undefined>(undefined);
+    // Telegram's 1 GRAM rule could not be read: the exact amount shows on the signature 2 sheet.
+    const [topUpUnknown, setTopUpUnknown] = useState(false);
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
-        telemintTopUp(picked.address).then(setTopUp).catch(() => setTopUp(0n));
-        if (isDomain) domainStatus(picked.address).then(setDom).catch(() => setDom(null));
-        client.getBalance(Address.parse(me)).then(setBal).catch(() => setBal(null));
-    }, [picked.address.toString(), me]);
+        // A late answer for another item or wallet must not land here (8-AI review, part 17).
+        let live = true;
+        setTopUp(null); setTopUpUnknown(false); setDom(undefined);
+        telemintTopUp(picked.address).then((v) => { if (live) setTopUp(v); }).catch(() => { if (live) { setTopUp(0n); setTopUpUnknown(true); } });
+        if (isDomain) domainStatus(picked.address).then((d) => { if (live) setDom(d); }).catch(() => { if (live) setDom(null); });
+        client.getBalance(Address.parse(me)).then((b) => { if (live) setBal(b); }).catch(() => { if (live) setBal(null); });
+        return () => { live = false; };
+    }, [picked.address.toString(), me, attempt]);
     const lock = toNano(GAS.nftIntoSale) + (topUp ?? 0n);
     const total = toNano(GAS.createSale) + lock;
     const back = toNano(GAS.nftIntoSale) - toNano(GAS.saleForward) + (topUp && topUp > 0n ? toNano('0.02') : 0n);
@@ -184,21 +211,30 @@ function Review({ me, picked, price, card, onBack, onStart }: { me: string; pick
                 <b>Signature 2 · Lock {picked.name}</b>
                 <div className="trow"><span>Gas to move the item (unused part refunded)</span><span>{GAS.nftIntoSale}</span></div>
                 {topUp === null ? <div className="small muted">Checking Telegram's 1 GRAM rule…</div>
+                    : topUpUnknown ? <div className="small warnc">Couldn't check Telegram's 1 GRAM rule right now. If this item needs a top-up, the signature 2 sheet shows the exact amount before anything moves.</div>
                     : topUp > 0n ? <><div className="trow"><span>Telegram top-up (stays inside {picked.name} and goes to the buyer)</span><span>{fromNano(topUp)}</span></div>
                         <div className="small muted">Telegram requires every username and number to hold 1 GRAM. This one holds less.</div></> : null}
             </div>
             <div className="card table good">
-                <div className="trow total"><b>You send in total</b><b>≈ {fromNano(total)} GRAM</b></div>
+                <div className="trow total"><b>You send in total</b><b>≈ {fromNano(total)} GRAM{topUpUnknown ? ' + any top-up' : ''}</b></div>
                 <div className="small">≈ {fromNano(back)} comes back right after signature 2. When it sells you receive {ton(price)} GRAM.</div>
             </div>
             {isDomain && (dom === undefined ? <div className="small muted">Checking the domain's yearly renewal…</div>
-                : dom?.inAuction ? <div className="warnc small">This domain is in a TON DNS auction, so it can't be listed right now.</div>
-                : <div className="note small">{dom ? `Yearly renewal: due ${dayText(domainExpiresAt(dom.lastFillUp))}. ` : ''}Locking it in your listing renews it for a year (TON DNS renews a domain every time it changes owner). A listing can't renew it for you: if it is still unsold about 10 months from now, buying is turned off and My trades asks you to cancel and list it again. Left a full year, anyone could start an auction and take it.</div>)}
+                : dom === null ? <div className="warnc small stack">Couldn't check this domain's renewal and auction state right now, so it can't be listed yet. Nothing was sent.<button className="ghost" onClick={() => setAttempt((a) => a + 1)}>Try again</button></div>
+                : dom.inAuction ? <div className="warnc small">This domain is in a TON DNS auction, so it can't be listed right now.</div>
+                : <div className="note small">{`Yearly renewal: due ${dayText(domainExpiresAt(dom.lastFillUp))}. `}Locking it in your listing renews it for a year (TON DNS renews a domain every time it changes owner). A listing can't renew it for you: if it is still unsold about 10 months from now, buying is turned off and My trades asks you to cancel and list it again. Left a full year, anyone could start an auction and take it.</div>)}
             {short && <div className="warnc small">Your wallet holds {fromNano(bal!)} GRAM. You need about {fromNano(total + toNano('0.05'))} GRAM including network fees. Top up first.</div>}
             <div className="small muted2">Stop after signature 1? Your listing waits for you under My trades. Finish it or cancel any time.</div>
-            <div className="cta"><button className="btn" disabled={topUp === null || short || (isDomain && (dom === undefined || !!dom?.inAuction))} onClick={onStart}>Start: signature 1 of 2</button></div>
+            {!picked.collection && <div className="warnc small">This item doesn't belong to any collection, so it can't be listed on Twinseal.</div>}
+            <div className="cta"><button className="btn" disabled={!picked.collection || topUp === null || short || (isDomain && (!dom || dom.inAuction))} onClick={onStart}>Start: signature 1 of 2</button></div>
         </div>
     );
+}
+
+/** The wizard lost its item (e.g. the wallet changed): go back to step 1 without changing state during render. */
+function BackToPick({ onPick }: { onPick: () => void }) {
+    useEffect(() => { onPick(); }, []);
+    return null;
 }
 
 /** Signature 2: lock the item, with labelled addresses (used by the wizard and the resume card). */
@@ -247,11 +283,12 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
     }, [initialItem?.toString(), me]);
     const [hours, setHours] = useState('24');
     const [err, setErr] = useState('');
-    const origin = useGiftOrigin(picked?.address);
+    const { line: origin, loading: originLoading } = useGiftOriginCheck(picked?.address, picked?.collection);
     const [originAck, setOriginAck] = useState(false);
     useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
     const create = () => {
         setErr('');
+        if (originLoading) return setErr('Still checking this item. Try again in a moment.');
         if (origin && !originAck) return setErr("Tick \"I understand\" under the gift's public page first.");
         // The chat's item can't be picked (e.g. it sits in a listing): repeat why, next to the button.
         if (!picked?.collection) return setErr(itemNote && !itemNote.startsWith('Looking') ? itemNote : 'Pick the item first.');

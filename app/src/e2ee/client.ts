@@ -324,14 +324,23 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
  * wallet-approved remove step. Instant; a new account key follows as soon as one of your devices is active.
  */
 export async function removeWithWallet(api: ChatClient, me: string, target: string,
-    walletProof: (payload: string) => Promise<WalletProof>, sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
-    if (REVOKE_ADDRESS) await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
-    const r = await api.keyLog(me);
-    const now = Math.floor(Date.now() / 1000);
-    const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'remove', time: now, target });
-    const { nonce } = await api.keyNonce();
-    const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
-    await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    walletProof: (payload: string) => Promise<WalletProof>, sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>,
+    opts: { txAlreadySent?: boolean } = {}): Promise<void> {
+    const paid = !!REVOKE_ADDRESS;
+    if (paid && !opts.txAlreadySent) await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
+    try {
+        const r = await api.keyLog(me);
+        const now = Math.floor(Date.now() / 1000);
+        const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: r.seq + 1, prev: r.head ?? GENESIS, type: 'remove', time: now, target });
+        const { nonce } = await api.keyNonce();
+        const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
+        await api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });
+    } catch (e) {
+        // The 0.01 GRAM already left the wallet: say so, so the person isn't told "nothing changed" and
+        // a retry can skip the payment (part 22 review).
+        if (paid) throw Object.assign(e instanceof Error ? e : new Error(String(e)), { revokeTxSent: true });
+        throw e;
+    }
 }
 
 /** The devices in my log right now (for the "remove with wallet" list on the waiting card). */
