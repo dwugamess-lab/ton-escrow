@@ -12,6 +12,10 @@ name: Security scan (code, secrets, libraries)
 #   workflows - zizmor checks of the GitHub Actions files
 # Findings are printed into each job's log (never secret values) and don't fail the run: a person sorts real
 # problems from false alarms. Results so far: docs/SECURITY_REVIEW.md, "Free scanners on the chat server".
+# So that serious findings are not missed in long logs (part 24 review, Meta AI): every scanner also writes a
+# count line to the run's summary page, and a serious finding (Semgrep ERROR, any leaked-secret hit, a high or
+# critical advisory in shipped packages, any OSV advisory, a high zizmor finding) raises a yellow warning
+# annotation on the run and on the pull request. Warnings still don't fail the run.
 
 on:
   workflow_dispatch:
@@ -96,6 +100,9 @@ jobs:
           jq -r '.results[] | "\(.extra.severity)\t\(.check_id)\t\(.path):\(.start.line)\t\(.extra.message | gsub("\n"; " ") | .[0:220])"' reports/semgrep-*.json 2>/dev/null | sort -u
           echo '--- Scan errors ---'
           jq -r '.errors[]? | "\(.type // "")\t\(.path // "")\t\(.message // "" | gsub("\n"; " ") | .[0:200])"' reports/semgrep-*.json 2>/dev/null | sort -u | head -40
+          n=$(jq -s '[.[].results[]? | select(.extra.severity == "ERROR") | "\(.check_id) \(.path):\(.start.line)"] | unique | length' reports/semgrep-*.json 2>/dev/null || echo '?')
+          echo "Semgrep: ${n} ERROR-level finding(s)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::Semgrep: ${n} ERROR-level finding(s), see the Semgrep job log"
 
   eslint:
     runs-on: ubuntu-24.04
@@ -134,7 +141,9 @@ jobs:
           # exit code 1 = leaks found (reported below); a missing report means the scan itself failed
           /tmp/gl/gitleaks git --config .github/security/gitleaks.toml --redact=100 --no-banner --report-format json --report-path /tmp/gitleaks.json . || true
           [ -s /tmp/gitleaks.json ] || { echo "::error::Gitleaks did not finish: no report, so 'no findings' would be wrong"; exit 1; }
-          echo "Gitleaks: $(jq length /tmp/gitleaks.json) finding(s) in $(git rev-list --all --count) commits"
+          n=$(jq length /tmp/gitleaks.json)
+          echo "Gitleaks: ${n} finding(s) in $(git rev-list --all --count) commits" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::Gitleaks: ${n} possible secret(s) in git history, see the secrets job log"
           jq -r '.[] | "\(.RuleID)\t\(.File):\(.StartLine)\tcommit \(.Commit[0:8])"' /tmp/gitleaks.json
       - name: TruffleHog (whole history; secret values hidden; no live key checks)
         run: |
@@ -143,7 +152,9 @@ jobs:
           /tmp/th/trufflehog --version 2>&1 | head -1
           /tmp/th/trufflehog git "file://$PWD" --no-verification --no-update --json > /tmp/th.json 2> /tmp/th.err \
             || { echo "::error::TruffleHog did not finish:"; tail -5 /tmp/th.err | cut -c1-300; exit 1; }
-          echo "TruffleHog: $(jq -s 'map(select(.DetectorName != null)) | length' /tmp/th.json) finding(s)"
+          n=$(jq -s 'map(select(.DetectorName != null)) | length' /tmp/th.json)
+          echo "TruffleHog: ${n} finding(s)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::TruffleHog: ${n} possible secret(s), see the secrets job log"
           jq -r 'select(.DetectorName != null) | "\(.DetectorName)\t\(.SourceMetadata.Data.Git.file // "?"):\(.SourceMetadata.Data.Git.line // "?")\tcommit \((.SourceMetadata.Data.Git.commit // "")[0:8])"' /tmp/th.json | sort -u
           grep -iE '"level":"error"|finished scanning' /tmp/th.err | cut -c1-300 | tail -5 || true
 
@@ -166,6 +177,11 @@ jobs:
                 echo "::error::npm audit failed for $d ($mode):"; head -c 300 /tmp/audit.err; echo; continue
               fi
               echo "== $d ($mode): $(jq -c '.metadata.vulnerabilities' /tmp/audit.json)"
+              if [ "$mode" = shipped ]; then
+                n=$(jq '.metadata.vulnerabilities | (.high // 0) + (.critical // 0)' /tmp/audit.json)
+                echo "npm audit $d (shipped): ${n} high/critical" >> "$GITHUB_STEP_SUMMARY"
+                [ "$n" = 0 ] || echo "::warning::npm audit: ${n} high/critical advisory(ies) in shipped packages of $d"
+              fi
               jq -r '.vulnerabilities // {} | to_entries[] | "  \(.value.severity)\t\(.key)\t\(.value.range)\t\(if .value.isDirect then "direct" else "inside another package" end)"' /tmp/audit.json
             done
           done
@@ -184,6 +200,9 @@ jobs:
           jq -e 'has("results")' /tmp/osv.json > /dev/null 2>&1 || { echo "::error::OSV-Scanner did not finish"; exit 1; }
           jq -r '.results[]? | (.source.path | sub(".*/ton-escrow/"; "")) as $s | .packages[]?
             | "\($s)\t\(.package.name)@\(.package.version)\t\([.vulnerabilities[]?.id] | join(","))\tmax severity \([.groups[]?.max_severity] | join(","))"' /tmp/osv.json
+          n=$(jq '[.results[]?.packages[]?.vulnerabilities[]?.id] | unique | length' /tmp/osv.json)
+          echo "OSV-Scanner: ${n} advisory(ies)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::OSV-Scanner: ${n} advisory(ies), see the deps job log"
           echo '--- What each advisory is about (and the first fixed version) ---'
           jq -r '[.results[]?.packages[]?.vulnerabilities[]?] | unique_by(.id)[]
             | "\(.id)\t\(.summary // "-" | .[0:150])\tfixed in: \([.affected[]?.ranges[]?.events[]? | .fixed // empty] | unique | join(", ") | if . == "" then "no fix yet" else . end)"' /tmp/osv.json
@@ -201,4 +220,9 @@ jobs:
           echo 'zizmor==1.33.1 --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151' > /tmp/zizmor-req.txt
           python3 -m venv /tmp/zz
           /tmp/zz/bin/pip install --quiet --no-deps --only-binary=:all: --require-hashes -r /tmp/zizmor-req.txt
-          /tmp/zz/bin/zizmor --format plain .github/workflows || true
+          /tmp/zz/bin/zizmor --format json .github/workflows > /tmp/zizmor.json || true
+          jq -e 'type == "array"' /tmp/zizmor.json > /dev/null 2>&1 || { echo "::error::zizmor did not finish"; exit 1; }
+          jq -r '.[] | "\(.determinations.severity)\t\(.ident)\t\(.locations[0].symbolic.key.Local.verbatim_path // "?"):\((.locations[0].concrete.location.start_point.row // -1) + 1)\t\(.desc)"' /tmp/zizmor.json | sort -u
+          n=$(jq '[.[] | select(.determinations.severity == "High")] | length' /tmp/zizmor.json)
+          echo "zizmor: $(jq length /tmp/zizmor.json) finding(s), ${n} high" >> "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::zizmor: ${n} high finding(s) in the workflow files, see the workflows job log"

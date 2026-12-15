@@ -242,3 +242,14 @@ describe('part 24 (Meta piece 6): scanner downloads are pinned and checked again
         expect(wf).toMatch(/--no-deps --only-binary=:all: --require-hashes/);
     });
 });
+
+describe('part 24 (Meta, round 1 M6-4): serious scanner findings are not lost in long logs', () => {
+    const wf = readFileSync(__dirname + '/../.github/workflows/chat-security-scan.yml', 'utf8');
+    it('each scanner writes a count to the run summary and raises a warning annotation when it finds something serious', () => {
+        for (const name of ['Semgrep', 'Gitleaks', 'TruffleHog', 'npm audit', 'OSV-Scanner', 'zizmor']) {
+            expect(wf).toMatch(new RegExp('echo "' + name + '[^\\n]*(GITHUB_STEP_SUMMARY)'));
+            expect(wf).toMatch(new RegExp('\\[ "\\$n" = 0 \\] \\|\\| echo "::warning::' + name));
+        }
+        expect(wf).toMatch(/zizmor did not finish/);
+    });
+});
