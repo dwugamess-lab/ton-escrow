@@ -8,7 +8,7 @@ const locked = readFileSync(path.join(__dirname, '..', 'app/src/ui/Locked.tsx'),
 describe('part 22: locked chat panel', () => {
     it('a batch that failed to open is tried again after the safety stop clears', () => {
         // Rows are marked done only after receive() opened them, so a failed batch is tried again (merged with D1).
-        expect(locked).toMatch(/const r = await s\.receive\([^\n]*\n(\s*\/\/[^\n]*\n)*\s*for \(const m of rows\) done\.current\.add\(rowKey\(m\)\);/);
+        expect(locked).toMatch(/const r = await s\.receive\([^\n]*\n\s*if \(session\.current !== s\) return;[^\n]*\n(\s*\/\/[^\n]*\n)*\s*for \(const m of rows\) done\.current\.add\(rowKey\(m\)\);/);
     });
     it('only the newest start() run changes the card', () => {
         expect(locked).toMatch(/const no = \+\+runNo\.current;/);
@@ -33,7 +33,7 @@ describe('part 22: locked chat panel', () => {
         const client = readFileSync(path.join(__dirname, '..', 'app/src/e2ee/client.ts'), 'utf8');
         // A paid removal is remembered by the client (item 67 M18), so the payment is skipped on a retry.
         expect(client).toMatch(/if \(!REVOKE_ADDRESS \|\| removalPaid\(target\)\) return;\n\s*await sendTx\(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc\(target\)\);\n\s*markPaid\(target, true\);/);
-        expect(client).toMatch(/if \(REVOKE_ADDRESS && removalPaid\(target\)\) throw Object\.assign\(e instanceof Error \? e : new Error\(String\(e\)\), \{ revokeTxSent: true \}\);/);
+        expect(client).toMatch(/if \(removalPaid\(target\)\) throw Object\.assign\(e instanceof Error \? e : new Error\(String\(e\)\), \{ revokeTxSent: true \}\);/);
     });
     it('nothing can be sent through a session once the phase is not ready', () => {
         expect(locked).toMatch(/if \(p\.phase !== 'ready'\) session\.current = null;/);

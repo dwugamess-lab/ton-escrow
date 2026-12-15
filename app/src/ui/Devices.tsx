@@ -8,7 +8,7 @@ import type { DeviceRow, JoinRow } from '../e2ee/client';
 import { BACKUP_WARNING } from '../e2ee/texts';
 import { plainLabel } from '../labelText';
 import { approveCheck } from '../e2ee/deviceCheck';
-import { keyTag, uniqueDevices, waitingText } from './lockedRules';
+import { isTamperStop, keyTag, stopText, uniqueDevices, waitingText } from './lockedRules';
 export { keyTag, uniqueDevices };
 
 export type Overview = { devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash: string; name: string; readyAt: number; kind?: 'join' | 'renew' | 'remove'; self?: boolean } | null; canRemove: boolean };
@@ -31,6 +31,9 @@ export function deviceRemoveErrorText(e: unknown, name: string): string {
         ? `${base} Your trading wallet was disconnected for this step: connect it again to trade.` : base;
 }
 function removeErrorBase(e: unknown, name: string): string {
+    // A safety check (tampered or forked keys) stopped it after the payment: say both, never "tap again" alone (part 23B).
+    if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent && isTamperStop(e))
+        return `Your wallet already sent the 0.01 GRAM, but a safety check stopped removing "${name}": ${stopText(e)} Don't retry until this is cleared.`;
     if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent)
         return `Removing "${name}" didn't finish, but your wallet already sent the 0.01 GRAM. Tap Remove again within 7 days: it only asks for the free approval, not another payment.`;
     if (e instanceof Error && /^Your wallet sent the removal/.test(e.message)) return e.message;

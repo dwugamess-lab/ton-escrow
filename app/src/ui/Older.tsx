@@ -21,7 +21,7 @@ export function LegacyNotice({ chat, otherName }: { chat: ChatDetail; otherName:
     const plain = chat.messages.filter((m: ChatMessage) => !m.locked && m.text);
     if (!chat.legacyNotice || !plain.length) return null;
     const copy = () => (navigator.clipboard ? navigator.clipboard.writeText(olderAsText(plain, otherName)) : Promise.reject(new Error('no clipboard')))
-        .then(() => setCopied(`Copied ${plain.length} message${plain.length === 1 ? '' : 's'}, from ${when(plain[0].at)} to ${when(plain[plain.length - 1].at)}. Paste it somewhere you keep notes.`))
+        .then(() => setCopied(`Copied ${plain.length} message${plain.length === 1 ? '' : 's'}, from ${when(Math.min(...plain.map((m) => m.at)))} to ${when(Math.max(...plain.map((m) => m.at)))}. Paste it somewhere you keep notes.`))
         .catch(() => setCopied("Couldn't copy here. Select the messages and copy them by hand."));
     return (
         <div className="lockcard small" role="note">

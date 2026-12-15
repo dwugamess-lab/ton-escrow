@@ -14,7 +14,7 @@ describe('part 23B: removal payment', () => {
         expect(client).toMatch(/if \(removalPaid\(target\)\) throw Object\.assign\(e instanceof Error \? e : new Error\(String\(e\)\), \{ revokeTxSent: true \}\);/);
         expect(client).toMatch(/const \{ state \} = await paidStep\(\(\) => myCheckedLog\(api, me, device\)\);/);
         const i = devices.indexOf('function removeErrorBase');
-        const body = devices.slice(i, i + 900);
+        const body = devices.slice(i, i + 1500);
         expect(body.indexOf('revokeTxSent')).toBeLessThan(body.indexOf('Nothing changed'));
         expect(devices).toMatch(/\(e\) => deviceRemoveErrorText\(e, nameOf\(d\.name\)\)\);/);
     });
@@ -113,5 +113,20 @@ describe('part 23B round 1', () => {
         expect(plainLabel(undefined as unknown as string)).toBe('');
         expect(plainLabel(5 as unknown as string)).toBe('');
         expect(plainLabel('Phone')).toBe('Phone');
+    });
+});
+
+describe('part 23B round 1, DeepSeek', () => {
+    it('setup, restore-with-code and join keep the safety stop that start() shows (never overwritten by "setup")', () => {
+        expect(locked).not.toMatch(/await start\(false\);/);
+        expect((locked.match(/await start\(false\)\.catch\(\(\) => \{ \/\* shown by start\(\): its safety stop stays \(part 23B\) \*\/ \}\)/g) ?? []).length).toBe(4);
+    });
+    it('an answer or failure from an older chat or run never lands in, or stops, the current one', () => {
+        expect(locked).toMatch(/\}\)\.catch\(\(e\) => \{\n\s+if \(session\.current !== s\) return;/);
+    });
+    it('after a payment, a safety stop is said as such; the tag no longer depends on the address setting', () => {
+        expect(devices).toMatch(/revokeTxSent && isTamperStop\(e\)\)\n\s+return `Your wallet already sent the 0\.01 GRAM, but a safety check stopped/);
+        expect(client).not.toMatch(/REVOKE_ADDRESS && removalPaid/);
+        expect(read('app/src/ui/Older.tsx')).toMatch(/from \$\{when\(Math\.min\(\.\.\.plain\.map\(\(m\) => m\.at\)\)\)\} to \$\{when\(Math\.max/);
     });
 });

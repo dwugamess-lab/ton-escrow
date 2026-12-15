@@ -234,10 +234,10 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         try {
             const c = await import('../e2ee/client');
             const r = await c.loadThisDevice(true);
-            if (r.state !== 'ready') { await start(false); return; }
+            if (r.state !== 'ready') { await start(false).catch(() => { /* shown by start(): its safety stop stays (part 23B) */ }); return; }
             const res = await c.addThisDevice(api(), chat.me, r.device, deviceName(), walletProof);
             if (res.pending) { setState({ phase: 'pending', readyAt: clampReadyAt(res.readyAt ?? 0) }); return; }
-            await start(false);
+            await start(false).catch(() => { /* shown by start(): its safety stop stays (part 23B) */ });
         } catch (e) {
             setState({ phase: 'setup', error: approvalErrorText(e) });
         }
@@ -272,7 +272,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         try {
             const c = await import('../e2ee/client');
             const r = await c.loadThisDevice(true);
-            if (r.state !== 'ready') { await start(false); return; }
+            if (r.state !== 'ready') { await start(false).catch(() => { /* shown by start(): its safety stop stays (part 23B) */ }); return; }
             const n = await c.loadBackupWithCode(r.device, code);
             setState({ phase: 'setup', restored: n });
         } catch (e) {
@@ -288,7 +288,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         try {
             const c = await import('../e2ee/client');
             const r = await c.loadThisDevice(true);
-            if (r.state !== 'ready') { await start(false); return; }
+            if (r.state !== 'ready') { await start(false).catch(() => { /* shown by start(): its safety stop stays (part 23B) */ }); return; }
             dev.current = r.device;
             ticket.current = await c.askToJoin(api(), r.device, deviceName());
             setState({ phase: 'joining', code: null, until: Date.now() + JOIN_WAIT_MS });
@@ -357,6 +357,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             const rows = c.messages.filter((m) => m.locked && m.envelope && !done.current.has(rowKey(m)));
             if (!rows.length && !(c.acks?.length) && !waiting.length) return;
             const r = await s.receive(rows.map((m) => ({ id: m.id, seq: m.seq, mine: m.mine, envelope: m.envelope!, at: m.at })));
+            if (session.current !== s) return; // another chat, wallet or run since: its answer must not land here (part 23B)
             // Marked only once they were opened (or turned into a warning): if receive throws, the next run (after
             // the safety stop clears) tries them again instead of leaving them on "Opening…" for good (D1, part 22).
             for (const m of rows) done.current.add(rowKey(m));
@@ -374,7 +375,10 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             if (newest > lastAckFor.current) { lastAckFor.current = newest; void soft(s.sendAck()); }
             // The other person may have set up keys since we wrote: send what was waiting, unchanged.
             if ((await s.waiting()).length) { await soft(s.flushWaiting()); maybeSentLine(s); setWaiting(await s.waiting()); }
-        }).catch((e) => { runNo.current++; setState({ phase: 'stopped', text: stopText(e), tamper: isTamperStop(e) }); });
+        }).catch((e) => {
+            if (session.current !== s) return; // a failure from an older chat or run never stops the current one (part 23B)
+            runNo.current++; setState({ phase: 'stopped', text: stopText(e), tamper: isTamperStop(e) });
+        });
     // Every refresh (not only a longer list): a row swapped in place must be seen too (D1/A1).
     }, [state.phase, chat?.messages, chat?.acks?.length, waiting.length]);
 

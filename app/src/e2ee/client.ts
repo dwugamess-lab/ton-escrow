@@ -566,7 +566,7 @@ export async function removeWithWallet(api: ChatClient, me: string, target: stri
     } catch (e) {
         // The 0.01 GRAM already left the wallet (now or on an earlier try): say so, so the person isn't told "nothing
         // changed"; the paid mark is kept, so a retry only asks for the free approval (part 22 review, M18).
-        if (REVOKE_ADDRESS && removalPaid(target)) throw Object.assign(e instanceof Error ? e : new Error(String(e)), { revokeTxSent: true });
+        if (removalPaid(target)) throw Object.assign(e instanceof Error ? e : new Error(String(e)), { revokeTxSent: true });
         throw e;
     }
     // The removed device may know the backup code: marked as soon as the removal is accepted, also when it still
