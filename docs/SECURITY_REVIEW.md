@@ -15,6 +15,13 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 15 Dec 2026
+- **Eight-AI cross-check, part 22 (the locked-chat panel; locked chat is still switched off except for testers).**
+  A locked message that failed to open during a short outage is opened again once the safety check clears, instead of
+  staying on "Opening…". Overlapping start-up checks can no longer overwrite each other, and a damaged locked message
+  now says so. The other person's device name only appears in "added a new phone" lines when it is one of the names
+  the app itself gives (so a made-up name can't look like an instruction from Twinseal). Removing a lost device with
+  your wallet now tells you when the 0.01 GRAM already went out, and a retry only asks for the free approval, not a
+  second payment. Nothing can be sent through locked chat unless it is fully ready on this device.
 - **Eight-AI cross-check, part 21 (the deal chat screen).** A chat whose item or address can't be read now shows a
   warning and turns Start escrow off instead of stopping the screen. Your own message no longer makes the app skip a
   message the other person sent at the same moment. Start escrow re-checks at the moment you tap that the proposal is
@@ -665,6 +672,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-78 | Low | Start escrow used the proposal as it was when the screen last changed (it could have expired), and a new price or person could be tappable for one frame | Fixed: the proposal and who holds the item are checked again at the tap; a buyer is told when the seller's listing holds the item; the 3-second wait covers chat, item, person, role and price and is compared in the same render (Claude, ChatGPT, Grok, Meta AI; part 21) |
 | W-79 | Low | Report could be sent twice and its error was hidden behind the sheet; a failed proposal's error was hidden; a slow check could undo Block; double taps could send twice; the chat list could show an older load; the ownership stop card showed before sign-in; "Nothing was taken" was too broad; the "listed" chip was rounded | Fixed: one-at-a-time locks, errors inside each sheet, out-of-date answers dropped, exact price, precise wording (several AIs; part 21) |
 | W-80 | Low | Device approval did not check the network or disconnect a wrong wallet, and the chat screen's wallet sender was not limited to device removal | Fixed: network checked, wrong wallet disconnected, only the device-removal payment (exact amount, removal address and the "twinseal-revoke v1" comment, nothing else) can be sent from the chat screen; a cancelled approval says the trading wallet was disconnected (Claude, ChatGPT, Mistral; part 21) |
+| W-81 | Low | Locked chat: messages that failed to open during a short outage stayed on "Opening…" after the safety stop cleared, and overlapping start-up checks could overwrite each other | Fixed: a failed batch is tried again; each start-up check has a number and only the newest may change the panel; nothing can be sent unless the panel is ready (Claude, Grok, ChatGPT, DeepSeek, Mistral, Perplexity, Meta AI; part 22) |
+| W-82 | Low | Locked chat: the other person's device name went into a system line as typed, so a changed app could make it read like an instruction | Fixed: only the app's own device names are shown in that line; hidden and direction-flipping characters are removed from device names (Claude, Mistral, Gemini; part 22) |
+| W-83 | Medium | Removing a lost device: if the second (free) wallet approval was cancelled after the 0.01 GRAM went out, the app said "Nothing changed" and a retry paid again | Fixed: the message says the payment went out, and a retry only asks for the free approval (DeepSeek; part 22) |
+| W-84 | Low | Locked chat: restore/reset buttons and the "approve from my other device" wait could fail without a message; a damaged locked row stayed on "Opening…"; small wording (join time, role) | Fixed: errors shown, damaged rows labelled, wording corrected (several AIs; part 22) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
