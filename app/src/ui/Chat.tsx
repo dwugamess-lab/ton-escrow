@@ -9,7 +9,7 @@ import { LockedPanel, useLocked } from './Locked';
 import { DevicesSheet } from './Devices';
 import { LegacyNotice, OlderMessages } from './Older';
 import type { WalletProof } from '../e2ee/client';
-import { REVOKE_GRAM } from '../e2ee/revoke';
+import { REVOKE_GRAM, isRevokePayload } from '../e2ee/revoke';
 import {
     ChatClient, ChatDetail, ChatError, ChatMessage, ChatSummary, MAX_MESSAGE, POLL_MS, chatClient, chatErrorText, signInErrorText, retryUnreachable, whenVisible,
     chatLink, clock, mergeMessages, shortAddr,
@@ -408,9 +408,10 @@ function niceGram(nano: bigint): string {
 async function walletApproval(tc: ReturnType<typeof useTonConnectUI>[0], payload: string, me: string): Promise<WalletProof> {
     let unsub: (() => void) | null = null;
     let stopModal: (() => void) | null = null;
+    let wasConnected = false;
     try {
         tc.setConnectRequestParameters({ state: 'ready', value: { tonProof: payload } });
-        if (tc.connected) await tc.disconnect();
+        if (tc.connected) { wasConnected = true; await tc.disconnect(); }
         const wallet = await new Promise<any>((resolve, reject) => {
             unsub = tc.onStatusChange((w) => { if (w) resolve(w); }, (err) => reject(err));
             tc.openModal().catch(reject);
@@ -428,6 +429,10 @@ async function walletApproval(tc: ReturnType<typeof useTonConnectUI>[0], payload
         if (!signer || !mine || !signer.equals(mine)) { await tc.disconnect().catch(() => {}); throw new Error('Approve with the same wallet you trade with. That wallet was disconnected again: connect your trading wallet.'); }
         await whenVisible(typeof document === 'undefined' ? undefined : document);
         return { proof: tp.proof, stateInit: wallet.account.walletStateInit || undefined };
+    } catch (e) {
+        // Say so when this step left the trading wallet disconnected (8-AI review, part 21 debate).
+        if (wasConnected && !tc.connected && e instanceof Error) (e as Error & { walletDisconnected?: boolean }).walletDisconnected = true;
+        throw e;
     } finally {
         if (unsub) (unsub as () => void)();
         if (stopModal) (stopModal as () => void)();
@@ -444,7 +449,7 @@ async function walletSend(tc: ReturnType<typeof useTonConnectUI>[0], me: string,
     // The chat screen only ever sends the device-removal transaction: fixed address and amount (8-AI review, part 21).
     const dest = addrOf(to);
     const revoke = addrOf(E2EE_REVOKE);
-    if (!dest || !revoke || !dest.equals(revoke) || gram !== REVOKE_GRAM) throw new Error('This transaction is not a device removal, so it was not sent.');
+    if (!dest || !revoke || !dest.equals(revoke) || gram !== REVOKE_GRAM || !isRevokePayload(payload)) throw new Error('This transaction is not a device removal, so it was not sent.');
     await tc.sendTransaction({ network: CHAIN_ID, validUntil: Math.floor(Date.now() / 1000) + 300, messages: [{ address: to, amount: toNano(gram).toString(), payload }] });
 }
 
@@ -601,10 +606,12 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     useEffect(() => {
         if (!chat || !itemAddr) return;
         let live = true;
+        let readNo = 0;
         const run = async () => {
             if (document.visibilityState !== 'visible') return;
+            const no = ++readNo; // only the newest read may update the screen
             const info = await nftData(itemAddr).catch(() => null);
-            if (live) setOwner({ raw: info ? info.owner.toRawString() : null, at: Math.floor(Date.now() / 1000) });
+            if (live && no === readNo) setOwner({ raw: info ? info.owner.toRawString() : null, at: Math.floor(Date.now() / 1000) });
         };
         run();
         const t = setInterval(run, OWNER_CHECK_MS);

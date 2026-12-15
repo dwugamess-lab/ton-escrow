@@ -370,7 +370,13 @@ function stopText(e: unknown): string {
 
 /** Says which of the wallet steps went wrong (item 66 phone test: one plain message hid three different causes). */
 export function approvalErrorText(e: unknown): string {
+    const base = approvalErrorBase(e);
+    return e instanceof Error && (e as Error & { walletDisconnected?: boolean }).walletDisconnected
+        ? `${base} Your trading wallet was disconnected for this step: connect it again to trade.` : base;
+}
+function approvalErrorBase(e: unknown): string {
     const m = e instanceof Error ? e.message : '';
+    if (/wrong network/i.test(m)) return 'Your wallet is on the wrong network. Nothing changed. Switch it to mainnet, connect your trading wallet again, then try again.';
     if (/same wallet/i.test(m)) return 'A different wallet was connected. Nothing changed. Connect the wallet you trade with in this chat, then try again.';
     if (m === 'noproof') return 'The wallet connected but did not send its approval. Nothing changed. Try again; if it repeats, this wallet app may not support it yet.';
     if (m === 'closed') return 'The wallet window was closed before the wallet connected. Nothing changed. Try again.';

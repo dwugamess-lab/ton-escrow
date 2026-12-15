@@ -80,7 +80,33 @@ describe('part 21: wallet approvals stay narrow', () => {
         expect(chat).toMatch(/tc\.disconnect\(\)\.catch\(\(\) => \{\}\)/);
     });
     it('walletSend only sends a device removal', () => {
-        expect(chat).toMatch(/!dest\.equals\(revoke\) \|\| gram !== REVOKE_GRAM\) throw/);
+        expect(chat).toMatch(/!dest\.equals\(revoke\) \|\| gram !== REVOKE_GRAM \|\| /);
         expect(chat).toMatch(/This transaction is not a device removal, so it was not sent\./);
+    });
+});
+
+describe('part 21 debate: follow-ups', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { isRevokePayload, revokePayloadBoc } = require('../app/src/e2ee/revoke');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { beginCell } = require('@ton/core');
+    const pk = 'A'.repeat(43);
+    it('walletSend accepts only the exact device-removal comment', () => {
+        expect(isRevokePayload(revokePayloadBoc(pk))).toBe(true);
+        expect(isRevokePayload(beginCell().storeUint(0, 32).storeStringTail('hello').endCell().toBoc().toString('base64'))).toBe(false);
+        expect(isRevokePayload(beginCell().storeUint(0x0f8a7ea5, 32).storeUint(0, 64).endCell().toBoc().toString('base64'))).toBe(false);
+        expect(isRevokePayload(beginCell().storeUint(0, 32).storeStringTail('twinseal-revoke v1 ' + pk).storeRef(beginCell().endCell()).endCell().toBoc().toString('base64'))).toBe(false);
+        expect(isRevokePayload('not a boc')).toBe(false);
+        expect(chat).toMatch(/gram !== REVOKE_GRAM \|\| !isRevokePayload\(payload\)\) throw/);
+    });
+    it('only the newest ownership read updates the screen', () => {
+        expect(chat).toMatch(/const no = \+\+readNo;/);
+        expect(chat).toMatch(/if \(live && no === readNo\) setOwner\(/);
+    });
+    it('a cancelled device approval says the trading wallet was disconnected', () => {
+        expect(chat).toMatch(/if \(wasConnected && !tc\.connected && e instanceof Error\)/);
+        const locked = readFileSync(path.join(__dirname, '..', 'app/src/ui/Locked.tsx'), 'utf8');
+        expect(locked).toMatch(/Your trading wallet was disconnected for this step: connect it again to trade\./);
+        expect(locked).toMatch(/if \(\/wrong network\/i\.test\(m\)\)/);
     });
 });

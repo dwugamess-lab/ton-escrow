@@ -7,7 +7,7 @@
 // providers (toncenter and tonapi), page by page back to a start time, and both must agree. If they
 // disagree or a read fails, the check fails visibly (chat stops), never silently.
 
-import { Address, beginCell } from '@ton/core';
+import { Address, Cell, beginCell } from '@ton/core';
 import type { FetchLike, Providers } from './peer';
 
 export const REVOKE_PREFIX = 'twinseal-revoke v1 ';
@@ -22,6 +22,18 @@ export type Tx = { lt: string; utime: number; to: string | null; comment: string
 export function revokeComment(deviceSignPk: string): string {
     if (!/^[A-Za-z0-9_-]{43}$/.test(deviceSignPk)) throw new RevocationError('bad device key');
     return REVOKE_PREFIX + deviceSignPk;
+}
+
+/** The body must be exactly a text comment "twinseal-revoke v1 <key>" (op 0), nothing else. */
+export function isRevokePayload(boc: string): boolean {
+    try {
+        const c = Cell.fromBase64(boc);
+        if (c.refs.length) return false;
+        const sl = c.beginParse();
+        if (sl.loadUint(32) !== 0) return false;
+        const text = sl.loadStringTail();
+        return text.startsWith(REVOKE_PREFIX) && /^[A-Za-z0-9+/=_-]{16,128}$/.test(text.slice(REVOKE_PREFIX.length));
+    } catch { return false; }
 }
 
 /** The TON Connect message body: a plain text comment (op 0 + text). */
