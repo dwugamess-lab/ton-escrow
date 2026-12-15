@@ -1,7 +1,7 @@
 // AI security review, part 20 (app/src/chatCore.ts, app/src/ui/Chat.tsx 1-190): fixes pinned by tests and source checks.
 import path from 'path';
 import { readFileSync } from 'fs';
-import { parseProposal, latestProposal, tradeFromChain } from '../app/src/chatCore';
+import { parseProposal, latestProposal, tradeFromChain, signInErrorText } from '../app/src/chatCore';
 
 const chat = readFileSync(path.join(__dirname, '..', 'app/src/ui/Chat.tsx'), 'utf8');
 
@@ -38,5 +38,19 @@ describe('part 20: chat sign-in is safe on bad data and cleans up', () => {
     it('a cancelled sign-in says the trading wallet was disconnected', () => {
         expect(chat).toMatch(/if \(tc\.connected\) \{ wasConnected = true; await tc\.disconnect\(\); \}/);
         expect(chat).toMatch(/Your wallet was disconnected for this: connect it again to trade\./);
+    });
+});
+
+describe('part 20 debate: chat sign-in keeps only the wallet that signed', () => {
+    const src = chat;
+    it('compares the server wallet with the signing wallet before signing in', () => {
+        const i = src.indexOf('chatApi().link(wallet.account.address');
+        const j = src.indexOf("setAuth({ state: 'in', wallet: r.wallet", i);
+        const between = src.slice(i, j);
+        expect(between).toMatch(/Address\.parse\(r\.wallet\)\.equals\(Address\.parse\(wallet\.account\.address\)\)/);
+        expect(between).toContain("throw new Error('wallet-mismatch')");
+    });
+    it('explains a mismatch in plain words', () => {
+        expect(signInErrorText(new Error('wallet-mismatch'))).toMatch(/different wallet/);
     });
 });

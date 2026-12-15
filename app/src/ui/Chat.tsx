@@ -115,6 +115,10 @@ export function useChatAuth(me: string) {
             // Back from the wallet app: let the page wake up, and retry if the network isn't back yet.
             await whenVisible(typeof document === 'undefined' ? undefined : document);
             const r = await retryUnreachable(() => chatApi().link(wallet.account.address, tp.proof, wallet.account.chain ?? CHAIN_ID));
+            // The server must link the wallet that just signed, never another one (8-AI review, part 20).
+            let same = false;
+            try { same = Address.parse(r.wallet).equals(Address.parse(wallet.account.address)); } catch { same = false; }
+            if (!same) throw new Error('wallet-mismatch');
             markLinked();
             setAuth({ state: 'in', wallet: r.wallet, error: '', moveAsked: false });
         } catch (e: any) {

@@ -81,6 +81,7 @@ export function signInErrorText(e: unknown): string {
     const name = typeof err?.name === 'string' ? err.name : '';
     const msg = typeof err?.message === 'string' ? err.message : '';
     if (msg === 'closed') return 'Nothing was signed. The wallet list was closed.';
+    if (msg === 'wallet-mismatch') return 'Chat sign-in stopped: the server answered with a different wallet than the one you signed with. Nothing was changed in the app. Try again.';
     if (msg === 'noproof') return 'Your wallet connected but did not sign the chat code. Try again, or try another wallet app.';
     if (name === 'UserRejectsError') return 'Nothing was signed. The request was cancelled in your wallet.';
     if (name === 'WalletWrongNetworkError') return 'Your wallet is on the wrong network. Switch it to mainnet and try again.';
