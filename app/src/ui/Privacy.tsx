@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { Address } from '@ton/core';
 import { cachedGiftOrigin, giftOrigin, ownedNfts } from '../chain';
+import { knownCollectionKind } from '../config';
 import { EXPOSURE_INTRO, EXPOSURE_TIP, EXPOSURE_TITLE, Exposure, exposureKey, exposureLines, walletExposure } from '../privacy';
 
 /** The public "Gifted by … to …" line of an item, if it is a vetted gift that shows one. */
@@ -22,9 +23,14 @@ export function useGiftOrigin(nft: Address | null | undefined): string | null {
 }
 
 /** The same lookup for the Sell screens, which also need to know whether it is still running:
- *  a gift's warning must not be skippable while it loads (8-AI review, part 17). A failed lookup
- *  ends the wait (best effort), so selling never hangs on the indexer. */
-export function useGiftOriginCheck(nft: Address | null | undefined): { line: string | null; loading: boolean } {
+ *  a gift's warning must not be skippable while it loads (8-AI review, part 17). If the lookup fails
+ *  for a Telegram gift, the seller must still tick a warning (fails closed, 8-AI debate part 17);
+ *  other items can't carry such a line, so for them a failed lookup just ends the wait. */
+export const GIFT_ORIGIN_UNREAD = "Couldn't read this gift's public page right now. It may name the people who gave or received it.";
+export function giftOriginUnread(collection: Address | null | undefined): boolean {
+    try { return !!collection && knownCollectionKind(collection) === 'gift'; } catch { return false; }
+}
+export function useGiftOriginCheck(nft: Address | null | undefined, collection?: Address | null): { line: string | null; loading: boolean } {
     const key = nft ? nft.toRawString() : '';
     const first = nft ? cachedGiftOrigin(nft) : null;
     const [state, setState] = useState<{ key: string; line: string | null; loading: boolean }>({ key, line: first ?? null, loading: !!nft && first === undefined });
@@ -34,8 +40,9 @@ export function useGiftOriginCheck(nft: Address | null | undefined): { line: str
         if (now !== undefined) { setState({ key, line: now, loading: false }); return; }
         let live = true;
         setState({ key, line: null, loading: true });
-        giftOrigin(nft).then((l) => { if (live) setState({ key, line: l ?? null, loading: false }); })
-            .catch(() => { if (live) setState({ key, line: null, loading: false }); });
+        const unread = giftOriginUnread(collection) ? GIFT_ORIGIN_UNREAD : null;
+        giftOrigin(nft).then((l) => { if (live) setState({ key, line: l === undefined ? unread : l, loading: false }); })
+            .catch(() => { if (live) setState({ key, line: unread, loading: false }); });
         return () => { live = false; };
     }, [key]);
     // Until the effect for a new item has run, the old item's answer must not count.
@@ -45,6 +52,13 @@ export function useGiftOriginCheck(nft: Address | null | undefined): { line: str
 /** Before listing or a private deal: the seller ticks that they saw the gift's public line. */
 export function GiftOriginWarning({ line, ack, onAck }: { line: string | null; ack: boolean; onAck: (v: boolean) => void }) {
     if (!line) return null;
+    if (line === GIFT_ORIGIN_UNREAD) return (
+        <div className="card stack small privnote" role="alert">
+            <b className="warnc">Couldn't check this gift's public page</b>
+            <span>Telegram's page for a gift can name the people who gave or received it, and anyone can see it, including the buyer. We couldn't read it right now, so check the gift in Telegram first, or come back in a moment.</span>
+            <label className="ackrow"><input type="checkbox" checked={ack} onChange={(e) => onAck(e.target.checked)} />I understand</label>
+        </div>
+    );
     return (
         <div className="card stack small privnote" role="alert">
             <b className="warnc">This gift's public page names people</b>

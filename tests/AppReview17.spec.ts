@@ -81,3 +81,15 @@ describe('part 17: picker', () => {
         expect(picker).toMatch(/each item is checked when picked/);
     });
 });
+
+describe('part 17 debate (DeepSeek, item D): an unreadable gift page fails closed', () => {
+    it('a failed lookup for a Telegram gift still needs the tick', () => {
+        expect(privacy).toMatch(/line: l === undefined \? unread : l/);
+        expect(privacy).toMatch(/knownCollectionKind\(collection\) === 'gift'/);
+        expect(privacy).toMatch(/Couldn't check this gift's public page/);
+        expect((sell.match(/useGiftOriginCheck\(picked\?\.address, picked\?\.collection\)/g) || []).length).toBe(2);
+    });
+    it('the paste path stays on step 1 when a gift page could not be read', () => {
+        expect(sell).toMatch(/if \(o === null \|\| \(o === undefined && !giftOriginUnread\(info\.collection\)\)\) setStep\('price'\);/);
+    });
+});

@@ -5,7 +5,7 @@ import { OwnedNft, TxMessage, client, confirmedCollection, domainStatus, giftOri
 import { NftPicker } from './Picker';
 import { GiftWalletNote, Item, Monogram, Send } from './common';
 import { DomainStatus, dayText, domainExpiresAt, isTonDnsCollection } from '../tonDomains';
-import { GiftOriginWarning, useGiftOriginCheck } from './Privacy';
+import { GiftOriginWarning, giftOriginUnread, useGiftOriginCheck } from './Privacy';
 
 type Picked = { address: Address; name: string; collection: Address | null; collectionLabel: string; vetted: boolean };
 type Step = 'pick' | 'price' | 'review' | 'sign';
@@ -53,7 +53,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
     const [lockErr, setLockErr] = useState('');
     const meA = me ? Address.parse(me) : null;
     // A gift whose public page names people (item 52): the seller ticks that they saw it.
-    const { line: origin, loading: originLoading } = useGiftOriginCheck(picked?.address);
+    const { line: origin, loading: originLoading } = useGiftOriginCheck(picked?.address, picked?.collection);
     const [originAck, setOriginAck] = useState(false);
     useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
 
@@ -66,7 +66,9 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
         if (!meA || !info.owner.equals(meA)) return setErr("The connected wallet doesn't own that item.");
         setPicked({ address: a, name: `Item ${a.toString().slice(0, 4)}…${a.toString().slice(-4)}`, collection: info.collection, collectionLabel: knownCollectionName(info.collection) ? CHECKING : 'Unverified collection', vetted: false });
         // A gift whose public page names people stays on this screen until the seller ticks the warning.
-        if (!(await giftOrigin(a))) setStep('price');
+        // An unreadable page (undefined) counts as clear only for items that can't be gifts (8-AI debate, part 17).
+        const o = await giftOrigin(a);
+        if (o === null || (o === undefined && !giftOriginUnread(info.collection))) setStep('price');
     };
 
     if (step === 'pick') return (
@@ -281,7 +283,7 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
     }, [initialItem?.toString(), me]);
     const [hours, setHours] = useState('24');
     const [err, setErr] = useState('');
-    const { line: origin, loading: originLoading } = useGiftOriginCheck(picked?.address);
+    const { line: origin, loading: originLoading } = useGiftOriginCheck(picked?.address, picked?.collection);
     const [originAck, setOriginAck] = useState(false);
     useEffect(() => { setOriginAck(false); }, [picked?.address.toString()]);
     const create = () => {
