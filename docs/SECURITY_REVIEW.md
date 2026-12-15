@@ -15,6 +15,14 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 15 Dec 2026
+- **Eight-AI cross-check, part 21 (the deal chat screen).** A chat whose item or address can't be read now shows a
+  warning and turns Start escrow off instead of stopping the screen. Your own message no longer makes the app skip a
+  message the other person sent at the same moment. Start escrow re-checks at the moment you tap that the proposal is
+  still the newest and not expired, and waits 3 seconds after any change of price, item, person or role. The "listed"
+  price chip shows the exact listed price. Sending, reporting and blocking can't be doubled or undone by a slow
+  answer, report errors show inside the report sheet, and the ownership check runs again when you come back to the
+  app. Device approval checks the network and disconnects a wrong wallet, and the chat screen can only ask your wallet
+  for a device removal. The banner now says "Chat messages can't move money".
 - **Eight-AI cross-check, part 20 (deal chat core and the start of the chat screen).** Signing in to the deal chat
   no longer stops with an error when a saved wallet address can't be read, and the wallet window's listener is
   removed after each sign-in and device approval, and the app accepts only the wallet that just signed. If signing in had to disconnect your trading wallet, the message now
@@ -652,6 +660,11 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-73 | Low | The wallet privacy note could show the previous wallet's findings, or stay closed, after a wallet switch | Fixed: the note is bound to its wallet, resets on a switch, and a wallet is checked again after 10 minutes (Claude, ChatGPT, Gemini; part 19) |
 | W-74 | Low | Deal chat sign-in could stop with an error when a saved wallet address was not readable; the wallet window listener stayed attached after sign-in and device approval; a disconnected trading wallet was not mentioned | Fixed: address check can't throw, listener removed in every case, the server's answer must name the wallet that signed, the message says the wallet was disconnected (Claude, ChatGPT, Gemini, Grok, DeepSeek, Mistral, Perplexity, Meta AI; part 20) |
 | W-75 | Low | A "Proposal: 0 GRAM" line counted as a price, and expired offer/deal cards said only "Expired" while funds were still held | Fixed: only prices above 0 count; cards say "Expired, GRAM not yet returned" / "Expired, deposits not yet returned" (DeepSeek, Perplexity; part 20) |
+| W-76 | Medium | A chat item or address the app could not read stopped the chat screen with an error | Fixed: addresses are read safely; an unreadable item shows a warning and turns Start escrow off (Claude, ChatGPT, Gemini, DeepSeek, Mistral; part 21) |
+| W-77 | Low | After you sent a message, a message the other person sent at the same moment could be skipped until the chat was reopened | Fixed: your own send no longer moves the "read up to" point; the next check fetches everything (Perplexity; part 21) |
+| W-78 | Low | Start escrow used the proposal as it was when the screen last changed (it could have expired), and a new price or person could be tappable for one frame | Fixed: checked again at the tap; the 3-second wait covers chat, item, person, role and price and is compared in the same render (Claude, ChatGPT, Grok, Meta AI; part 21) |
+| W-79 | Low | Report could be sent twice and its error was hidden behind the sheet; a failed proposal's error was hidden; a slow check could undo Block; double taps could send twice; the chat list could show an older load; the ownership stop card showed before sign-in; "Nothing was taken" was too broad; the "listed" chip was rounded | Fixed: one-at-a-time locks, errors inside each sheet, out-of-date answers dropped, exact price, precise wording (several AIs; part 21) |
+| W-80 | Low | Device approval did not check the network or disconnect a wrong wallet, and the chat screen's wallet sender was not limited to device removal | Fixed: network checked, wrong wallet disconnected, only the device-removal payment to the removal address can be sent from the chat screen (Claude, ChatGPT; part 21) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
