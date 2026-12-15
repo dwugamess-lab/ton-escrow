@@ -9,6 +9,8 @@ import { haptic, inTelegram } from '../tg';
 
 const KIND_TEXT: Record<AlertKind, string> = { username: 'Usernames', number: 'Numbers', gift: 'Gifts', domain: '.ton domains' };
 const tgApp = () => (window as any).Telegram?.WebApp;
+/** A Telegram bot username, as Telegram allows them. Anything else is never put into a t.me link (8-AI review, part 18). */
+export const botName = (b: unknown): string | null => (typeof b === 'string' && /^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(b) ? b : null);
 
 /** Asks Telegram to let the bot message this person (Mini App "allow messages"). Resolves true when
  *  allowed, or when this Telegram version can't ask (the server's confirmation decides then). */
@@ -36,7 +38,8 @@ function openBot(bot: string) {
  *  sends Telegram login data to the chat server only once the person opens this sheet (Privacy page). */
 const SEEN_KEY = 'twinseal_listing_alerts';
 const remembered = (): string => { try { return localStorage.getItem(SEEN_KEY) || ''; } catch { return ''; } };
-const remember = (s: ListingAlerts) => { try { if (s.on || s.recap) localStorage.setItem(SEEN_KEY, s.on ? (s.every === 24 ? 'Daily' : `${s.every}h`) : 'On'); else localStorage.removeItem(SEEN_KEY); } catch { /* storage unavailable */ } };
+// Recap only says "Recap", not "On": the alerts themselves are off then (8-AI review, part 18).
+const remember = (s: ListingAlerts) => { try { if (s.on || s.recap) localStorage.setItem(SEEN_KEY, s.on ? (s.every === 24 ? 'Daily' : `${s.every}h`) : 'Recap'); else localStorage.removeItem(SEEN_KEY); } catch { /* storage unavailable */ } };
 
 /** The Market's "Alerts" button. Hidden when chat isn't set up for this build or outside Telegram. */
 export function AlertsButton() {
@@ -47,11 +50,16 @@ export function AlertsButton() {
     const usable = chatConfigured() && inTelegram();
     useEffect(() => {
         if (!open) return;
+        let live = true;
         setLoadErr('');
-        chatApi().listingAlerts().then((r) => { setSt(r); remember(r); setLabel(remembered()); }).catch((e) => setLoadErr(chatErrorText(e)));
+        chatApi().listingAlerts().then((r) => { if (!live) return; setSt(r); remember(r); setLabel(remembered()); }).catch((e) => { if (live) setLoadErr(chatErrorText(e)); });
+        return () => { live = false; };
     }, [open]);
     if (!usable) return null;
     const saved = (r: ListingAlerts) => { setSt(r); remember(r); setLabel(remembered()); };
+    // Each opening starts from the server's current answer, never from what an earlier opening saw
+    // (alerts may have been stopped in the bot meanwhile) (8-AI review, part 18).
+    const close = () => { setOpen(false); setSt(null); };
     return (
         <>
             <button className={'chip bell' + (label ? ' on' : '')} onClick={() => setOpen(true)} aria-label="New-listing alerts">
@@ -59,13 +67,13 @@ export function AlertsButton() {
                 {label || 'Alerts'}
             </button>
             {open && (st
-                ? <AlertsSheet initial={st} onClose={() => setOpen(false)} onSaved={saved} />
-                : <div className="modal" role="dialog" aria-modal="true" aria-label="New-listing alerts" onClick={() => setOpen(false)}>
+                ? <AlertsSheet initial={st} onClose={close} onSaved={saved} />
+                : <div className="modal" role="dialog" aria-modal="true" aria-label="New-listing alerts" onClick={close}>
                     <div className="sheet" onClick={(e) => e.stopPropagation()}>
                         <div className="grab" />
                         <h2 className="h2">New-listing alerts</h2>
                         {loadErr ? <div className="warnc small">{loadErr}</div> : <p className="muted">Loading…</p>}
-                        <button className="ghost" onClick={() => setOpen(false)}>Close</button>
+                        <button className="ghost" onClick={close}>Close</button>
                     </div>
                 </div>)}
         </>
@@ -82,7 +90,7 @@ function AlertsSheet({ initial, onClose, onSaved }: { initial: ListingAlerts; on
     const [err, setErr] = useState('');
     const [needStart, setNeedStart] = useState(false);
     const [done, setDone] = useState('');
-    const bot = initial.bot || BOT_USERNAME || 'TwinsealBot';
+    const bot = botName(initial.bot) || botName(BOT_USERNAME) || 'TwinsealBot';
     const unavailable = initial.available === false && !initial.on;
 
     const [recap, setRecap] = useState(!!initial.recap);

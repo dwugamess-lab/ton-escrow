@@ -37,9 +37,11 @@ export function useRecord(items: Item[]) {
 }
 export type TradeRecord = ReturnType<typeof useRecord>;
 
-/** Recent sales are re-checked on-chain: the item must really have left the escrow contract. */
+/** Recent sales are re-checked on-chain: the item must really have left the escrow contract.
+ *  A check that fails is 'unknown', never "delivered" (8-AI review, part 18). */
+type Delivery = boolean | 'unknown';
 function useDelivered(list: Settled[]) {
-    const [ok, setOk] = useState<{ [k: string]: boolean }>({});
+    const [ok, setOk] = useState<{ [k: string]: Delivery }>({});
     const key = list.map((x) => x.item.c.address.toString()).join(',');
     useEffect(() => {
         let live = true;
@@ -48,7 +50,7 @@ function useDelivered(list: Settled[]) {
                 const k = x.item.c.address.toString();
                 const d = await nftData(x.nft).catch(() => null);
                 if (!live) return;
-                setOk((m) => ({ ...m, [k]: d ? !d.owner.equals(x.item.c.address) : true }));
+                setOk((m) => ({ ...m, [k]: d ? !d.owner.equals(x.item.c.address) : 'unknown' }));
             }
         })();
         return () => { live = false; };
@@ -83,9 +85,11 @@ export function RecordPage({ rec, names, updated, onBack }: { rec: TradeRecord; 
             {!shown.length && <p className="muted small">No completed sales yet.</p>}
             {shown.map((x) => {
                 const n = nameOf(names, x.nft);
+                const st = delivered[x.item.c.address.toString()];
                 return (
                     <div key={x.item.c.address.toString()} className="card trade grey">
                         <div className="row"><span className="row"><Monogram name={n} size={32} picSize={56} nft={x.nft} /><b>{n}</b></span><b>{ton(x.price)} GRAM</b></div>
+                        {st !== true && <div className="small muted">{st === 'unknown' ? "Couldn't re-check the delivery just now" : 'Re-checking the delivery…'}</div>}
                         <div className="small muted2">{x.at ? `started ${ago(x.at)} · ` : ''}<a href={`${EXPLORER}/${x.item.c.address.toString()}`} target="_blank" rel="noreferrer">View the trade contract</a></div>
                     </div>
                 );

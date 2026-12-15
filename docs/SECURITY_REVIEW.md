@@ -15,6 +15,14 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 15 Dec 2026
+- **Eight-AI cross-check, part 18 (My trades, the on-chain record and new-listing alerts).** The on-chain record's
+  "Recent sales" no longer counts a sale as delivered when the item can't be read; it says the delivery couldn't be
+  re-checked. A private deal opened from a link by a wallet that is neither the seller nor the buyer is now shown
+  for viewing only, never as "Buying" or "You paid" and never in that wallet's totals. Finish, Accept offer, Lock
+  in a deal and the .ton re-check before paying now say "Nothing was sent" when a network read fails, instead of
+  doing nothing; a failed item check in a deal keeps paying turned off. The alerts button says "Recap" (not "On")
+  when only the daily recap is on, the bot name is checked before it goes into a link, and the alerts sheet always
+  reloads your current settings when opened.
 - **Eight-AI cross-check, part 17 (the Sell screens, the item picker and My trades).** Signature 2 of a new listing now
   locks the item only into the listing made in that same flow: listings of the item that already existed when you
   started are left out, and so is any listing whose creation time is unknown. If the app can't prepare signature 2
@@ -621,6 +629,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-63 | Low-Medium | The Sell review step let a .ton domain be listed when its renewal and auction state couldn't be read, showed an unreadable Telegram top-up as 0, and could take a late answer for another item | Fixed: unreadable domain state blocks Start with "Try again", an unknown top-up is said (the signature 2 sheet shows the exact amount), late answers are dropped, and an item with no collection explains why Start is off (ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 17) |
 | W-64 | Low | The gift "public page names people" note could be skipped while it was still loading | Fixed: Continue and Review wait for the lookup; if the lookup fails for a Telegram gift, the seller must still tick a "couldn't check this gift's public page" warning (Gemini, DeepSeek, Perplexity, Meta AI; part 17) |
 | W-65 | Low | My trades background checks had no guard after a wallet switch, no error handling, and did not re-run when a trade changed state; one unreadable domain hid all renewal notes | Fixed: late answers dropped, every lookup caught, state changes re-run the checks, a wallet switch clears old answers, domains checked one by one (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 17) |
+| W-66 | Low | The on-chain record's "Recent sales" counted a sale as delivered when the item couldn't be read | Fixed: an unreadable item is "couldn't re-check the delivery just now", never delivered (Claude, ChatGPT, Gemini, Grok, DeepSeek, Mistral, Perplexity, Meta AI; part 18) |
+| W-67 | Low | A private deal opened from a link by a wallet that is neither side showed as "Buying" and, once closed, as "You paid" in that wallet's history and totals | Fixed: a view-only "Not your deal" row, no totals; the expired close button says deposits go back to both sides (DeepSeek, Mistral, Perplexity, Meta AI; part 18) |
+| W-68 | Low | Finish, Accept offer, Lock in a deal and the .ton re-check before paying did nothing if a network read failed; a deal's item check had no stale guard | Fixed: "Nothing was sent" message on the row or deal, late answers dropped, a failed item check keeps paying off (Claude, Gemini, DeepSeek, Perplexity; part 18) |
+| W-69 | Low | The alerts button said "On" when only the daily recap was on; the bot name from the server went into a t.me link unchecked; the alerts sheet could open with settings from an earlier opening | Fixed: "Recap" label, bot name checked against Telegram's username rules, the sheet reloads on every opening and drops late answers (Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 18) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.

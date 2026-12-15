@@ -68,7 +68,7 @@ describe('part 17: My trades background checks', () => {
     });
     it('re-run when a trade changes state and clear on wallet switch', () => {
         expect(myTrades).toMatch(/i\.st\.s\.closed \? 1 : 0/);
-        expect(myTrades).toMatch(/setDomains\(\{\}\); \}, \[me\]\);/);
+        expect(myTrades).toMatch(/setDomains\(\{\}\);( setPrepErr\(null\);)? \}, \[me\]\);/);
     });
 });
 
