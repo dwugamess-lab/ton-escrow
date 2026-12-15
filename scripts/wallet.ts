@@ -9,11 +9,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Public toncenter allows ~1 request/second without an API key: pace every
 // call and retry with backoff when it answers 429 or has a hiccup.
-export async function rpc<T>(fn: () => Promise<T>): Promise<T> {
+export async function rpc<T>(fn: () => Promise<T>, tries = 7): Promise<T> {
     for (let i = 0; ; i++) {
         await sleep(1500);
         try { return await fn(); } catch (e) {
-            if (i >= 6) throw e;
+            if (i >= tries - 1) throw e;
             console.log(`  retrying after: ${(e as Error).message}`);
             await sleep(3000 * (i + 1));
         }

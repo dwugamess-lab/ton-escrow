@@ -110,6 +110,36 @@ async function discover(hashes: { offer: string; deal: string }) {
     gaps = remaining;
 }
 
+type Bot = Awaited<ReturnType<typeof openBotWallet>>;
+
+/** Check one offer or deal and send a close if it is ours, open and expired. */
+async function sweepOne(addrS: string, kind: 'offer' | 'deal', now: number, bot: Bot) {
+    const addr = Address.parse(addrS);
+    const st = kind === 'offer'
+        ? await rpc(() => client.open(Offer.fromAddress(addr)).getState(), 3)
+        : await rpc(() => client.open(Deal.fromAddress(addr)).getState(), 3);
+    // The saved state file is only a hint (anything that can write the cache could add addresses):
+    // close only a contract our registry really made, i.e. whose address is rebuilt from the
+    // registry, id and terms it reports (security review, 13 Dec 2026).
+    if (!(await genuine(kind, addr, st))) {
+        console.log(`skipping ${addrS}: not a ${kind} made by this registry`);
+        known.delete(addrS);
+        return;
+    }
+    if (st.closed) { done.add(addrS); return; }
+    if (now < Number(st.cfg.expiry)) return;
+    const body: Cell = kind === 'offer'
+        ? beginCell().store(storeCloseOffer({ $$type: 'CloseOffer', queryId: 0n })).endCell()
+        : beginCell().store(storeDealClose({ $$type: 'DealClose', queryId: 0n })).endCell();
+    const seqno = await rpc(() => bot.getSeqno());
+    await rpc(() => bot.send(seqno, [internal({ to: addr, value: toNano('0.05'), bounce: true, body })]));
+    // Not marked done here: the close could still fail or be dropped.
+    // The next sweep reads the contract and marks it done only once
+    // it is really closed (a duplicate close just bounces back).
+    console.log(`${new Date().toISOString()} sent close for expired ${kind} ${addrS}`);
+    await sleep(15000); // wait for seqno to advance
+}
+
 async function main() {
     const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, NETWORK !== 'mainnet', rpc);
     console.log(`Keeper wallet ${bot.address} (${bot.version}) on ${NETWORK}; registry ${registry.toString()}`);
@@ -124,33 +154,22 @@ async function main() {
         try {
             await discover(hashes);
             const now = Math.floor(Date.now() / 1000);
+            let skipped = 0;
             for (const [addrS, kind] of known) {
                 if (done.has(addrS)) continue;
-                const addr = Address.parse(addrS);
-                const st = kind === 'offer'
-                    ? await rpc(() => client.open(Offer.fromAddress(addr)).getState())
-                    : await rpc(() => client.open(Deal.fromAddress(addr)).getState());
-                // The saved state file is only a hint (anything that can write the cache could add addresses):
-                // close only a contract our registry really made, i.e. whose address is rebuilt from the
-                // registry, id and terms it reports (security review, 13 Dec 2026).
-                if (!(await genuine(kind, addr, st))) {
-                    console.log(`skipping ${addrS}: not a ${kind} made by this registry`);
-                    known.delete(addrS);
-                    continue;
+                // One contract that can't be read or closed right now (not deployed, an RPC error) must not stop
+                // the sweep for every other offer and deal: skip it and try again next run (part 24 review).
+                try {
+                    await sweepOne(addrS, kind, now, bot);
+                } catch (e) {
+                    console.log(`skipping ${addrS} this run: ${(e as Error).message}`);
+                    skipped++;
+                    // Many failures in a row usually means the RPC is down: stop here and save progress
+                    // instead of running into the job's time limit.
+                    if (skipped >= 5) { console.log('too many contracts could not be read: stopping this sweep early'); break; }
                 }
-                if (st.closed) { done.add(addrS); continue; }
-                if (now < Number(st.cfg.expiry)) continue;
-                const body: Cell = kind === 'offer'
-                    ? beginCell().store(storeCloseOffer({ $$type: 'CloseOffer', queryId: 0n })).endCell()
-                    : beginCell().store(storeDealClose({ $$type: 'DealClose', queryId: 0n })).endCell();
-                const seqno = await rpc(() => bot.getSeqno());
-                await rpc(() => bot.send(seqno, [internal({ to: addr, value: toNano('0.05'), bounce: true, body })]));
-                // Not marked done here: the close could still fail or be dropped.
-                // The next sweep reads the contract and marks it done only once
-                // it is really closed (a duplicate close just bounces back).
-                console.log(`${new Date().toISOString()} sent close for expired ${kind} ${addrS}`);
-                await sleep(15000); // wait for seqno to advance
             }
+            if (skipped && process.env.GITHUB_ACTIONS) console.log(`::warning::${skipped} offer(s)/deal(s) could not be checked this run; the next run tries again.`);
         } catch (e) {
             console.error('keeper error (will retry):', (e as Error).message);
             saveState();
