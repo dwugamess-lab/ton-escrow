@@ -22,7 +22,7 @@ export function useNames(addrs: Address[]): Map<string, string> {
             if (!live) return;
             setNames(m);
             if ((m.size < new Set(addrs.map((a) => a.toRawString())).size || unprovenCount(addrs) > 0) && left > 0) timer = setTimeout(() => load(left - 1), 4000);
-        });
+        }, () => { if (live && left > 0) timer = setTimeout(() => load(left - 1), 4000); });
         load(3);
         return () => { live = false; if (timer) clearTimeout(timer); };
     }, [key]);
@@ -91,7 +91,9 @@ function AddrBlock({ title, explain, tag, addr }: { title: string; explain: stri
 
 export function ConfirmSheet({ m, onBack, onGo }: { m: TxMessage; onBack: () => void; onGo: () => void }) {
     const [ack, setAck] = useState(false);
-    const unverified = !!m.item && /unverified|unknown/i.test(m.item.collection);
+    // Verified only on the explicit flag that the caller sets after the collection confirmed the item;
+    // the text check stays as a second, fail-closed guard (8-AI review, part 16).
+    const unverified = !!m.item && (m.item.verified !== true || /unverified|unknown/i.test(m.item.collection));
     const [ack2, setAck2] = useState(false);
     const needAck = !!m.ack;
     const ready = (!needAck || ack) && (!unverified || ack2);
@@ -116,9 +118,11 @@ export function ConfirmSheet({ m, onBack, onGo }: { m: TxMessage; onBack: () => 
                 </div>
                 {/* Moving an NFT: the wallet message goes to the item itself, so show that once,
                     then where the item moves to. Two different addresses, never the same one twice. */}
-                {!m.plain && nftMove && <AddrBlock title={`Your wallet sends this to: ${m.item!.name} itself`} explain="To move an item, your wallet sends the instruction to the item. Your wallet shows this address: it must match every character." tag="Sent to" addr={dest} />}
-                {!m.plain && nftMove && <AddrBlock title={m.dest?.title ?? 'Where the item moves to'} explain={m.dest?.explain ?? 'The new owner of the item.'} tag={m.dest?.tag ?? 'Moves to'} addr={Address.parse(m.moveTo!).toString()} />}
-                {!m.plain && !nftMove && <AddrBlock title={m.dest?.title ?? 'Sent to this address'} explain={m.dest?.explain ?? 'Your wallet shows this address. It must match every character.'} tag={m.dest?.tag ?? 'Goes to'} addr={dest} />}
+                {nftMove && <AddrBlock title={`Your wallet sends this to: ${m.item!.name} itself`} explain="To move an item, your wallet sends the instruction to the item. Your wallet shows this address: it must match every character." tag="Sent to" addr={dest} />}
+                {nftMove && <AddrBlock title={m.dest?.title ?? 'Where the item moves to'} explain={m.dest?.explain ?? 'The new owner of the item.'} tag={m.dest?.tag ?? 'Moves to'} addr={Address.parse(m.moveTo!).toString()} />}
+                {/* Shown on every sheet, short ones too (8-AI review, part 16): the wallet shows this address. */}
+                {!nftMove && <AddrBlock title={m.dest?.title ?? 'Sent to this address'} explain={m.dest?.explain ?? 'Your wallet shows this address. It must match every character.'} tag={m.dest?.tag ?? 'Goes to'} addr={dest} />}
+                {!nftMove && m.moveTo && <AddrBlock title="Where the item moves to" explain="The new owner of the item." tag="Moves to" addr={Address.parse(m.moveTo).toString()} />}
                 {m.extra && <AddrBlock title={m.extra.title} explain={m.extra.explain} tag={m.extra.tag} addr={m.extra.addr} />}
                 {m.item && !m.plain && !nftMove && <AddrBlock title={m.itemRole?.title ?? m.item.name} explain={m.itemRole?.explain ?? 'The item itself (its ID on the TON network).'} tag={m.itemRole?.tag ?? 'Item'} addr={m.item.address} />}
                 {unverified && (
@@ -149,10 +153,17 @@ export function useSend(me: string, onSettled: () => void) {
     const [pending, setPending] = useState<TxMessage | null>(null);
     const [status, setStatus] = useState<Status>(null);
     const poll = useRef(0);
-    const request = (m: TxMessage) => { setStatus(null); setPending(m); haptic('light'); };
+    const busy = useRef(false);
+    // A new request ends the old message's status checks, so they can never overwrite the new status (8-AI review, part 16).
+    const request = (m: TxMessage) => { poll.current++; setStatus(null); setPending(m); haptic('light'); };
     const go = async () => {
-        if (!pending) return;
+        // One wallet request at a time: a quick double tap must not open two.
+        if (!pending || busy.current) return;
         const m = pending; setPending(null);
+        busy.current = true;
+        try { await send(m); } finally { busy.current = false; }
+    };
+    const send = async (m: TxMessage) => {
         if (TEST_COPY) { setStatus({ state: 'not_sent', title: 'Nothing was sent', text: TEST_COPY_TEXT.replace(/^Nothing was sent\. /, '') }); return; }
         const sentAt = Math.floor(Date.now() / 1000);
         try {
@@ -167,10 +178,17 @@ export function useSend(me: string, onSettled: () => void) {
         let from: Address | null = null;
         try { from = Address.parse(me); } catch { /* not connected? */ }
         const dest = Address.parse(m.address);
-        for (let i = 0; i < 24 && id === poll.current; i++) {
+        // Check for about 96 s, then say "still waiting" but keep checking quietly until the wallet's
+        // own deadline (validUntil, 300 s) has passed, so a late confirmation still shows (8-AI review, part 16).
+        for (let i = 0; i < 84 && id === poll.current; i++) {
+            if (i === 24 && from) {
+                setStatus({ state: 'slow', title: 'Still waiting for the network', text: 'It was sent, but confirmation is taking longer than usual. Check My trades in a minute before trying again.' });
+                onSettled();
+            }
             await new Promise((z) => setTimeout(z, 4000));
-            if (!from) break;
-            const r = await checkDelivery(dest, from, sentAt, m.payload);
+            if (!from || id !== poll.current) break;
+            const r = await checkDelivery(dest, from, sentAt, m.payload).catch(() => null);
+            if (id !== poll.current) break;
             if (r === 'ok') {
                 setStatus({ state: 'confirmed', title: m.done ?? 'Done', text: 'Confirmed on the network.' });
                 haptic('success'); onSettled(); return;
@@ -180,12 +198,12 @@ export function useSend(me: string, onSettled: () => void) {
                 haptic('error'); onSettled(); return;
             }
         }
-        if (id === poll.current) {
+        if (id === poll.current && !from) {
             setStatus({ state: 'slow', title: 'Still waiting for the network', text: 'It was sent, but confirmation is taking longer than usual. Check My trades in a minute before trying again.' });
             onSettled();
         }
     };
-    const sheet = pending && <ConfirmSheet m={pending} onBack={() => setPending(null)} onGo={go} />;
+    const sheet = pending && <ConfirmSheet key={`${pending.address}|${pending.amount}|${pending.payload ?? ''}`} m={pending} onBack={() => setPending(null)} onGo={go} />;
     return { request, sheet, status, clearStatus: () => { poll.current++; setStatus(null); } };
 }
 

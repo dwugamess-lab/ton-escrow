@@ -1,6 +1,6 @@
 # Internal security review (pre-audit)
 
-Date: 2026-12-03, last updated 2026-12-13 (whole-system review) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
+Date: 2026-12-03, last updated 2026-12-15 (whole-system review) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
 
 **This is an internal review by the developer, not an independent audit.** It combines free scanner
 results, a TON audit checklist pass, seven rounds of review (the last by five AI systems: Claude, ChatGPT,
@@ -13,6 +13,17 @@ Every change that makes Twinseal safer, by day, newest first. Dates are Singapor
 change went live. Days with no security change are left out. Each entry is short; the full details are in the
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
+
+### 15 Dec 2026
+- **Eight-AI cross-check, part 16 (the market screen and the "check before you sign" sheet).** The sign sheet now
+  shows "Twinseal-verified" only when the screen that built it has confirmed the item with its collection (an
+  explicit yes/no, not the collection's name text), and the short sheets (change price, cancel, withdraw, commit)
+  now also show the full address your wallet sends to. Only one wallet request can be opened at a time, so a quick
+  double tap can't ask twice, and an older send can no longer overwrite the status of a newer one. After "Still
+  waiting for the network", the app keeps checking until the wallet's own 5-minute deadline has passed, so a late
+  confirmation still shows. A listing whose check failed because the network was busy is checked again on the next
+  refresh (a few times), instead of keeping Buy off for the whole visit, and a failed domain or item lookup now
+  says so instead of doing nothing.
 
 ### 14 Dec 2026
 - **Eight-AI cross-check, more fixes.** On a busy day, new-listing alerts and the daily sales recap now read older
@@ -593,6 +604,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-53 | Low | In "Make an offer", a slow lookup answer could replace a newer one, so the form could show a different item than the one searched for, and a failed lookup was reported as "not a Telegram collectible" | Fixed: only the newest lookup fills the form, editing clears the old item, Enter waits, and failed lookups say "couldn't check" (Mistral, Perplexity, ChatGPT; part 15) |
 | W-54 | Low | One trade the registry announced but whose setup failed on-chain would stop the market from ever saving its scan point, so every refresh read the same history again | Fixed: a trade the chain says does not exist on 3 refreshes in a row, at least 2 minutes after the registry announced it, no longer holds the scan point back; read errors never count (Perplexity; part 15) |
 | W-55 | Low | An item page kept showing a listing's last state as current after its trade dropped out of the live list, and a new-listing link said "no longer for sale" while older history was still being read | Fixed: such a page is marked as old data with no checks (Buy stays off), and the link is tried again until the history is fully read (ChatGPT, Gemini, Perplexity; part 15) |
+| W-57 | Low | The sign sheet decided "Twinseal-verified" from the collection's text (anything not containing "unverified" or "unknown"); every screen passed the right text, but a future screen could get it wrong | Fixed: each screen now passes an explicit verified flag from its own collection check, and the sheet needs that flag (the text check stays as a second guard) (DeepSeek, Meta AI, Mistral, Perplexity, Gemini; part 16) |
+| W-58 | Low | Short sign sheets (change price, cancel, withdraw, commit, deliver) did not show the address the wallet sends to | Fixed: every sheet shows the full address; a move without an item card shows where the item moves to (Meta AI, ChatGPT, DeepSeek, Mistral; part 16) |
+| W-59 | Low | A quick double tap could open two wallet requests; an older send's status checks could overwrite a newer one's; checks stopped after about 96 s although the wallet may still send the message for 5 minutes; a failed name load was never retried | Fixed: one request at a time, a new request ends the old checks, checks continue quietly until the wallet's deadline, and name loads retry (Gemini, ChatGPT, DeepSeek, Mistral, Perplexity; part 16) |
+| W-60 | Low | A listing check that failed because the network was busy kept Buy off for the whole visit; a failed domain or collection lookup gave no message | Fixed: such checks run again on the next market refresh, up to 3 times, one at a time per listing; the lookups now show "couldn't check" messages (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 16) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
