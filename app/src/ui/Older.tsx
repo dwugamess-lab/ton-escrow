@@ -20,7 +20,7 @@ export function LegacyNotice({ chat, otherName }: { chat: ChatDetail; otherName:
     const [copied, setCopied] = useState('');
     const plain = chat.messages.filter((m: ChatMessage) => !m.locked && m.text);
     if (!chat.legacyNotice || !plain.length) return null;
-    const copy = () => navigator.clipboard?.writeText(olderAsText(plain, otherName))
+    const copy = () => (navigator.clipboard ? navigator.clipboard.writeText(olderAsText(plain, otherName)) : Promise.reject(new Error('no clipboard')))
         .then(() => setCopied(`Copied ${plain.length} message${plain.length === 1 ? '' : 's'}, from ${when(plain[0].at)} to ${when(plain[plain.length - 1].at)}. Paste it somewhere you keep notes.`))
         .catch(() => setCopied("Couldn't copy here. Select the messages and copy them by hand."));
     return (
