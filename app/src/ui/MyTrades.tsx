@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Address, fromNano, toNano } from '@ton/core';
 import { BOT_USERNAME, EXPLORER, GAS } from '../config';
-import { Verification, checkDomainNow, nftData, nftSentTo, ton, short, txCloseOffer, txDealClose, txDealCommit, txDealPay, txNftToChecked, txRetryDelivery, verifyItem } from '../chain';
+import { Verification, checkDomainNow, nftData, nftSentTo, readState, ton, short, txCloseOffer, txDealClose, txDealCommit, txDealPay, txNftToChecked, txRetryDelivery, verifyItem } from '../chain';
 import { Item, Monogram, Send, ago, nameOf } from './common';
 import { DomainCheck, isTonDnsCollection, sellerRenewalNote } from '../tonDomains';
 import { cancelListingMsg, lockMsg } from './Sell';
@@ -56,7 +56,7 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
     const prep = (key: string, build: () => Promise<Parameters<Send>[0]>) => async () => {
         setPrepErr(null);
         let m: Parameters<Send>[0];
-        try { m = await build(); } catch { setPrepErr({ key, text: PREP_ERR }); return; }
+        try { m = await build(); } catch (e) { setPrepErr({ key, text: e instanceof PrepRefusal ? e.message : PREP_ERR }); return; }
         send(m);
     };
     const when = (i: Item) => (i.c.createdAt ? ` · started ${ago(i.c.createdAt)}` : '');
@@ -111,11 +111,16 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
             } else if (offersOnMine.includes(k)) {
                 rows.push({ key: k, seg: 'offers', item: i, title: `Offer for your ${n}`, badge: 'New offer', tone: 'amber', action: true, text: `${ton(s.cfg.price)} GRAM from ${short(s.cfg.buyer)}`,
                     actions: [<button key="a" className="btn sm" onClick={prep(k, async () => {
+                        // Read the offer again right before signing: if it was withdrawn or ran out since this
+                        // list loaded, the item would only bounce back, so stop here (whole-picture review).
+                        const fresh = await readState({ kind: 'offer', address: i.c.address });
+                        if (!fresh || fresh.kind !== 'offer') throw new Error('unreadable');
+                        if (fresh.s.closed || Date.now() / 1000 >= Number(fresh.s.cfg.expiry)) throw new PrepRefusal('This offer is no longer open: it was withdrawn or ran out. Nothing was sent.');
                         const m = await txNftToChecked(s.cfg.nft, meA, i.c.address, 'sale');
                         return { ...m, action: `Yes, sell ${n} for ${ton(s.cfg.price)} GRAM`,
                             dest: { title: 'Moves to: the buyer\'s offer contract', explain: 'It pays you and sends the item to the buyer in the same step. If the offer was withdrawn or expired, the item comes straight back.', tag: 'Goes to' },
                             itemRole: { title: `What moves: ${n}`, explain: 'The item itself (its ID on the TON network).', tag: 'Your item' },
-                            done: `Sold. ${ton(s.cfg.price)} GRAM is on its way to you.` };
+                            done: `Item sent to the offer. If the offer was still open when it arrived, ${ton(s.cfg.price)} GRAM comes to you in the same step; otherwise the item comes straight back. My trades shows which in a minute.` };
                     })}>Accept {ton(s.cfg.price)} GRAM</button>] });
             }
         } else if (i.st.kind === 'deal') {
@@ -150,6 +155,8 @@ export function useMyTrades(me: string, items: Item[], linked: Item | null, name
     return { rows, needs: rows.filter((r) => r.action).length };
 }
 
+/** A check before signing said no: its message is shown as it is (it already says "Nothing was sent"). */
+class PrepRefusal extends Error {}
 const PREP_ERR = "Couldn't prepare this request: the network data service is busy. Nothing was sent. Try again in a moment.";
 
 function DealActions({ addr, s, me, name, send }: { addr: Address; s: any; me: Address; name: string; send: Send }) {

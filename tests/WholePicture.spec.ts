@@ -29,3 +29,17 @@ describe('whole picture: delivery check never matches "any message"', () => {
         expect(c).toContain('if (!want || !im.body.hash().equals(want)) continue;');
     });
 });
+
+describe('whole picture: accepting an offer', () => {
+    const m = readFileSync(__dirname + '/../app/src/ui/MyTrades.tsx', 'utf8');
+    it('re-reads the offer right before signing and stops if it was withdrawn or ran out', () => {
+        const acc = m.slice(m.indexOf("rows.push({ key: k, seg: 'offers', item: i, title: `Offer for your"), m.indexOf('>Accept {ton(s.cfg.price)} GRAM<'));
+        expect(acc.indexOf("readState({ kind: 'offer', address: i.c.address })")).toBeGreaterThan(-1);
+        expect(acc.indexOf('fresh.s.closed')).toBeLessThan(acc.indexOf('txNftToChecked'));
+        expect(acc).toContain('Nothing was sent.');
+    });
+    it('does not say "Sold" before the offer contract has paid', () => {
+        expect(m).not.toContain('done: `Sold. ');
+        expect(m).toContain('If the offer was still open when it arrived');
+    });
+});

@@ -33,8 +33,8 @@ describe('part 18: a deal opened from a link by a wallet that is not a party', (
 describe('part 18: requests that need a network read never fail silently', () => {
     it('Finish and Accept go through prep with a visible message', () => {
         expect(myTrades).toMatch(/onClick=\{prep\(k, \(\) => lockMsg\(/);
-        expect(myTrades).toMatch(/onClick=\{prep\(k, async \(\) => \{\s*const m = await txNftToChecked\(s\.cfg\.nft, meA, i\.c\.address, 'sale'\)/);
-        expect(myTrades).toMatch(/try \{ m = await build\(\); \} catch \{ setPrepErr\(\{ key, text: PREP_ERR \}\); return; \}/);
+        expect(myTrades).toMatch(/onClick=\{prep\(k, async \(\) => \{[\s\S]{0,700}?const m = await txNftToChecked\(s\.cfg\.nft, meA, i\.c\.address, 'sale'\)/);
+        expect(myTrades).toMatch(/try \{ m = await build\(\); \} catch \(e\) \{ setPrepErr\(\{ key, text: e instanceof PrepRefusal \? e\.message : PREP_ERR \}\); return; \}/);
         expect(myTrades).toMatch(/Nothing was sent\. Try again in a moment\./);
         expect(myTrades).not.toMatch(/send\(await /);
     });
