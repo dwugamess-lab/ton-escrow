@@ -8,6 +8,7 @@ import type { LockedChat } from '../e2ee/session';
 import type { Notice } from '../e2ee/peer';
 import type { WalletProof } from '../e2ee/client';
 import { plainLabel } from '../labelText';
+import { readPaid, writePaid } from '../e2ee/paidRemoval';
 
 export type LockedPhase =
     | { phase: 'off' }
@@ -380,24 +381,28 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     }, [chat?.me]);
     // Devices whose 0.01 GRAM removal already went out in this visit: a retry only asks for the free
     // approval (part 22 review: a cancelled second step said "Nothing changed" after the payment was sent).
+    // Kept on this device for 7 days, so a reload or a reopened app doesn't ask for a second payment either.
     const paidRemoval = useRef(new Set<string>());
     const removing = useRef(false);
+    const paidKey = chat?.me ? `twinseal.paidRemoval.${chat.me}` : '';
+    const paidNow = useCallback((target: string) => paidRemoval.current.has(target) || readPaid(paidKey).has(target), [paidKey]);
     const removeWithWallet = useCallback(async (target: string) => {
         if (!chat?.me || removing.current) return;
         removing.current = true;
         try {
             const c = await import('../e2ee/client');
             await c.removeWithWallet(api(), chat.me, target, walletProof, sendTx ?? (async () => { throw new Error('Connect your wallet first'); }),
-                { txAlreadySent: paidRemoval.current.has(target) });
+                { txAlreadySent: paidNow(target) });
             paidRemoval.current.delete(target);
+            writePaid(paidKey, target, false);
         } catch (e) {
-            if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent) paidRemoval.current.add(target);
+            if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent) { paidRemoval.current.add(target); writePaid(paidKey, target, true); }
             throw e;
         } finally { removing.current = false; }
         runNo.current++;
         // A device waiting for its 24 hours was built on the old log: set this one up again (instant if none is left).
         setState({ phase: 'setup', ok: 'Device removed. Now tap "Turn on locked chat" again.' });
-    }, [chat?.me, walletProof, sendTx]);
+    }, [chat?.me, walletProof, sendTx, paidNow, paidKey]);
 
     const reload = useCallback(() => start(false).catch(() => { /* shown by start() */ }), [start]);
     // Item 66 chain-down check: a safety stop (chain services busy or down) used to stay until the
