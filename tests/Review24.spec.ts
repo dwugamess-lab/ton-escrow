@@ -154,3 +154,42 @@ describe('part 25 (Claude pass): workflows', () => {
         }
     });
 });
+
+describe('part 24 (Meta piece 2): bot wallet secret', () => {
+    it('a missing secret gives a clear error, before any network call', async () => {
+        const { openBotWallet } = require('../scripts/wallet');
+        await expect(openBotWallet({} as any, undefined, true, (f: any) => f())).rejects.toThrow(/secret words are missing/);
+        await expect(openBotWallet({} as any, '   ', true, (f: any) => f())).rejects.toThrow(/secret words are missing/);
+    });
+});
+
+describe('part 24 (Perplexity half 2): checker and scanner', () => {
+    it('checkKeyRoot checks its arguments and takes the network from the user, not the server', () => {
+        const src = readFileSync(__dirname + '/../scripts/checkKeyRoot.ts', 'utf8');
+        expect(src).toMatch(/Address\.parse\(publisher\)/);
+        expect(src).toMatch(/process\.env\.NET \?\? 'mainnet'/);
+        expect(src).toMatch(/if \(file\.net !== net\)/);
+        expect(src).toMatch(/onChainRoot\(net, publisher, 30\)/);
+        expect(src).not.toMatch(/file\.net as Net/);
+    });
+    it('the secret scan looks for wallet recovery words and the scanners run without the token', () => {
+        const wf = readFileSync(__dirname + '/../.github/workflows/chat-security-scan.yml', 'utf8');
+        expect(wf).toMatch(/--config \.github\/security\/gitleaks\.toml/);
+        const cfg = readFileSync(__dirname + '/../.github/security/gitleaks.toml', 'utf8');
+        expect(cfg).toMatch(/useDefault = true/);
+        const re = new RegExp(/regex = '''(.*)'''/.exec(cfg)![1].replace('(?i:mnemonic)', '(?:[Mm][Nn][Ee][Mm][Oo][Nn][Ii][Cc])'));
+        expect(re.test('const w = "abandon ability able about above absent absorb abstract absurd abuse access accident";')).toBe(true);
+        expect(re.test('KEEPER_MNEMONIC=alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima')).toBe(true);
+        expect(re.test('"this is a normal sentence that should not trip the rule at all ok"')).toBe(false);
+        // every step that runs a downloaded scanner has no GH_TOKEN
+        for (const step of wf.split(/\n      - /)) {
+            if (/\/tmp\/(gl|th)\/(gitleaks|trufflehog) |osv-scanner_linux_amd64 scan/.test(step)) expect(step).not.toMatch(/GH_TOKEN/);
+        }
+        // a scanner that did not finish is an error, not "0 findings"
+        expect(wf).toMatch(/Gitleaks did not finish/);
+        expect(wf).toMatch(/TruffleHog did not finish/);
+        expect(wf).toMatch(/OSV-Scanner did not finish/);
+        expect(wf).toMatch(/npm audit failed/);
+        expect(wf).toMatch(/message hidden: it can quote the value/);
+    });
+});

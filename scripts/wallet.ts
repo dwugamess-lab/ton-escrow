@@ -33,8 +33,11 @@ export function pickVersion(env: string | undefined, s5: number, s4: number, b5:
     return b5 >= b4;
 }
 
-export async function openBotWallet(client: TonClient, mnemonic: string, testnet: boolean, pace: <T>(f: () => Promise<T>) => Promise<T>) {
-    const key = await mnemonicToPrivateKey(mnemonic.trim().split(/\s+/));
+export async function openBotWallet(client: TonClient, mnemonic: string | undefined, testnet: boolean, pace: <T>(f: () => Promise<T>) => Promise<T>) {
+    // A clear message instead of a TypeError when the secret is missing (the words are never printed).
+    const words = (mnemonic ?? '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) throw new Error(`the bot wallet's secret words are missing`);
+    const key = await mnemonicToPrivateKey(words);
     const v5 = client.open(WalletContractV5R1.create({ workchain: 0, publicKey: key.publicKey, walletId: { networkGlobalId: testnet ? -3 : -239 } }));
     const v4 = client.open(WalletContractV4.create({ workchain: 0, publicKey: key.publicKey }));
     const b5 = await pace(() => v5.getBalance());

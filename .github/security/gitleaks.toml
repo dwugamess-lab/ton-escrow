@@ -1,0 +1,10 @@
+# Gitleaks settings for chat-security-scan.yml: the usual rules, plus wallet recovery words
+# (24 words), which the usual rules don't look for (part 24 review). Values are never printed (--redact=100).
+[extend]
+useDefault = true
+
+[[rules]]
+id = "wallet-recovery-words"
+description = "Wallet recovery words (12 or 24 short lowercase words in quotes, or after a MNEMONIC name)"
+regex = '''(?:["'`]\s*(?:[a-z]{3,8}\s+){11}(?:(?:[a-z]{3,8}\s+){12})?[a-z]{3,8}\s*["'`])|(?:(?i:mnemonic)[A-Za-z_]*\s*[:=]\s*["'`]?\s*(?:[a-z]{3,8}\s+){11}[a-z]{3,8})'''
+keywords = []

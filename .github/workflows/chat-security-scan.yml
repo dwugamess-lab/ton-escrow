@@ -67,7 +67,7 @@ jobs:
               | ([.tool.driver.rules[]?, .tool.extensions[]?.rules[]?]
                  | map({key: .id, value: (.properties["security-severity"] // "-")}) | from_entries) as $sev
               | .results[]
-              | "\($sev[.ruleId] // "-")\t\(.ruleId)\t\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)\t\(.message.text | gsub("\n"; " ") | .[0:220])"' "$f" | sort -r
+              | "\($sev[.ruleId] // "-")\t\(.ruleId)\t\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)\t\(if (.ruleId | test("credential|secret|password|token"; "i")) then "(message hidden: it can quote the value)" else (.message.text | gsub("\n"; " ") | .[0:220]) end)"' "$f" | sort -r
           done
 
   semgrep:
@@ -116,24 +116,29 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0, persist-credentials: false }
-      - name: Gitleaks (whole history; secret values hidden)
+      # Downloads get the token; the scanners themselves run in later steps without it (part 24 review).
+      - name: Download Gitleaks and TruffleHog
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release download -R gitleaks/gitleaks -p 'gitleaks_*_linux_x64.tar.gz' -p 'gitleaks_*_checksums.txt' -D /tmp/gl
+          gh release download -R trufflesecurity/trufflehog -p 'trufflehog_*_linux_amd64.tar.gz' -p 'trufflehog_*_checksums.txt' -D /tmp/th
+      - name: Gitleaks (whole history; secret values hidden)
+        run: |
           (cd /tmp/gl && sha256sum --ignore-missing -c gitleaks_*_checksums.txt)
           tar -xzf /tmp/gl/gitleaks_*_linux_x64.tar.gz -C /tmp/gl gitleaks
           /tmp/gl/gitleaks version
-          /tmp/gl/gitleaks git --redact=100 --no-banner --report-format json --report-path /tmp/gitleaks.json . || true
+          # exit code 1 = leaks found (reported below); a missing report means the scan itself failed
+          /tmp/gl/gitleaks git --config .github/security/gitleaks.toml --redact=100 --no-banner --report-format json --report-path /tmp/gitleaks.json . || true
+          [ -s /tmp/gitleaks.json ] || { echo "::error::Gitleaks did not finish: no report, so 'no findings' would be wrong"; exit 1; }
           echo "Gitleaks: $(jq length /tmp/gitleaks.json) finding(s) in $(git rev-list --all --count) commits"
           jq -r '.[] | "\(.RuleID)\t\(.File):\(.StartLine)\tcommit \(.Commit[0:8])"' /tmp/gitleaks.json
       - name: TruffleHog (whole history; secret values hidden; no live key checks)
-        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release download -R trufflesecurity/trufflehog -p 'trufflehog_*_linux_amd64.tar.gz' -p 'trufflehog_*_checksums.txt' -D /tmp/th
           (cd /tmp/th && sha256sum --ignore-missing -c trufflehog_*_checksums.txt)
           tar -xzf /tmp/th/trufflehog_*_linux_amd64.tar.gz -C /tmp/th trufflehog
           /tmp/th/trufflehog --version 2>&1 | head -1
-          /tmp/th/trufflehog git "file://$PWD" --no-verification --no-update --json > /tmp/th.json 2> /tmp/th.err || true
+          /tmp/th/trufflehog git "file://$PWD" --no-verification --no-update --json > /tmp/th.json 2> /tmp/th.err \
+            || { echo "::error::TruffleHog did not finish:"; tail -5 /tmp/th.err | cut -c1-300; exit 1; }
           echo "TruffleHog: $(jq -s 'map(select(.DetectorName != null)) | length' /tmp/th.json) finding(s)"
           jq -r 'select(.DetectorName != null) | "\(.DetectorName)\t\(.SourceMetadata.Data.Git.file // "?"):\(.SourceMetadata.Data.Git.line // "?")\tcommit \((.SourceMetadata.Data.Git.commit // "")[0:8])"' /tmp/th.json | sort -u
           grep -iE '"level":"error"|finished scanning' /tmp/th.err | cut -c1-300 | tail -5 || true
@@ -151,20 +156,27 @@ jobs:
           for d in . app chat-server; do
             for mode in all shipped; do
               flags='--package-lock-only --json'; [ "$mode" = shipped ] && flags="$flags --omit=dev"
-              (cd "$d" && npm audit $flags > /tmp/audit.json 2>/dev/null || true)
+              (cd "$d" && npm audit $flags > /tmp/audit.json 2>/tmp/audit.err || true)
+              # npm audit exits 1 when it finds something; no .metadata means the audit itself failed
+              if ! jq -e '.metadata.vulnerabilities' /tmp/audit.json > /dev/null 2>&1; then
+                echo "::error::npm audit failed for $d ($mode):"; head -c 300 /tmp/audit.err; echo; continue
+              fi
               echo "== $d ($mode): $(jq -c '.metadata.vulnerabilities' /tmp/audit.json)"
               jq -r '.vulnerabilities // {} | to_entries[] | "  \(.value.severity)\t\(.key)\t\(.value.range)\t\(if .value.isDirect then "direct" else "inside another package" end)"' /tmp/audit.json
             done
           done
-      - name: OSV-Scanner
+      - name: Download OSV-Scanner
         env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release download -R google/osv-scanner -p 'osv-scanner_linux_amd64' -p 'osv-scanner_SHA256SUMS' -D /tmp/osv
+      - name: OSV-Scanner
         run: |
-          gh release download -R google/osv-scanner -p 'osv-scanner_linux_amd64' -p 'osv-scanner_SHA256SUMS' -D /tmp/osv
           (cd /tmp/osv && sha256sum --ignore-missing -c osv-scanner_SHA256SUMS)
           chmod +x /tmp/osv/osv-scanner_linux_amd64
           /tmp/osv/osv-scanner_linux_amd64 --version
           /tmp/osv/osv-scanner_linux_amd64 scan source --format json \
             -L package-lock.json -L app/package-lock.json -L chat-server/package-lock.json > /tmp/osv.json || true
+          # exit code 1 = advisories found; an answer without "results" means the scan itself failed
+          jq -e 'has("results")' /tmp/osv.json > /dev/null 2>&1 || { echo "::error::OSV-Scanner did not finish"; exit 1; }
           jq -r '.results[]? | (.source.path | sub(".*/ton-escrow/"; "")) as $s | .packages[]?
             | "\($s)\t\(.package.name)@\(.package.version)\t\([.vulnerabilities[]?.id] | join(","))\tmax severity \([.groups[]?.max_severity] | join(","))"' /tmp/osv.json
           echo '--- What each advisory is about (and the first fixed version) ---'
