@@ -22,3 +22,16 @@ describe('part 24: the keeper sweep', () => {
         jest.useRealTimers();
     });
 });
+
+describe('part 25 (Claude pass): workflows', () => {
+    it('every checkout leaves no git token on disk', () => {
+        const fs = require('fs') as typeof import('fs');
+        const dir = __dirname + '/../.github/workflows/';
+        for (const f of fs.readdirSync(dir).filter((x: string) => x.endsWith('.yml'))) {
+            const w = fs.readFileSync(dir + f, 'utf8');
+            const n = (w.match(/uses: actions\/checkout@/g) || []).length;
+            const safe = (w.match(/uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with: \{[^}]*persist-credentials: false/g) || []).length;
+            expect(`${f} ${safe}`).toBe(`${f} ${n}`);
+        }
+    });
+});

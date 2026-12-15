@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }   # no git token left on disk for later steps (part 25 review)
       - name: Check setup
         id: check
         env:
