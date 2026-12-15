@@ -3,11 +3,11 @@
 // to the original depositors; the keeper just pays ~0.05 TON gas per close.
 //
 // Run:  KEEPER_MNEMONIC="word1 ... word24" REGISTRY=EQ... NETWORK=testnet TONCENTER_KEY=... npx ts-node scripts/keeper.ts
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { Address, Cell, beginCell, internal, toNano } from '@ton/core';
 import { TonClient } from '@ton/ton';
 import { openBotWallet, rpc } from './wallet';
-import { Gap, parseState } from './keeperState';
+import { Gap, Sent, envNumber, ghText, parseState, sendDue } from './keeperState';
 import { Offer, storeCloseOffer } from '../build/Marketplace/Marketplace_Offer';
 import { Deal, storeDealClose } from '../build/Marketplace/Marketplace_Deal';
 
@@ -17,7 +17,7 @@ if (NETWORK !== 'testnet' && NETWORK !== 'mainnet') throw new Error(`NETWORK mus
 const endpoint = NETWORK === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
 const client = new TonClient({ endpoint, apiKey: process.env.TONCENTER_KEY });
 const registry = Address.parse(process.env.REGISTRY!);
-const INTERVAL_MS = Number(process.env.INTERVAL_MS ?? 5 * 60 * 1000);
+const INTERVAL_MS = envNumber('INTERVAL_MS', 5 * 60 * 1000, 10_000);
 // RUN_ONCE=1: do a single sweep and exit (used by the scheduled GitHub Actions job).
 const RUN_ONCE = process.env.RUN_ONCE === '1';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -49,14 +49,17 @@ let startedAt = Math.floor(Date.now() / 1000);
 // Where the next sweep starts in the list of contracts, so a sweep cut short by its time limit doesn't
 // always leave the same contracts unchecked.
 let cursor = 0;
-const SWEEP_MS = Number(process.env.SWEEP_MS ?? 8 * 60 * 1000);
+const SWEEP_MS = envNumber('SWEEP_MS', 8 * 60 * 1000, 30_000);
+// Closes sent per contract (count, time of the last one): a contract that keeps refusing its close is retried
+// less and less often instead of costing 0.05 GRAM every run (part 24 review).
+let sent: Record<string, Sent> = {};
 
 // STATE_FILE keeps this between runs (the GitHub Actions job caches it), so
 // each run only reads new transactions and older trades are never forgotten.
 // Without a state file the first run walks the whole history, over as many
 // runs as needed.
 const STATE_FILE = process.env.STATE_FILE;
-const PAGE_BUDGET = Number(process.env.PAGE_BUDGET ?? 150); // 50 tx per page
+const PAGE_BUDGET = envNumber('PAGE_BUDGET', 150, 1); // 50 tx per page
 
 function loadState() {
     if (!STATE_FILE || !existsSync(STATE_FILE)) return;
@@ -68,13 +71,17 @@ function loadState() {
     for (const a of st.done) done.add(a);
     startedAt = st.startedAt;
     cursor = st.cursor;
+    sent = st.sent;
 }
 
-function saveState() {
+function saveState(at = cursor) {
     if (!STATE_FILE) return;
-    writeFileSync(STATE_FILE, JSON.stringify({
-        registry: registry.toString(), doneLt: doneLt.toString(), gaps, known: [...known], done: [...done], startedAt, cursor,
+    for (const a of Object.keys(sent)) if (done.has(a) || !known.has(a)) delete sent[a];
+    // Write a new file and swap it in, so a run killed mid-write never leaves half a file (part 24 review).
+    writeFileSync(STATE_FILE + '.tmp', JSON.stringify({
+        registry: registry.toString(), doneLt: doneLt.toString(), gaps, known: [...known], done: [...done], startedAt, cursor: at, sent,
     }));
+    renameSync(STATE_FILE + '.tmp', STATE_FILE);
 }
 
 /** Scan backwards from (lt, hash) (or the newest tx) down to downTo. Returns the cursor if the budget ran out. */
@@ -139,17 +146,28 @@ async function sweepOne(addrS: string, kind: 'offer' | 'deal', now: number, bot:
     }
     if (st.closed) { done.add(addrS); return; }
     if (now < Number(st.cfg.expiry)) return;
+    // A close already went out recently (or keeps failing): don't pay for another one yet.
+    if (!sendDue(sent[addrS], now)) return;
+    if ((sent[addrS]?.n ?? 0) >= 3) warn(`${kind} ${addrS} is still open after ${sent[addrS].n} closes; trying again (now once a day).`);
     const body: Cell = kind === 'offer'
         ? beginCell().store(storeCloseOffer({ $$type: 'CloseOffer', queryId: 0n })).endCell()
         : beginCell().store(storeDealClose({ $$type: 'DealClose', queryId: 0n })).endCell();
     const seqno = await rpc(() => bot.getSeqno());
     await rpc(() => bot.send(seqno, [internal({ to: addr, value: toNano('0.05'), bounce: true, body })]));
+    sent[addrS] = { n: (sent[addrS]?.n ?? 0) + 1, at: now };
     // Not marked done here: the close could still fail or be dropped.
     // The next sweep reads the contract and marks it done only once
     // it is really closed (a duplicate close just bounces back).
     console.log(`${new Date().toISOString()} sent close for expired ${kind} ${addrS}`);
-    await sleep(15000); // wait for seqno to advance
+    // Wait until the wallet's seqno really moved on, so the next close doesn't reuse it and get dropped.
+    for (let waited = 0; waited < 90_000; waited += 5000) {
+        await sleep(5000);
+        try { if ((await bot.getSeqno()) > seqno) return; } catch { /* RPC hiccup: keep waiting */ }
+    }
+    throw new Error(`the close for ${addrS} was sent but the wallet's seqno did not move within 90 s`);
 }
+
+function warn(m: string) { console.log(process.env.GITHUB_ACTIONS ? `::warning::${ghText(m)}` : m); }
 
 async function main() {
     const bot = await openBotWallet(client, process.env.KEEPER_MNEMONIC!, NETWORK !== 'mainnet', rpc);
@@ -157,15 +175,23 @@ async function main() {
     // Each close costs well under 0.05 GRAM; warn early so the owner can top up.
     if (bot.balance < toNano('0.5')) {
         const m = `Keeper wallet ${bot.address} on ${NETWORK} is low: ${Number(bot.balance) / 1e9} GRAM. Top it up (about 2 GRAM).`;
-        console.log(process.env.GITHUB_ACTIONS ? `::warning::${m}` : m);
+        warn(m);
     }
     const hashes = await codeHashes();
     loadState();
     for (;;) {
+        let failed = '';
+        // Finding new contracts and closing known ones are separate: a registry scan that fails (RPC down,
+        // a bad saved range) must not stop the closes for offers and deals already known (part 24 review).
         try {
             await discover(hashes);
+        } catch (e) {
+            failed = `looking for new offers/deals failed: ${(e as Error).message}`;
+            console.error('keeper error (will retry):', failed);
+        }
+        try {
             const now = Math.floor(Date.now() / 1000);
-            let skipped = 0;
+            let skipped = 0, inARow = 0;
             const list = [...known].filter(([a]) => !done.has(a));
             const until = Date.now() + SWEEP_MS;
             let checked = 0;
@@ -177,20 +203,26 @@ async function main() {
                 // the sweep for every other offer and deal: skip it and try again next run (part 24 review).
                 try {
                     await sweepOne(addrS, kind, now, bot);
+                    inARow = 0;
                 } catch (e) {
                     console.log(`skipping ${addrS} this run: ${(e as Error).message}`);
                     skipped++;
-                    // Many failures in a row usually means the RPC is down: stop here and save progress
-                    // instead of running into the job's time limit.
-                    if (skipped >= 5) { console.log('too many contracts could not be read: stopping this sweep early'); checked++; break; }
+                    // Many failures IN A ROW usually means the RPC is down: stop here and save progress
+                    // instead of running into the job's time limit. The next run starts after this point.
+                    if (++inARow >= 5) { console.log('5 contracts in a row could not be read: stopping this sweep early'); checked++; break; }
                 }
+                // Save progress now and then, so a run stopped by the job's time limit doesn't lose it all.
+                if (checked % 20 === 19) saveState((cursor + checked + 1) % list.length);
             }
             cursor = list.length ? (cursor + checked) % list.length : 0;
-            if (skipped && process.env.GITHUB_ACTIONS) console.log(`::warning::${skipped} offer(s)/deal(s) could not be checked this run; the next run tries again.`);
+            if (skipped) warn(`${skipped} offer(s)/deal(s) could not be checked this run; the next run tries again.`);
         } catch (e) {
+            failed = failed || (e as Error).message;
             console.error('keeper error (will retry):', (e as Error).message);
+        }
+        if (failed) {
             saveState();
-            if (RUN_ONCE) { if (process.env.GITHUB_ACTIONS) console.log(`::error::${(e as Error).message}`); process.exit(1); }
+            if (RUN_ONCE) { if (process.env.GITHUB_ACTIONS) console.log(`::error::${ghText(failed)}`); process.exit(1); }
         }
         saveState();
         if (RUN_ONCE) {

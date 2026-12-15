@@ -20,15 +20,16 @@ export async function rpc<T>(fn: () => Promise<T>, tries = 7): Promise<T> {
     }
 }
 
-/** Which wallet version to use: WALLET_VERSION if set, else the one that is deployed. Only when both or neither are
- *  deployed does the balance decide (an outsider can't deploy a wallet, and before the first transaction nobody
- *  knows the public key, so nobody can fund the other version on purpose). */
-export function pickVersion(env: string | undefined, a5: boolean, a4: boolean, b5: bigint, b4: bigint): boolean {
+/** Which wallet version to use: WALLET_VERSION if set, else the one the key holder has really used.
+ *  s5/s4 = the wallet's seqno, or -1 when it is not deployed. Anyone can deploy the OTHER version's wallet
+ *  (a deploy needs no signature) and fund it, but only the key holder can raise its seqno above 0. So: the
+ *  higher seqno wins; only on a tie (both unused) does the balance decide (part 24 review). */
+export function pickVersion(env: string | undefined, s5: number, s4: number, b5: bigint, b4: bigint): boolean {
     if (env) {
         if (env !== 'v5' && env !== 'v4') throw new Error(`WALLET_VERSION must be v5 or v4, not "${env}"`);
         return env === 'v5';
     }
-    if (a5 !== a4) return a5;
+    if (s5 !== s4) return s5 > s4;
     return b5 >= b4;
 }
 
@@ -42,10 +43,11 @@ export async function openBotWallet(client: TonClient, mnemonic: string, testnet
     console.log(`Bot wallet W5 ${fmt(v5)}: ${Number(b5) / 1e9} TON; v4 ${fmt(v4)}: ${Number(b4) / 1e9} TON`);
     // Part 24 review: never pick by balance alone. Anyone can send GRAM to the OTHER version's address (it is
     // computable from the public key), which would make the bot switch address (for the key-root publisher, the
-    // apps would then see no new root). Only the key holder can deploy a wallet, so the deployed one wins.
-    const active = async (c: { address: any }) => (await pace(() => client.getContractState(c.address))).state === 'active';
-    const a5 = await active(v5), a4 = await active(v4);
-    const useV5 = pickVersion(process.env.WALLET_VERSION, a5, a4, b5, b4);
+    // apps would then see no new root). The wallet with the higher seqno is the one the key holder really used.
+    const seq = async (c: { address: any; getSeqno: () => Promise<number> }) =>
+        (await pace(() => client.getContractState(c.address))).state === 'active' ? await pace(() => c.getSeqno()) : -1;
+    const s5 = await seq(v5), s4 = await seq(v4);
+    const useV5 = pickVersion(process.env.WALLET_VERSION, s5, s4, b5, b4);
     const sendMode = SendMode.PAY_GAS_SEPARATELY | SendMode.IGNORE_ERRORS;
     const send = (seqno: number, messages: MessageRelaxed[]) => useV5
         ? v5.sendTransfer({ seqno, secretKey: key.secretKey, messages, sendMode })

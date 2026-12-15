@@ -7,6 +7,7 @@
 import { Address, internal, toNano } from '@ton/core';
 import { TonClient } from '@ton/ton';
 import { openBotWallet } from './wallet';
+import { ghText } from './keeperState';
 import { readFileSync } from 'fs';
 import { Marketplace } from '../build/Marketplace/Marketplace_Marketplace';
 
@@ -22,7 +23,7 @@ async function rpc<T>(fn: () => Promise<T>): Promise<T> {
         }
     }
 }
-const note = (m: string) => console.log(process.env.GITHUB_ACTIONS ? `::notice::${m}` : m);
+const note = (m: string) => console.log(process.env.GITHUB_ACTIONS ? `::notice::${ghText(m)}` : m);
 
 async function main() {
     if ((process.env.NETWORK ?? 'testnet') !== 'testnet') throw new Error('This script only deploys on testnet.');
@@ -63,6 +64,6 @@ async function main() {
 }
 main().catch((e) => {
     const m = (e as Error).message ?? String(e);
-    console.log(process.env.GITHUB_ACTIONS ? `::error::${m}` : m);
+    console.log(process.env.GITHUB_ACTIONS ? `::error::${ghText(m)}` : m);
     process.exit(1);
 });
