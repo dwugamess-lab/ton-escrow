@@ -3,7 +3,8 @@
 
 /** A metadata name as plain text: no control, invisible or text-direction characters, at most 60 characters. */
 export function plainLabel(name: string): string {
-    return cutChars(stripHidden(name), 60);
+    // A name read from stored data may not be text at all: never crash on it (part 23B).
+    return cutChars(stripHidden(typeof name === 'string' ? name : ''), 60);
 }
 
 /** The first `max` characters, never splitting an emoji or other two-part character in half. */

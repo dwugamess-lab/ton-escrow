@@ -22,7 +22,9 @@ export const PW_MEM = 64 * 1024 * 1024;
 export class BackupError extends Error {}
 
 export type BackupKey = { gen: number; pk: string; sk: string };
-type Blob = { v: 1; salt: string; ops: number; mem: number; nonce: string; ct: string };
+/** g: the backup generation (item 67 review, E3). It is also inside the locked part, where only the code can read
+ *  it; the outer copy only lets a device see, without the code, that another device made a newer backup. */
+type Blob = { v: 1; salt: string; ops: number; mem: number; nonce: string; ct: string; g?: number };
 
 /** A fresh code: "TS-" + five groups of four. */
 export async function makeCode(): Promise<string> {
@@ -62,13 +64,14 @@ export async function newSalt(): Promise<Uint8Array> {
  * Lock the account keys (newest first) with a key from deriveBackupKey. Drops the oldest keys until
  * the result fits Telegram's 4,096-character limit (about 30 weekly keys).
  */
-export async function sealBackup(lockKey: Uint8Array, salt: Uint8Array, keys: BackupKey[], ops = PW_OPS, mem = PW_MEM): Promise<{ blob: string; kept: number }> {
+export async function sealBackup(lockKey: Uint8Array, salt: Uint8Array, keys: BackupKey[], ops = PW_OPS, mem = PW_MEM, gen?: number): Promise<{ blob: string; kept: number }> {
     const s = await e2eeReady();
     let list = [...keys].sort((a, b) => b.gen - a.gen);
     while (list.length) {
         const nonce = s.randombytes_buf(s.crypto_secretbox_NONCEBYTES);
-        const ct = s.crypto_secretbox_easy(new TextEncoder().encode(JSON.stringify(list)), nonce, lockKey);
-        const blob: Blob = { v: BACKUP_VERSION, salt: toB64(salt), ops, mem, nonce: toB64(nonce), ct: toB64(ct) };
+        const inner = gen === undefined ? list : { g: gen, keys: list };
+        const ct = s.crypto_secretbox_easy(new TextEncoder().encode(JSON.stringify(inner)), nonce, lockKey);
+        const blob: Blob = { v: BACKUP_VERSION, salt: toB64(salt), ops, mem, nonce: toB64(nonce), ct: toB64(ct), ...(gen === undefined ? {} : { g: gen }) };
         const text = JSON.stringify(blob);
         if (text.length <= BACKUP_MAX_CHARS) return { blob: text, kept: list.length };
         list = list.slice(0, -1);
@@ -96,16 +99,47 @@ export async function openBackup(code: string, blobText: string): Promise<Backup
 }
 
 export async function openBackupWithKey(lockKey: Uint8Array, blobText: string): Promise<BackupKey[]> {
+    return (await openBackupFull(lockKey, blobText)).keys;
+}
+
+/** The outer generation number of a stored backup (0 for a backup made before generations). Not authenticated. */
+export function backupGenOf(blobText: string | null): number {
+    if (!blobText) return 0;
+    try { const g = JSON.parse(blobText)?.g; return Number.isSafeInteger(g) && g > 0 ? g : 0; } catch { return 0; }
+}
+
+/** Open a backup and also return its generation from the LOCKED part (0 for an older backup). */
+export async function openBackupFull(lockKey: Uint8Array, blobText: string): Promise<{ gen: number; keys: BackupKey[] }> {
     const s = await e2eeReady();
     backupParams(blobText);
     const b: Blob = JSON.parse(blobText);
     let plain: Uint8Array;
     try { plain = s.crypto_secretbox_open_easy(fromB64(b.ct), fromB64(b.nonce), lockKey); } catch { throw new BackupError("That code doesn't open this backup. Check it and try again."); }
-    let list: BackupKey[];
-    try { list = JSON.parse(new TextDecoder().decode(plain)); } catch { throw new BackupError('The backup is damaged.'); }
-    if (!Array.isArray(list)) throw new BackupError('The backup is damaged.');
-    return list.filter((k) => k && Number.isInteger(k.gen) && typeof k.pk === 'string' && typeof k.sk === 'string'
-        && (() => { try { return b64url(s.crypto_scalarmult_base(fromB64(k.sk))) === k.pk; } catch { return false; } })());
+    let parsed: any;
+    try { parsed = JSON.parse(new TextDecoder().decode(plain)); } catch { throw new BackupError('The backup is damaged.'); }
+    const gen = Array.isArray(parsed) ? 0 : parsed?.g;
+    const list: BackupKey[] = Array.isArray(parsed) ? parsed : parsed?.keys;
+    if (!Array.isArray(list) || !Number.isSafeInteger(gen) || gen < 0) throw new BackupError('The backup is damaged.');
+    if (b.g !== undefined && b.g !== gen) throw new BackupError('The backup is damaged.');
+    return { gen, keys: list.filter((k) => k && Number.isInteger(k.gen) && typeof k.pk === 'string' && typeof k.sk === 'string'
+        && (() => { try { return b64url(s.crypto_scalarmult_base(fromB64(k.sk))) === k.pk; } catch { return false; } })()) };
+}
+
+/** Which two groups (1-5) of the code the person must type back before the backup is saved (C3). */
+export function confirmGroups(rand: Uint8Array): [number, number] {
+    const a = rand[0] % 5;
+    const b = (a + 1 + (rand[1] % 4)) % 5;
+    return a < b ? [a + 1, b + 1] : [b + 1, a + 1];
+}
+
+/** Did the person type groups `groups` of `code` correctly (forgiving case and look-alike letters)? */
+export function groupsMatch(code: string, groups: [number, number], typed: [string, string]): boolean {
+    const norm = normalizeCode(code);
+    if (!norm) return false;
+    return groups.every((g, i) => {
+        const t = typed[i].toUpperCase().replace(/[\s\-–—_]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1').replace(/U/g, 'V');
+        return t === norm.slice((g - 1) * 4, g * 4);
+    });
 }
 
 export { BACKUP_WARNING } from './texts';

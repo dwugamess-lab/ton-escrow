@@ -118,7 +118,7 @@ describe('part 21 debate: follow-ups', () => {
 
 describe('part 21 debate: DeepSeek S and T', () => {
     it('Start escrow reads who holds the item again at the tap', () => {
-        expect(chat).toMatch(/const info = await nftData\(itemAddr\)\.catch\(\(\) => null\);\n\s*const raw = info \? info\.owner\.toRawString\(\) : null;/);
+        expect(chat).toMatch(/const info = await nftData\(itemAddr\)\.catch\(\(\) => null\);\n\s*if \(gone\.current\) return;\n\s*const raw = info \? info\.owner\.toRawString\(\) : null;/);
         expect(chat).toMatch(/if \(holding\(raw, pair, itemTrades\)\.state !== 'ok'\)/);
         expect(chat).toMatch(/The item just moved\. Nothing was opened\./);
     });

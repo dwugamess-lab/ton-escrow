@@ -64,7 +64,9 @@ const pubkeys = new Map<string, string>();
 const chainReads: string[] = [];
 const fakeReads = {
     publicKey: async (a: Address) => { chainReads.push('key'); return pubkeys.get(a.toRawString()) ?? null; },
+    revocations: async () => { chainReads.push('revocations'); return revokedOnChain; },
 } as unknown as ChainReads;
+let revokedOnChain = new Map<string, number>();
 const sent: any[] = [];
 const server = createServer(() => fakeReads, { fetch: async (_u, init) => { sent.push(JSON.parse(String(init.body))); return new Response('{"ok":true}'); } });
 
@@ -163,7 +165,7 @@ describe('key log: valid chain (item 58)', () => {
         const r4 = await post(t4, devAuth(t4, d));
         expect(r4.status).toBe(200);
         const t5 = entry({ seq: 5, prev: r4.data.hash, type: 'remove', target: pk(d2.signPk) });
-        expect((await post(t5, devAuth(t5, d))).status).toBe(200);
+        expect((await post(t5, devAuth(t5, d2))).status).toBe(200);
 
         const log = await call(EVE, 'GET', '/api/keys/' + alice.raw);
         expect(log.status).toBe(403); // must have a confirmed wallet to read
@@ -183,6 +185,26 @@ describe('key log: valid chain (item 58)', () => {
 });
 
 describe('key log: refused steps (item 58)', () => {
+    it('whole-picture review round 3: a device removes ITSELF with no wallet and no transaction; the phone it paired stays', async () => {
+        env.E2EE_REVOKE = addr('33').toString(); // removal switched on: still no on-chain step for leaving by yourself
+        const { d: oldPhone, head } = await firstDevice();
+        const newPhone = dev();
+        const t2 = addEntry(2, head, newPhone, 'New phone');
+        const r2 = await post(t2, devAuth(t2, oldPhone));
+        expect(r2.status).toBe(200);
+        const t3 = entry({ seq: 3, prev: r2.data.hash, type: 'remove', target: pk(oldPhone.signPk) });
+        const r3 = await post(t3, devAuth(t3, oldPhone));
+        expect(r3.status).toBe(200);
+        expect(r3.data.pending).toBeFalsy();
+        // the new phone is still active and alone: a chat key sealed only to it is accepted
+        const acc = newAccountKey();
+        const t4 = entry({ seq: 4, prev: r3.data.hash, type: 'account', account: { gen: 1, pk: pk(acc.pk), seals: [{ device: pk(newPhone.signPk), box: pk(sodium.crypto_box_seal(acc.sk, newPhone.boxPk)) }] } });
+        expect((await post(t4, devAuth(t4, newPhone))).status).toBe(200);
+        // the old phone signs nothing any more
+        const t5 = entry({ seq: 5, prev: head, type: 'renew', target: pk(oldPhone.signPk), expires: now() + CERT_SECONDS });
+        expect((await post(t5, devAuth(t5, oldPhone))).status).not.toBe(200);
+    });
+
     it('bad device signature, removed or unknown device, wrong previous hash, same number twice (fork)', async () => {
         const { d, head } = await firstDevice();
         const d2 = dev();
@@ -271,16 +293,125 @@ describe('key log: wallet approvals (item 58)', () => {
         const r = await post(t2, await walletAuth(t2));
         expect(r.status).toBe(200);
         expect(r.data.pending).toBe(true);
-        expect(sent.some((m) => m.chat_id === ALICE && /new device \("New laptop"\)/.test(m.text))).toBe(true);
+        expect(sent.some((m) => m.chat_id === ALICE && /new device \("Computer"\)|new device \("Phone"\)/.test(m.text))).toBe(true);
         expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.seq).toBe(2);
         const early = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
         expect(early.status).toBe(409);
         expect(early.data.error).toMatch(/Still waiting/);
         const later = Date.now() + 24 * 3600 * 1000 + 1000;
         jest.spyOn(Date, 'now').mockReturnValue(later);
+        // started from another Telegram account: refused (L18)
+        const realTg = (db.prepare('SELECT tg_id FROM key_pending').get() as any).tg_id;
+        db.prepare('UPDATE key_pending SET tg_id = ?').run(realTg + 1);
+        const other = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
+        expect(other.status).toBe(403);
+        expect(other.data.error).toMatch(/another Telegram account/);
+        db.prepare('UPDATE key_pending SET tg_id = ?').run(realTg);
         const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
         expect(fin.status).toBe(200);
         expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.seq).toBe(2);
+    });
+
+    it('item 67 review N7: a waiting device whose key the wallet removed ON-CHAIN can\'t be finished', async () => {
+        const { head } = await firstDevice();
+        const thief = dev();
+        const t2 = addEntry(2, head, thief, 'Thief laptop');
+        expect((await post(t2, await walletAuth(t2))).data.pending).toBe(true);
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 24 * 3600 * 1000 + 1000);
+        env.E2EE_REVOKE = Address.parseRaw('0:' + 'ee'.repeat(32)).toString();
+        revokedOnChain = new Map([[pk(thief.signPk), now()]]);
+        const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
+        expect(fin.status).toBe(409);
+        expect(fin.data.error).toMatch(/removed on the blockchain/);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM key_pending').get()).toEqual({ n: 0 });
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.seq).toBe(1);
+        revokedOnChain = new Map();
+        env.E2EE_REVOKE = undefined;
+    });
+
+    it('item 67 review H6: a wallet-only removal waits 24 h, unless the on-chain removal has landed', async () => {
+        const { d, head } = await firstDevice();
+        const d2 = dev();
+        const t2 = addEntry(2, head, d2, 'Laptop');
+        const r2 = await post(t2, devAuth(t2, d));
+        expect(r2.status).toBe(200);
+        const rm = entry({ seq: 3, prev: r2.data.hash, type: 'remove', target: pk(d2.signPk) });
+        env.E2EE_REVOKE = Address.parseRaw('0:' + 'ee'.repeat(32)).toString();
+        const w = await post(rm, await walletAuth(rm));
+        expect(w.status).toBe(200);
+        expect(w.data.pending).toBe(true);
+        expect(sent.some((m) => m.chat_id === ALICE && /asked to remove the device "(Phone|Computer)"/.test(m.text))).toBe(true);
+        // the device being removed can't stop its own removal
+        const self = { device: pk(d2.signPk), sig: pk(sodium.crypto_sign_detached(cancelSigMessage(w.data.hash), d2.signSk)) };
+        expect((await call(ALICE, 'POST', '/api/keys/pending/cancel', self)).status).toBe(403);
+        // the transaction isn't on the chain yet: still waiting
+        expect((await call(ALICE, 'POST', '/api/keys/pending/onchain', {})).data).toEqual({ done: false, waiting: true });
+        // now it is: the removal goes in at once
+        revokedOnChain = new Map([[pk(d2.signPk), now()]]);
+        expect((await call(ALICE, 'POST', '/api/keys/pending/onchain', {})).data).toEqual({ done: true, waiting: false });
+        const log = await call(ALICE, 'GET', '/api/keys/' + alice.raw);
+        expect(log.data.seq).toBe(3);
+        expect(log.data.pending).toBeFalsy();
+        revokedOnChain = new Map();
+        env.E2EE_REVOKE = undefined;
+    });
+
+    it('whole-picture review W-A/W-B: the device being removed signs nothing while its removal waits; one waiting step per wallet; sealed names stay out of bot notices', async () => {
+        const { d, head } = await firstDevice();
+        const d2 = dev();
+        const t2 = addEntry(2, head, d2, 's1:' + 'A'.repeat(70)); // a sealed name (M20)
+        const r2 = await post(t2, devAuth(t2, d));
+        expect(r2.status).toBe(200);
+        const rm = entry({ seq: 3, prev: r2.data.hash, type: 'remove', target: pk(d2.signPk) });
+        const w = await post(rm, await walletAuth(rm));
+        expect(w.data.pending).toBe(true);
+        // the bot notice names the kind, never the sealed blob
+        const notice = sent.find((m) => m.chat_id === ALICE && /asked to remove the device/.test(m.text));
+        expect(notice.text).toContain('the device "Phone"');
+        expect(notice.text).not.toContain('s1:');
+        // the device being removed can't push the waiting removal out of date with a step of its own
+        const sneak = addEntry(3, r2.data.hash, dev(), 'Helper');
+        const blocked = await post(sneak, devAuth(sneak, d2));
+        expect(blocked.status).toBe(403);
+        expect(blocked.data.code).toBe('key-being-removed');
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.hash).toBe(w.data.hash);
+        // a second wallet-only step never silently replaces the waiting removal
+        const t3 = addEntry(3, r2.data.hash, dev(), 'Other');
+        const second = await post(t3, await walletAuth(t3));
+        expect(second.status).toBe(409);
+        expect(second.data.code).toBe('key-waiting-other');
+        expect(second.data.error).toMatch(/A device removal approved with your wallet is already waiting/);
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.hash).toBe(w.data.hash);
+        // the same removal again is fine (a retry)
+        expect((await post(rm, await walletAuth(rm))).status).toBe(200);
+        // a retry built later (new time, so a new hash) is the same removal: the waiting one, with its clock kept
+        // (whole-picture review, round 2)
+        const rmLater = entry({ seq: 3, prev: r2.data.hash, type: 'remove', target: pk(d2.signPk), time: now() + 600 });
+        const again = await post(rmLater, await walletAuth(rmLater));
+        expect(again.status).toBe(200);
+        expect(again.data.hash).toBe(w.data.hash);
+        expect(again.data.readyAt).toBe(w.data.readyAt);
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.pending.hash).toBe(w.data.hash);
+        // after its 24 h it can be put in from ANOTHER Telegram account holding the same wallet (a removal only takes
+        // a device out; round 2, Mistral)
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 24 * 3600 * 1000 + 1000);
+        db.prepare('UPDATE key_pending SET tg_id = ?').run(EVE);
+        const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
+        expect(fin.status).toBe(200);
+        const log = await call(ALICE, 'GET', '/api/keys/' + alice.raw);
+        expect(log.data.seq).toBe(3);
+        expect(JSON.parse(log.data.entries[2].entry).type).toBe('remove');
+    });
+
+    it('whole-picture review W-B: a waiting step left more than a day past its time no longer blocks a new one', async () => {
+        const { head } = await firstDevice();
+        const t2 = addEntry(2, head, dev(), 'Forgotten');
+        expect((await post(t2, await walletAuth(t2))).data.pending).toBe(true);
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 49 * 3600 * 1000);
+        const t3 = addEntry(2, head, dev(), 'New one');
+        const r = await post(t3, await walletAuth(t3));
+        expect(r.status).toBe(200);
+        expect(r.data.pending).toBe(true);
     });
 
     it('an existing device can stop a waiting wallet-only device; any device step also stops it', async () => {
@@ -307,6 +438,26 @@ describe('key log: wallet approvals (item 58)', () => {
         expect((await call(ALICE, 'POST', '/api/keys/pending/finish', {})).status).toBe(404);
     });
 
+    it('a "Stop it" that lands while the waiting device is being finished wins (item 67 review, P8-X1)', async () => {
+        const { head } = await firstDevice();
+        const t2 = addEntry(2, head, dev(), 'Thief');
+        const r = await post(t2, await walletAuth(t2));
+        expect(r.data.pending).toBe(true);
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 25 * 3600 * 1000);
+        // finish() reads the waiting row, then replays the log: the owner's other device stops it right then.
+        const real = env.DB.prepare;
+        let raced = false;
+        env.DB = { ...env.DB, prepare: (sql: string) => {
+            if (!raced && /SELECT \* FROM key_log WHERE wallet/.test(sql)) { raced = true; db.prepare('DELETE FROM key_pending WHERE wallet = ?').run(alice.raw); }
+            return real(sql);
+        } };
+        const fin = await call(ALICE, 'POST', '/api/keys/pending/finish', {});
+        expect(raced).toBe(true);
+        expect(fin.status).toBe(409);
+        expect(fin.data.error).toMatch(/stopped/);
+        expect((await call(ALICE, 'GET', '/api/keys/' + alice.raw)).data.seq).toBe(1); // the stopped device never joined
+    });
+
     it('a waiting device that no longer fits the log is dropped when finished', async () => {
         const { head } = await firstDevice();
         const t2 = addEntry(2, head, dev(), 'Late');
@@ -329,6 +480,23 @@ describe('key log: wallet approvals (item 58)', () => {
         const r = await post(t2, await walletAuth(t2));
         expect(r.status).toBe(200);
         expect(r.data.pending).toBe(false);
+    });
+});
+
+describe('backup number claims (item 67 review, E3)', () => {
+    it('only the next number is accepted, so two devices can\'t both replace the backup', async () => {
+        expect((await call(ALICE, 'GET', '/api/keys/backup-gen')).data.gen).toBe(0);
+        expect((await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 3 })).status).toBe(200);   // first claim: any number (older backups had none)
+        expect((await call(ALICE, 'GET', '/api/keys/backup-gen')).data.gen).toBe(3);
+        expect((await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 4 })).status).toBe(200);
+        // a second device that also read 3 and wants 4: refused, told a newer code is current
+        const late = await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 4 });
+        expect(late.status).toBe(409);
+        expect(late.data.code).toBe('backup-newer');
+        expect((await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 9 })).status).toBe(409);
+        expect((await call(ALICE, 'POST', '/api/keys/backup-gen', { gen: 'x' })).status).toBe(400);
+        // per Telegram account
+        expect((await call(EVE, 'GET', '/api/keys/backup-gen')).data.gen).toBe(0);
     });
 });
 

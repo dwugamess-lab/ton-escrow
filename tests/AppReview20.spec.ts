@@ -29,7 +29,9 @@ describe('part 20: expired trades still holding funds say so', () => {
 
 describe('part 20: chat sign-in is safe on bad data and cleans up', () => {
     it('a malformed wallet address cannot crash the screen', () => {
-        expect(chat).toMatch(/const sameWallet = \(\(\) => \{ try \{ return !!me && !!auth\.wallet && Address\.parse\(me\)\.equals\(Address\.parse\(auth\.wallet\)\); \} catch \{ return false; \} \}\)\(\);/);
+        // sameAddr parses both inside try/catch (item 67 review D16, merged with part 20).
+        expect(chat).toMatch(/const sameAddr = \(a: string, b: string\) => \{ try \{ return Address\.parse\(a\)\.equals\(Address\.parse\(b\)\); \} catch \{ return false; \} \};/);
+        expect(chat).toMatch(/const sameWallet = !!me && !!auth\.wallet && sameAddr\(me, auth\.wallet\);/);
     });
     it('the wallet-list listener is removed on every outcome', () => {
         expect((chat.match(/if \(stopModal\) \(stopModal as \(\) => void\)\(\);/g) || []).length).toBe(2);

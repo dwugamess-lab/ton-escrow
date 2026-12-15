@@ -165,7 +165,12 @@ export function splitWalletPayload(payload: string): { nonce: string; hash: stri
 
 // ---------- strict parsing ----------
 
-const KEY32 = (s: unknown) => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s);
+/**
+ * A 32-byte value in base64url, the ONE canonical spelling (item 67 review, M10): 43 characters and the last one
+ * must leave its two unused bits at zero, so one key can't be written 4 ways and slip past text comparisons.
+ */
+export const KEY32_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const KEY32 = (s: unknown) => typeof s === 'string' && KEY32_RE.test(s);
 const RAW_ADDR = /^-?[0-9]+:[0-9a-f]{64}$/;
 
 function onlyKeys(o: Record<string, unknown>, allowed: string[], what: string) {
@@ -193,7 +198,9 @@ export function parseEntry(text: string): KeyEntry {
             onlyKeys(d, ['signPk', 'boxPk', 'kind', 'name'], 'device');
             if (!KEY32(d.signPk) || !KEY32(d.boxPk)) throw bad('bad device keys');
             if (d.kind !== 'phone' && d.kind !== 'desktop') throw bad('bad device kind');
-            if (typeof d.name !== 'string' || d.name.length < 1 || d.name.length > 40 || /[\u0000-\u001f\u007f]/.test(d.name)) throw bad('bad device name');
+            // A plain name (at most 40 characters) or one sealed to the account key (item 67 review, M20).
+            const sealedOk = typeof d.name === 'string' && /^s1:[A-Za-z0-9_-]{66,280}$/.test(d.name);
+            if (!sealedOk && (typeof d.name !== 'string' || d.name.length < 1 || d.name.length > 40 || /[\u0000-\u001f\u007f]/.test(d.name))) throw bad('bad device name');
             if (!Number.isSafeInteger(o.expires)) throw bad('bad expiry');
             break;
         }
@@ -251,7 +258,13 @@ export function parseAuth(a: unknown): KeyAuth {
 
 // ---------- state ----------
 
-export type DeviceState = { card: DeviceCard; addedSeq: number; addedAt: number; expires: number; removed: boolean; byWallet: boolean };
+export type DeviceState = { card: DeviceCard; addedSeq: number; addedAt: number; expires: number; removed: boolean; byWallet: boolean;
+    /** When it was removed (log time, or the on-chain time if earlier). */ removedAt?: number;
+    /** The device whose signature approved adding this one (from the checked log; unset = the wallet approved it). */
+    approvedBy?: string };
+
+/** One device-signed removal of ANOTHER device per wallet per day (item 67 review, F3). */
+export const DEVICE_REMOVE_GAP_S = 24 * 3600;
 
 export type LogState = {
     net: Net;
@@ -262,10 +275,62 @@ export type LogState = {
     /** sealedTo: devices that can open this account key. stale: one of them was removed since (item 61):
      *  nobody should seal new messages to it until a new account key is made. */
     account: { gen: number; pk: string; seq: number; sealedTo?: string[]; stale?: boolean } | null;
+    /** Time of the newest step: a later step may never be dated earlier (item 67 review, H4). */
+    lastAt?: number;
+    /** Time of the last device-signed removal of another device (F3). */
+    lastDeviceRemoveAt?: number;
 };
 
 export function emptyState(net: Net, wallet: string): LogState {
     return { net, wallet, seq: 0, head: GENESIS, devices: new Map(), account: null };
+}
+
+/**
+ * Every device added through `root`, at any depth, following the "approved by" links of the checked log.
+ * Removed devices count too, so removing a middle device can't cut its children loose (item 67 review, C1).
+ * A wallet-approved device has no "approved by" link, so it is never anyone's descendant.
+ * Pure function of the log: every device and peer gets the same answer.
+ */
+export function approvalTree(s: LogState, root: string): Set<string> {
+    const out = new Set<string>();
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const [k, d] of s.devices) {
+            if (out.has(k) || !d.approvedBy) continue;
+            if (d.approvedBy === root || out.has(d.approvedBy)) { out.add(k); grew = true; }
+        }
+    }
+    return out;
+}
+
+/** Mark a device and its pair-code descendants removed at `at` (wallet, on-chain or another device's removal, C1(c)). */
+function removeWithTree(s: LogState, target: string, at: number): void {
+    for (const k of [target, ...approvalTree(s, target)]) {
+        const d = s.devices.get(k);
+        if (!d) continue;
+        if (!d.removed) { d.removed = true; d.removedAt = at; }
+        else d.removedAt = Math.min(d.removedAt ?? at, at);
+        if (s.account?.sealedTo?.includes(k)) s.account.stale = true;
+    }
+}
+
+/**
+ * Why `signer` may NOT remove `target` with its own signature right now (null = it may). Removing itself is
+ * always allowed. The app asks for the wallet instead when this says no (item 67 review, F1-F3).
+ */
+export function deviceRemoveBlock(s: LogState, signer: string, target: string, at: number): string | null {
+    if (signer === target) return null;
+    const tree = approvalTree(s, signer);
+    if (!tree.has(target)) return 'only the wallet can remove a device that was not added through this one';
+    const left = activeDevices(s, at).filter((d) => d.card.signPk !== target);
+    if (left.every((d) => d.card.signPk === signer || tree.has(d.card.signPk))) {
+        return 'this would leave only this device and the devices added through it: use the wallet';
+    }
+    if (s.lastDeviceRemoveAt !== undefined && at - s.lastDeviceRemoveAt < DEVICE_REMOVE_GAP_S) {
+        return 'a device can remove another device only once a day: use the wallet';
+    }
+    return null;
 }
 
 export function activeDevices(s: LogState, at: number): DeviceState[] {
@@ -299,6 +364,8 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
     if (e.wallet !== state.wallet) throw bad('wrong wallet');
     if (e.seq !== state.seq + 1) throw bad(e.seq <= state.seq ? 'this step was already taken (fork refused)' : 'a step is missing');
     if (e.prev !== state.head) throw bad('wrong previous hash');
+    // Step times only move forward (H4): a server can't date a step back past a removal or an expiry.
+    if (!Number.isSafeInteger(at) || at < (state.lastAt ?? 0)) throw bad('this step is dated before the step it follows');
     const hash = await entryHash(entryText, c);
     const s = cloneState(state);
     const active = activeDevices(state, at);
@@ -312,6 +379,11 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
         if (!signer || signer.removed || signer.expires <= at) throw bad('approving device is not active');
         const rv = revoked?.get(approval.device);
         if (rv !== undefined && rv <= at) throw bad('approving device was removed on the blockchain');
+        // ...or was added through a device that was removed on the blockchain (the cascade, C1(c)).
+        for (let up = signer.approvedBy, n = 0; up && n <= state.devices.size; up = state.devices.get(up)?.approvedBy, n++) {
+            const ru = revoked?.get(up);
+            if (ru !== undefined && ru <= at) throw bad('approving device was removed on the blockchain');
+        }
         let ok = false;
         try { ok = await c.ed25519Verify(fromB64url(approval.sig), entrySigMessage(entryText), fromB64url(approval.device)); } catch { ok = false; }
         if (!ok) throw bad('device signature is wrong');
@@ -327,7 +399,8 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
             if (revoked?.has(d.signPk) && revoked.get(d.signPk)! <= at) throw bad('this device key was removed on the blockchain');
             if (active.length >= MAX_DEVICES) throw bad('too many devices');
             if (e.expires! <= at || e.expires! > at + CERT_SECONDS + 300) throw bad('bad certificate end');
-            s.devices.set(d.signPk, { card: d, addedSeq: e.seq, addedAt: at, expires: e.expires!, removed: false, byWallet: approval.by === 'wallet' });
+            s.devices.set(d.signPk, { card: d, addedSeq: e.seq, addedAt: at, expires: e.expires!, removed: false, byWallet: approval.by === 'wallet',
+                ...(byDevice ? { approvedBy: byDevice } : {}) });
             break;
         }
         case 'renew': {
@@ -342,8 +415,25 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
         case 'remove': {
             const t = s.devices.get(e.target!);
             if (!t || t.removed) throw bad('device is not in this log');
-            t.removed = true;
-            if (s.account?.sealedTo?.includes(e.target!)) s.account.stale = true;
+            if (byDevice && e.target !== byDevice) {
+                // A device may remove only devices that were added through it (F1), never leave itself and its
+                // own tree as the only devices left (F2), and do this once a day per wallet (F3). Anything
+                // else needs the wallet: a stolen device can't strip the owner's devices (item 67 review).
+                const why = deviceRemoveBlock(state, byDevice, e.target!, at);
+                if (why) throw bad(why);
+                s.lastDeviceRemoveAt = at;
+                // Devices added through the removed one go with it, as for a wallet removal (whole-picture review,
+                // round 2, ChatGPT): they are all inside the signer's own tree anyway.
+                removeWithTree(s, e.target!, at);
+            } else if (byDevice) {
+                // Removing itself: always allowed, doesn't use the daily slot.
+                t.removed = true;
+                t.removedAt = at;
+                if (s.account?.sealedTo?.includes(e.target!)) s.account.stale = true;
+            } else {
+                // The wallet removes the named device (even a wallet-approved one) and every device added through it.
+                removeWithTree(s, e.target!, at);
+            }
             break;
         }
         case 'account': {
@@ -361,6 +451,7 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
     }
     s.seq = e.seq;
     s.head = hash;
+    s.lastAt = at;
     return { state: s, entry: e, hash };
 }
 
@@ -385,20 +476,45 @@ export async function replayLog(net: Net, wallet: string, entries: StoredEntry[]
         s = r.state;
     }
     // Removed on-chain = removed, whatever the log says.
+    // An on-chain removal also removes the devices added through that device (C1(c)).
     if (revoked) for (const k of revoked.keys()) {
-        const d = s.devices.get(k);
-        if (d) d.removed = true;
-        if (s.account?.sealedTo?.includes(k)) s.account.stale = true;
+        if (s.devices.has(k)) removeWithTree(s, k, revoked.get(k)!);
+        else if (s.account?.sealedTo?.includes(k)) s.account.stale = true;
     }
     return s;
 }
 
-/** The 6-digit code both screens show when a new device asks to join: same keys, same code. */
-export async function pairCode(card: { signPk: string; boxPk: string }, c: CryptoFns = webCryptoFns()): Promise<string> {
-    const h = await c.sha256(new TextEncoder().encode(`twinseal-pair/v1|${card.signPk}|${card.boxPk}`));
+/**
+ * Pairing a new device (item 67 review, H3: commit, then reveal). The old code came from the new device's
+ * public keys only, so a dishonest server could try millions of fake devices until one showed the same
+ * 6 digits. Now:
+ *   1. the new device sends its card plus a COMMITMENT to a secret random n1 (and signs both);
+ *   2. one existing device answers with its own random n2 (and says which device it is);
+ *   3. only then the new device reveals n1, and both screens show sha256(n1, n2, card, approver) as 6 digits.
+ * The server has to pick its fake card (and n1) before it sees n2, so it gets one guess in a million.
+ */
+export const PAIR_REQUEST_SECONDS = 600;   // a request lasts 10 minutes
+export type PairCard = { signPk: string; boxPk: string; kind: 'phone' | 'desktop'; name: string };
+const cardText = (c: PairCard) => `${c.signPk}|${c.boxPk}|${c.kind}|${c.name}`;
+export async function pairCommit(n1: string, card: PairCard, c: CryptoFns = webCryptoFns()): Promise<string> {
+    return b64url(await c.sha256(new TextEncoder().encode(`twinseal-pair-commit/v2|${n1}|${cardText(card)}`)));
+}
+/** What the new device signs when it asks to join: a single-use request id, the time and the commitment. */
+export function pairRequestSigMessage(rid: string, time: number, commit: string, card: PairCard): Uint8Array {
+    return new TextEncoder().encode(`twinseal-pair-request/v2|${rid}|${time}|${commit}|${cardText(card)}`);
+}
+/** What the approving device signs when it answers a request with its half n2. */
+export function pairAnswerSigMessage(rid: string, n2: string): Uint8Array {
+    return new TextEncoder().encode(`twinseal-pair-answer/v2|${rid}|${n2}`);
+}
+/** The 6-digit code both screens show, once both random halves are known. */
+export async function pairCode(p: { n1: string; n2: string; card: PairCard; approver: string }, c: CryptoFns = webCryptoFns()): Promise<string> {
+    const h = await c.sha256(new TextEncoder().encode(`twinseal-pair/v2|${p.n1}|${p.n2}|${cardText(p.card)}|${p.approver}`));
     const n = ((h[0] << 24) >>> 0) + (h[1] << 16) + (h[2] << 8) + h[3];
     return String(n % 1_000_000).padStart(6, '0');
 }
+/** A pair nonce: 16 random bytes, base64url (22 characters). */
+export const PAIR_NONCE_RE = /^[A-Za-z0-9_-]{22}$/;
 
 /** WebCrypto versions of the two functions (browsers, Cloudflare Workers, Node 20+). */
 export function webCryptoFns(subtle: SubtleCrypto = globalThis.crypto.subtle): CryptoFns {

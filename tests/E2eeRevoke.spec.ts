@@ -46,7 +46,8 @@ function fakeChain(txs: T[], opts: { tonapiTxs?: T[]; down?: 'toncenter' | 'tona
     };
     return { fetchFn: fetchFn as any, calls };
 }
-const scan = (f: ReturnType<typeof fakeChain>, since = 1000) => scanRevocations(f.fetchFn, MAINNET_PROVIDERS, WALLET, REVOKE.toString(), since);
+const naps: number[] = [];
+const scan = (f: ReturnType<typeof fakeChain>, since = 1000) => scanRevocations(f.fetchFn, MAINNET_PROVIDERS, WALLET, REVOKE.toString(), since, async (ms) => { naps.push(ms); });
 
 describe('on-chain device removal (item 61)', () => {
     it('makes a plain text comment transaction body', () => {
@@ -85,6 +86,21 @@ describe('on-chain device removal (item 61)', () => {
         const all: T[] = [{ lt: 10, utime: 2000, to: REVOKE, comment: revokeComment(K1) }];
         await expect(scan(fakeChain(all, { tonapiTxs: [] }))).rejects.toThrow(/disagree/);
         await expect(scan(fakeChain([], { tonapiTxs: all }))).rejects.toThrow(/disagree/);
+    });
+
+    it('checks a disagreement again a few times, waiting longer each time, before stopping (item 67 N6)', async () => {
+        naps.length = 0;
+        const all: T[] = [{ lt: 10, utime: 2000, to: REVOKE, comment: revokeComment(K1) }];
+        const f = fakeChain(all, { tonapiTxs: [] });
+        await expect(scan(f)).rejects.toThrow(/disagree/);
+        expect(naps).toEqual([2000, 4000, 8000]);
+        // a source that is only behind: agrees on a later try, no stop
+        naps.length = 0;
+        let calls = 0;
+        const lagging = fakeChain(all, { tonapiTxs: [] }), caught = fakeChain(all);
+        const fetchFn = (u: string, i?: any) => ((u.includes('tonapi') && ++calls > 1) ? caught.fetchFn(u, i) : lagging.fetchFn(u, i));
+        expect([...(await scanRevocations(fetchFn as any, MAINNET_PROVIDERS, WALLET, REVOKE.toString(), 1000, async (ms) => { naps.push(ms); }))]).toEqual([[K1, 2000]]);
+        expect(naps).toEqual([2000]);
     });
 
     it('fails visibly when a source is down or answers something unexpected', async () => {
@@ -144,5 +160,55 @@ describe('on-chain device removal (item 61)', () => {
             await expect(fetchWithRetries(d, 'https://tonapi.io/x')).rejects.toThrow('offline');
             expect(n).toBe(MAX_ATTEMPTS);
         });
+
+        it('a request that never answers times out and is tried again (item 67 review, P3-C4)', async () => {
+            let n = 0;
+            const { d } = deps(async () => { n++; return n < 3 ? new Promise<Response>(() => { /* hangs */ }) : new Response('{}', { status: 200 }); });
+            const r = await fetchWithRetries({ ...d, timeoutMs: 20 }, 'https://toncenter.com/x');
+            expect(r.status).toBe(200);
+            expect(n).toBe(3);
+        });
+
+        it('a request the caller cancelled is not tried again, and leaves no listener behind (whole-picture review, Meta W2)', async () => {
+            let n = 0;
+            const ctl = new AbortController();
+            const { d } = deps(async () => { n++; ctl.abort(); throw new Error('aborted'); });
+            await expect(fetchWithRetries(d, 'https://toncenter.com/x', { signal: ctl.signal })).rejects.toThrow('aborted');
+            expect(n).toBe(1);
+            const sig = new AbortController().signal;
+            let added = 0, removed = 0;
+            const add = sig.addEventListener.bind(sig), rem = sig.removeEventListener.bind(sig);
+            (sig as any).addEventListener = (...a: any[]) => { added++; return (add as any)(...a); };
+            (sig as any).removeEventListener = (...a: any[]) => { removed++; return (rem as any)(...a); };
+            const ok = deps(async () => new Response('{}', { status: 200 }));
+            await fetchWithRetries(ok.d, 'https://toncenter.com/x', { signal: sig });
+            expect([added, removed]).toEqual([1, 1]);
+        });
+    });
+});
+
+describe('a paid removal is not paid twice (item 67 M18)', () => {
+    it('remembers a paid removal for 7 days (part 22 review), then forgets it', () => {
+        const { paidMemory, PAID_KEEP_S } = require('../app/src/e2ee/revoke');
+        expect(PAID_KEEP_S).toBe(7 * 86400);
+        const mem: Record<string, string> = {};
+        let now = 1_000_000;
+        const p = paidMemory(() => ({ getItem: (k: string) => mem[k] ?? null, setItem: (k: string, v: string) => { mem[k] = v; } }), 'paid', () => now);
+        expect(p.has('dev1')).toBe(false);
+        p.mark('dev1', true);
+        expect(p.has('dev1')).toBe(true);
+        expect(p.has('dev2')).toBe(false);
+        now += PAID_KEEP_S - 1;
+        expect(p.has('dev1')).toBe(true);
+        now += 1;
+        expect(p.has('dev1')).toBe(false);
+        p.mark('dev2', true);
+        p.mark('dev2', false);
+        expect(p.has('dev2')).toBe(false);
+        mem.paid = 'junk';
+        expect(p.has('dev1')).toBe(false);
+        const broken = paidMemory(() => null, 'paid', () => now);
+        broken.mark('x', true);
+        expect(broken.has('x')).toBe(false);
     });
 });

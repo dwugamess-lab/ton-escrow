@@ -18,7 +18,9 @@ const DNS_RE = /\b[a-z0-9][a-z0-9-]{2,125}\.(ton|t\.me)\b/i;         // name.ton
  *   hasAddress: a wallet address or .ton name ("pay me here" is the classic escrow scam)
  */
 export function messageFlags(text: string): { hasLink: boolean; hasAddress: boolean } {
-    const folded = text.normalize('NFKC').replace(/[\u00AD\u180E\u200B-\u200D\u2060-\u2064\uFEFF]/g, '');
+    // Every invisible format character (Unicode category Cf: zero-width, bidi controls, tags, soft hyphen) is removed,
+    // and ideographic full stops count as dots (item 67 review, M8). Only this copy is changed; the text is shown as sent.
+    const folded = text.normalize('NFKC').replace(/[\p{Cf}\u180E\u034F\u115F\u1160\u3164\uFFA0]/gu, '').replace(/[\u3002\uFF61]/g, '.');
     let hasAddress = RAW_RE.test(folded) || DNS_RE.test(folded);
     for (const m of folded.matchAll(FRIENDLY_RE)) {
         try { Address.parseFriendly(m[1]); hasAddress = true; break; } catch { /* not a real address (checksum) */ }

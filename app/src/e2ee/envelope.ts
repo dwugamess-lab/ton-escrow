@@ -37,7 +37,8 @@ export function concatBytes(...parts: Uint8Array[]): Uint8Array {
 }
 
 const enc = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true });
+// ignoreBOM: a leading byte-order mark stays part of the text, so what is shown is exactly what was signed (M1).
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** Strict UTF-8 decode; bad bytes give a normal "bad text" error. */
 export function decodeUtf8(b: Uint8Array): string {
@@ -97,11 +98,17 @@ export class Reader {
 
 // ---------- padding ----------
 
+/** The ONE padded size for a text of n bytes: the smallest bucket that fits it plus its 4-byte length (item 67 M1). */
+export function padSize(n: number): number {
+    const size = PAD_BUCKETS.find((x) => x >= n + 4);
+    if (size === undefined) throw new Error('message too long');
+    return size;
+}
+
 export function padText(text: string): Uint8Array {
     const b = utf8(text);
     if (b.length > MAX_TEXT_BYTES) throw new Error('message too long');
-    const need = b.length + 4;
-    const size = PAD_BUCKETS.find((n) => n >= need)!;
+    const size = padSize(b.length);
     const out = new Uint8Array(size); // zero-filled
     out.set(u32(b.length), 0);
     out.set(b, 4);
@@ -112,6 +119,9 @@ export function unpadText(p: Uint8Array): string {
     if (!(PAD_BUCKETS as readonly number[]).includes(p.length)) throw new Error('bad padding');
     const n = ((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3];
     if (n > p.length - 4) throw new Error('bad padding');
+    // Only the smallest bucket that fits is valid (item 67 review, M1): a sender can't pick a bigger one, which
+    // the report check (it pads again) would then refuse, making that message impossible to report.
+    if (p.length !== padSize(n)) throw new Error('bad padding');
     // Padding must be all zero, so the same text has only one valid form.
     for (let i = 4 + n; i < p.length; i++) if (p[i] !== 0) throw new Error('bad padding');
     return decodeUtf8(p.subarray(4, 4 + n));
@@ -204,7 +214,13 @@ export type ParsedEnvelope = {
 };
 
 /** Read an envelope's public parts without any keys. Throws on any malformed byte. */
+/** No real envelope comes near this (largest text bucket + signature + seals + header); refused before parsing (item 67 review, P1-C2). */
+export const MAX_ENVELOPE_BYTES = 16_384;
+/** The encrypted body is the padded text plus a small fixed overhead; anything bigger is refused. */
+export const MAX_BODY_BYTES = PAD_BUCKETS[PAD_BUCKETS.length - 1] + 1024;
+
 export function parseEnvelope(envelope: Uint8Array): ParsedEnvelope {
+    if (envelope.length > MAX_ENVELOPE_BYTES) throw new Error('envelope too big');
     const r = new Reader(envelope);
     const header = readHeader(r);
     const headerBytes = envelope.subarray(0, r.offset);
@@ -218,6 +234,7 @@ export function parseEnvelope(envelope: Uint8Array): ParsedEnvelope {
     const nonce = r.take(NONCE_BYTES).slice();
     const aadEnd = r.offset;
     const bodyLen = r.u32();
+    if (bodyLen > MAX_BODY_BYTES) throw new Error('body too big');
     const body = r.take(bodyLen).slice();
     const unsignedEnd = r.offset;
     const outerSig = r.take(64).slice();
