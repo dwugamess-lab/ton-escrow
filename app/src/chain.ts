@@ -433,14 +433,14 @@ export async function checkDelivery(dest: Address, from: Address, sinceSec: numb
     // to send must be the body that arrived (8-AI review, part 13). A quick retry or another
     // message from the same wallet to the same contract can no longer answer for this one.
     let want: Buffer | null = null;
-    try { want = (payload ? Cell.fromBase64(payload) : beginCell().endCell()).hash(); } catch { want = null; }
+    try { want = (payload ? Cell.fromBase64(payload) : beginCell().endCell()).hash(); } catch { return null; } // unreadable body: never match "any message" (whole-picture review)
     try {
         const txs = await client.getTransactions(dest, { limit: 40 });
         for (const tx of txs) {
             if (tx.now < sinceSec - 5) continue;
             const im = tx.inMessage;
             if (!im || im.info.type !== 'internal' || !im.info.src.equals(from)) continue;
-            if (want && !im.body.hash().equals(want)) continue;
+            if (!want || !im.body.hash().equals(want)) continue;
             const d: any = tx.description;
             const ok = d?.type === 'generic' && !d.aborted && d.computePhase?.type === 'vm' && d.computePhase.success && d.actionPhase?.success !== false;
             return ok ? 'ok' : 'failed';

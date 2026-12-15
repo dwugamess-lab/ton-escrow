@@ -23,6 +23,13 @@ const RUN_ONCE = process.env.RUN_ONCE === '1';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const Z = new Address(0, Buffer.alloc(32));
+/** Code hashes of the Offer and Deal contracts the live registry deploys (the Deal one is the same pin the
+ *  chat server uses). If the contract source changes without a new registry, the keeper would find nothing
+ *  and still finish green, so a mismatch stops the run red instead (whole-picture review, W-7). */
+export const PINNED_CODE_HASHES = {
+    offer: '4c644dbbf72b308faae06d9821b9ddb9211cec3f6fa90711ae40d3d5f9673a93',
+    deal: '9bbe83676f1c1919abe05d7c5356b73640b5f8de3ddf649b1917b631d5c81891',
+};
 async function codeHashes() {
     const offer = await Offer.fromInit(Z, 0n, { $$type: 'OfferConfig', buyer: Z, nft: Z, collection: Z, price: 0n, feeBps: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, expiry: 0n });
     const deal = await Deal.fromInit(Z, 0n, { $$type: 'DealConfig', seller: Z, buyer: Z, nft: Z, collection: Z, price: 0n, fee: 0n, royaltyBps: 0n, royaltyAddr: Z, feeWallet: Z, expiry: 0n });
@@ -181,6 +188,12 @@ async function main() {
         warn(m);
     }
     const hashes = await codeHashes();
+    if (hashes.offer !== PINNED_CODE_HASHES.offer || hashes.deal !== PINNED_CODE_HASHES.deal) {
+        const m = 'The Offer/Deal contract code built here is not the code the live registry deploys. Update PINNED_CODE_HASHES only together with a new registry.';
+        if (process.env.GITHUB_ACTIONS) console.log(`::error::${ghText(m)}`);
+        console.error(m);
+        process.exit(1);
+    }
     loadState();
     for (;;) {
         let failed = '';
