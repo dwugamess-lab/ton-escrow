@@ -240,7 +240,9 @@ export function formatProposal(gram: string, hours: number): string {
 
 export function parseProposal(text: string): { gram: string; hours: number } | null {
     const m = PROPOSAL_RE.exec(text.trim());
-    return m ? { gram: m[1], hours: Number(m[2]) } : null;
+    // A typed "Proposal: 0 GRAM" is never a price (the app's own button can't make one).
+    if (!m || !(Number(m[1]) > 0)) return null;
+    return { gram: m[1], hours: Number(m[2]) };
 }
 
 /** The newest proposal that has not run out, with who made it. */
@@ -291,12 +293,12 @@ export function tradeFromChain(it: ChainItemLike, nowSec = Math.floor(Date.now()
     if (st.kind === 'offer') {
         const open = !st.s.closed && !late;
         return { ...base, kind: 'offer', nft: st.s.cfg.nft.toRawString(), seller: null, buyer: st.s.cfg.buyer.toRawString(), priceNano: st.s.cfg.price, expiry, open,
-            stage: st.s.closed ? (st.s.nftTo && st.s.nftTo.toRawString() === st.s.cfg.buyer.toRawString() ? 'Accepted' : 'Withdrawn or closed') : late ? 'Expired' : 'GRAM held in escrow, waiting for the owner' };
+            stage: st.s.closed ? (st.s.nftTo && st.s.nftTo.toRawString() === st.s.cfg.buyer.toRawString() ? 'Accepted' : 'Withdrawn or closed') : late ? 'Expired, GRAM not yet returned' : 'GRAM held in escrow, waiting for the owner' };
     }
     const open = !st.s.closed && !late;
     const d = st.s;
     return { ...base, kind: 'deal', nft: d.cfg.nft.toRawString(), seller: d.cfg.seller.toRawString(), buyer: d.cfg.buyer.toRawString(), priceNano: d.cfg.price, expiry, open,
-        stage: d.closed ? (d.nftTo && d.nftTo.toRawString() === d.cfg.buyer.toRawString() ? 'Completed' : 'Closed') : late ? 'Expired'
+        stage: d.closed ? (d.nftTo && d.nftTo.toRawString() === d.cfg.buyer.toRawString() ? 'Completed' : 'Closed') : late ? 'Expired, deposits not yet returned'
             : d.sellerDeposited && d.buyerPaid ? 'Both sides in, finishing' : d.sellerDeposited ? 'Item locked, waiting for payment' : d.buyerPaid ? 'Paid, waiting for the item' : 'Created, waiting for the item' };
 }
 

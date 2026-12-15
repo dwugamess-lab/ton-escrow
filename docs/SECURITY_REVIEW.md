@@ -15,6 +15,11 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 15 Dec 2026
+- **Eight-AI cross-check, part 20 (deal chat core and the start of the chat screen).** Signing in to the deal chat
+  no longer stops with an error when a saved wallet address can't be read, and the wallet window's listener is
+  removed after each sign-in and device approval. If signing in had to disconnect your trading wallet, the message now
+  says so. A "Proposal: 0 GRAM" chat line is no longer treated as a price, and an expired offer or deal card now says
+  the GRAM or deposits are not yet returned instead of just "Expired".
 - **Eight-AI cross-check, part 19 (Terms & Privacy, privacy notes, end of the alerts sheet).** The Terms' short
   version and privacy section now name everything the server keeps when you use them: the deal chat and also
   new-listing alerts and the daily sales recap. They now say that blocking the bot deletes alert settings only the next
@@ -645,6 +650,8 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-71 | Low | In chat, the "Gifted by" line of the previous item could show for one moment for a new item, and a failed lookup was not caught | Fixed: the line is bound to its item, errors are caught and a failed lookup is retried up to 3 times (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity; part 19) |
 | W-72 | Low | In Sell, a gift's warning check did not run again if the item's collection arrived after the item, so a failed lookup could skip the tick | Fixed: the check reruns when the collection arrives and is bound to item + collection (DeepSeek, Perplexity, Meta AI; part 19) |
 | W-73 | Low | The wallet privacy note could show the previous wallet's findings, or stay closed, after a wallet switch | Fixed: the note is bound to its wallet, resets on a switch, and a wallet is checked again after 10 minutes (Claude, ChatGPT, Gemini; part 19) |
+| W-74 | Low | Deal chat sign-in could stop with an error when a saved wallet address was not readable; the wallet window listener stayed attached after sign-in and device approval; a disconnected trading wallet was not mentioned | Fixed: address check can't throw, listener removed in every case, the message says the wallet was disconnected (Claude, ChatGPT, Gemini, Grok, DeepSeek, Mistral, Perplexity, Meta AI; part 20) |
+| W-75 | Low | A "Proposal: 0 GRAM" line counted as a price, and expired offer/deal cards said only "Expired" while funds were still held | Fixed: only prices above 0 count; cards say "Expired, GRAM not yet returned" / "Expired, deposits not yet returned" (DeepSeek, Perplexity; part 20) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.

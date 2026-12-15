@@ -88,21 +88,26 @@ export function useChatAuth(me: string) {
 
     // The chat wallet must be the wallet connected for trading, or chat would show
     // trades of one wallet and talk as another.
-    const sameWallet = !!me && !!auth.wallet && Address.parse(me).equals(Address.parse(auth.wallet));
+    // A malformed address (from the server or a wallet) must not crash the screen: it just isn't the same wallet.
+    const sameWallet = (() => { try { return !!me && !!auth.wallet && Address.parse(me).equals(Address.parse(auth.wallet)); } catch { return false; } })();
 
     const signIn = useCallback(async () => {
         setAuth((a) => ({ ...a, state: 'signing', error: '' }));
         let unsub: (() => void) | null = null;
+        let stopModal: (() => void) | null = null;
+        // Signing for chat needs a fresh connection, so the trading wallet is disconnected first. If the
+        // person then cancels, say so, so they know to connect it again (8-AI review, part 20).
+        let wasConnected = false;
         try {
             const { payload } = await retryUnreachable(() => chatApi().proofPayload());
             tc.setConnectRequestParameters({ state: 'ready', value: { tonProof: payload } });
-            if (tc.connected) await tc.disconnect();
+            if (tc.connected) { wasConnected = true; await tc.disconnect(); }
             const wallet = await new Promise<any>((resolve, reject) => {
                 unsub = tc.onStatusChange((w) => { if (w) resolve(w); }, (err) => reject(err));
                 tc.openModal().catch(reject);
                 // If the user closes the wallet list without choosing, stop waiting.
-                const stop = tc.onModalStateChange((s) => {
-                    if (s.status === 'closed' && s.closeReason !== 'wallet-selected' && !tc.connected) { stop(); reject(new Error('closed')); }
+                stopModal = tc.onModalStateChange((s) => {
+                    if (s.status === 'closed' && s.closeReason !== 'wallet-selected' && !tc.connected) reject(new Error('closed'));
                 });
             });
             const tp = wallet?.connectItems?.tonProof;
@@ -113,11 +118,13 @@ export function useChatAuth(me: string) {
             markLinked();
             setAuth({ state: 'in', wallet: r.wallet, error: '', moveAsked: false });
         } catch (e: any) {
-            const msg = signInErrorText(e);
+            const msg = signInErrorText(e) + (wasConnected && !tc.connected ? ' Your wallet was disconnected for this: connect it again to trade.' : '');
             console.warn('chat sign-in failed', e?.name, e?.message);
             setAuth((a) => ({ ...a, state: a.wallet ? 'in' : 'out', error: msg }));
         } finally {
             if (unsub) (unsub as () => void)();
+            // The wallet-list listener is removed on every outcome, not only when the list is closed.
+            if (stopModal) (stopModal as () => void)();
             tc.setConnectRequestParameters(null);
         }
     }, [tc]);
@@ -380,14 +387,15 @@ function niceGram(nano: bigint): string {
  */
 async function walletApproval(tc: ReturnType<typeof useTonConnectUI>[0], payload: string, me: string): Promise<WalletProof> {
     let unsub: (() => void) | null = null;
+    let stopModal: (() => void) | null = null;
     try {
         tc.setConnectRequestParameters({ state: 'ready', value: { tonProof: payload } });
         if (tc.connected) await tc.disconnect();
         const wallet = await new Promise<any>((resolve, reject) => {
             unsub = tc.onStatusChange((w) => { if (w) resolve(w); }, (err) => reject(err));
             tc.openModal().catch(reject);
-            const stop = tc.onModalStateChange((st) => {
-                if (st.status === 'closed' && st.closeReason !== 'wallet-selected' && !tc.connected) { stop(); reject(new Error('closed')); }
+            stopModal = tc.onModalStateChange((st) => {
+                if (st.status === 'closed' && st.closeReason !== 'wallet-selected' && !tc.connected) reject(new Error('closed'));
             });
         });
         const tp = wallet?.connectItems?.tonProof;
@@ -397,6 +405,7 @@ async function walletApproval(tc: ReturnType<typeof useTonConnectUI>[0], payload
         return { proof: tp.proof, stateInit: wallet.account.walletStateInit || undefined };
     } finally {
         if (unsub) (unsub as () => void)();
+        if (stopModal) (stopModal as () => void)();
         tc.setConnectRequestParameters(null);
     }
 }
