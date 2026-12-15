@@ -187,7 +187,7 @@ function AlertsSheet({ initial, onClose, onSaved }: { initial: ListingAlerts; on
                 {err && <div className="warnc small">{err}</div>}
                 {needStart && <button className="ghost" onClick={() => openBot(bot)}>Open @{bot} and press Start</button>}
                 {done && <div className="small">{done}</div>}
-                <div className="small muted">Alerts are not advice to buy. Always check the item in the app before you pay. We keep only your Telegram ID and these choices, and delete them when you turn alerts off.</div>
+                <div className="small muted">Alerts are not advice to buy. Always check the item in the app before you pay. We keep only your Telegram ID, these choices and when we last sent you a list, and delete them when you turn alerts or the recap off.</div>
                 <button className="ghost" onClick={onClose}>Close</button>
             </div>
         </div>

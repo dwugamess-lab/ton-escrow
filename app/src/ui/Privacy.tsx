@@ -10,16 +10,19 @@ import { EXPOSURE_INTRO, EXPOSURE_TIP, EXPOSURE_TITLE, Exposure, exposureKey, ex
 /** The public "Gifted by … to …" line of an item, if it is a vetted gift that shows one. */
 export function useGiftOrigin(nft: Address | null | undefined): string | null {
     const key = nft ? nft.toRawString() : '';
-    const [line, setLine] = useState<string | null>(() => (nft ? cachedGiftOrigin(nft) ?? null : null));
+    const [state, setState] = useState<{ key: string; line: string | null }>(() => ({ key, line: nft ? cachedGiftOrigin(nft) ?? null : null }));
     useEffect(() => {
-        if (!nft) { setLine(null); return; }
+        if (!nft) { setState({ key, line: null }); return; }
         const now = cachedGiftOrigin(nft);
-        if (now !== undefined) { setLine(now); return; }
+        if (now !== undefined) { setState({ key, line: now }); return; }
         let live = true;
-        giftOrigin(nft).then((l) => { if (live) setLine(l ?? null); });
+        setState({ key, line: null });
+        giftOrigin(nft).then((l) => { if (live) setState({ key, line: l ?? null }); })
+            .catch(() => { if (live) setState({ key, line: null }); });
         return () => { live = false; };
     }, [key]);
-    return line;
+    // Another item's line must never show for this one, not even for one render (8-AI review, part 19).
+    return state.key === key ? state.line : null;
 }
 
 /** The same lookup for the Sell screens, which also need to know whether it is still running:
@@ -32,21 +35,26 @@ export function giftOriginUnread(collection: Address | null | undefined): boolea
 }
 export function useGiftOriginCheck(nft: Address | null | undefined, collection?: Address | null): { line: string | null; loading: boolean } {
     const key = nft ? nft.toRawString() : '';
+    // The collection can arrive after the item: the check runs again then, so a failed lookup of a
+    // Telegram gift still asks for the tick (8-AI review, part 19).
+    let ckey = '';
+    try { ckey = collection ? collection.toRawString() : ''; } catch { /* treat as unknown */ }
+    const sk = key + '|' + ckey;
     const first = nft ? cachedGiftOrigin(nft) : null;
-    const [state, setState] = useState<{ key: string; line: string | null; loading: boolean }>({ key, line: first ?? null, loading: !!nft && first === undefined });
+    const [state, setState] = useState<{ key: string; line: string | null; loading: boolean }>({ key: sk, line: first ?? null, loading: !!nft && first === undefined });
     useEffect(() => {
-        if (!nft) { setState({ key, line: null, loading: false }); return; }
+        if (!nft) { setState({ key: sk, line: null, loading: false }); return; }
         const now = cachedGiftOrigin(nft);
-        if (now !== undefined) { setState({ key, line: now, loading: false }); return; }
+        if (now !== undefined) { setState({ key: sk, line: now, loading: false }); return; }
         let live = true;
-        setState({ key, line: null, loading: true });
+        setState({ key: sk, line: null, loading: true });
         const unread = giftOriginUnread(collection) ? GIFT_ORIGIN_UNREAD : null;
-        giftOrigin(nft).then((l) => { if (live) setState({ key, line: l === undefined ? unread : l, loading: false }); })
-            .catch(() => { if (live) setState({ key, line: unread, loading: false }); });
+        giftOrigin(nft).then((l) => { if (live) setState({ key: sk, line: l === undefined ? unread : l, loading: false }); })
+            .catch(() => { if (live) setState({ key: sk, line: unread, loading: false }); });
         return () => { live = false; };
-    }, [key]);
+    }, [key, ckey]);
     // Until the effect for a new item has run, the old item's answer must not count.
-    return state.key === key ? { line: state.line, loading: state.loading } : { line: null, loading: !!nft };
+    return state.key === sk ? { line: state.line, loading: state.loading } : { line: null, loading: !!nft };
 }
 
 /** Before listing or a private deal: the seller ticks that they saw the gift's public line. */
@@ -80,20 +88,25 @@ const checked = new Map<string, Exposure | null>();
 
 /** Chats screen: what in the chat wallet can point to its owner (item 53). */
 export function WalletPrivacyNote({ wallet }: { wallet: string }) {
-    const [found, setFound] = useState<Exposure | null | undefined>(() => checked.get(wallet));
+    // Kept with the wallet it belongs to: after a wallet switch the old wallet's note must not show
+    // for the new one, not even for one render (8-AI review, part 19).
+    const [state, setState] = useState<{ wallet: string; found: Exposure | null | undefined }>(() => ({ wallet, found: checked.get(wallet) }));
     const [hidden, setHidden] = useState(false);
     useEffect(() => {
-        if (checked.has(wallet)) { setFound(checked.get(wallet)); return; }
+        setHidden(false);
+        if (checked.has(wallet)) { setState({ wallet, found: checked.get(wallet) }); return; }
+        setState({ wallet, found: undefined });
         let live = true;
         let addr: Address;
         try { addr = Address.parse(wallet); } catch { return; }
         ownedNfts(addr).then((items) => {
             const e = walletExposure(items);
             checked.set(wallet, e);
-            if (live) setFound(e);
-        }).catch(() => { /* best effort: say nothing rather than guess */ });
+            if (live) setState({ wallet, found: e });
+        }).catch(() => { /* best effort: say nothing rather than guess; a later visit tries again */ });
         return () => { live = false; };
     }, [wallet]);
+    const found = state.wallet === wallet ? state.found : undefined;
     if (!found || hidden) return null;
     const key = exposureKey(wallet, found);
     try { if (localStorage.getItem(key) === '1') return null; } catch { /* storage unavailable: show it */ }

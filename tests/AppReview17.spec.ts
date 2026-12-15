@@ -54,7 +54,7 @@ describe('part 17: the gift warning cannot be skipped while it loads', () => {
         expect(sell).not.toMatch(/useGiftOrigin\(/);
     });
     it('an old item\'s answer never counts for a new item', () => {
-        expect(privacy).toMatch(/return state\.key === key \? \{ line: state\.line, loading: state\.loading \} : \{ line: null, loading: !!nft \};/);
+        expect(privacy).toMatch(/return state\.key === (sk|key) \? \{ line: state\.line, loading: state\.loading \} : \{ line: null, loading: !!nft \};/);
     });
 });
 
