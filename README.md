@@ -144,6 +144,22 @@ Anyone can close an expired trade themselves too, so the keeper is a convenience
 Optional repo settings: variable `BOT_USERNAME` (default `TwinsealBot`) for deal links, and secret
 `APP_TONCENTER_KEY` for a faster testnet page.
 
+## License
+
+Twinseal's code is **public but not open source**. It uses the
+[Business Source License 1.1](LICENSE) (BUSL-1.1), the same kind of license Uniswap uses.
+
+- **You may:** read the code, check it for safety, report bugs (see `docs/BUG_BOUNTY.md`), and run it on your
+  own computer or a test network to test, learn or do security research.
+- **You may not, without written permission from Twinseal:** run this code, or a changed copy of it, as a live
+  marketplace, escrow or trading service (for example on mainnet, or with real money or items).
+- **On 15 Dec 2030** this version of the code becomes open source under GPL-2.0-or-later.
+- **Not covered:** third-party packages keep their own licenses, and the Geist fonts in `site/fonts/` are under
+  the SIL Open Font License 1.1.
+- The license does not give any right to the Twinseal name or logo.
+
+The exact legal text is in [`LICENSE`](LICENSE).
+
 ## Working on this repo with Claude Code
 
 Start with `docs/HANDOVER.md` (what is live, accounts and loose ends). Rules for Claude are in `CLAUDE.md`, the safety guard in `.claude/hooks/guard.mjs`, the task checklist in
