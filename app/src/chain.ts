@@ -307,7 +307,7 @@ export async function describeNft(nft: Address): Promise<TxItem> {
     const name = (await nftNames([nft]).catch(() => new Map<string, string>())).get(nft.toRawString()) ?? 'NFT';
     const c = await confirmedCollection(nft);
     const collection = c.collection ? (c.name ?? 'Unverified collection') : 'Unknown collection';
-    return { name, collection, address: nft.toString() };
+    return { name, collection, address: nft.toString(), verified: !!c.collection && !!c.name };
 }
 
 /** Contracts this wallet sent NFTs to (its last 100 outgoing NFT transfers), as raw addresses.
@@ -541,7 +541,9 @@ export async function verifyItem(t: ItemTerms): Promise<Verification> {
 // ---------- transaction builders (TON Connect messages) ----------
 /** item: the NFT this action concerns. The confirmation screen shows it and asks the
  *  user to tick that it is the right one before the wallet opens. */
-export interface TxItem { name: string; collection: string; address: string }
+/** verified: true only when the collection is a vetted one AND it confirmed this item. The pre-sign
+ *  sheet shows "Twinseal-verified" only on this flag, never from the collection text (8-AI review, part 16). */
+export interface TxItem { name: string; collection: string; address: string; verified?: boolean }
 export interface TxMessage {
     address: string; amount: string; payload?: string; stateInit?: string; summary: string;
     item?: TxItem;

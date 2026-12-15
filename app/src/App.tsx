@@ -513,7 +513,7 @@ function Main() {
     // Keep the names and gift pictures with the snapshot too, so the next open shows them at once.
     useEffect(() => { if (ready && names.size) saveSnapshot(); }, [ready, names]);
     const sales = useMemo(() => items.filter((i) => i.st.kind === 'sale' && i.st.s.active && !i.st.s.closed), [items]);
-    const checks = useChecks(ready ? sales : []); // no checks (so no Buy) on the last visit's copy
+    const checks = useChecks(ready ? sales : [], updated); // no checks (so no Buy) on the last visit's copy; failed checks retried each refresh
     const rec = useRecord(items);
     const { rows, needs } = useMyTrades(me, ready ? items : [], linked, names, send);
     const meA = me ? Address.parse(me) : null;

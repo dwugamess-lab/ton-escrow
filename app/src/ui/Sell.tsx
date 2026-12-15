@@ -116,7 +116,7 @@ export function SellFlow({ me, items, send, onPrivate, onBackHome }: { me: strin
             if (!picked.collection) return;
             send({
                 ...txCreateSale(picked.address, picked.collection, priceN),
-                item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString() },
+                item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString(), verified: picked.vetted },
                 action: `Yes, create the listing for ${picked.name}`,
                 lines: [['Listing setup (unused part comes back when the listing closes)', `${GAS.createSale} GRAM`]],
                 dest: { title: 'Goes to: the Twinseal registry', explain: 'It creates your own listing contract. Your item stays in your wallet until signature 2.', tag: 'Goes to' },
@@ -260,7 +260,7 @@ export function PrivateDealForm({ me, send, onBack, initialBuyer, initialPrice, 
         const p = parsePrice(price); if (typeof p === 'string') return setErr(p);
         send({
             ...txCreateDeal(buyer, picked.address, picked.collection, p, BigInt(hours)),
-            item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString() },
+            item: { name: picked.name, collection: picked.vetted ? picked.collectionLabel : 'Unverified collection', address: picked.address.toString(), verified: picked.vetted },
             action: `Yes, create private deal for ${picked.name}`,
             lines: [['Your commitment (returned when the deal completes or expires)', '0.1 GRAM'], ['Gas', `${fromNano(toNano(GAS.createDeal) - toNano('0.1'))} GRAM`]],
             dest: { title: 'Goes to: the Twinseal registry', explain: 'It creates the escrow contract for this deal. Nothing else moves yet.', tag: 'Goes to' },

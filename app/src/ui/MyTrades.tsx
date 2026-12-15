@@ -148,7 +148,7 @@ function DealActions({ addr, s, me, name, send }: { addr: Address; s: any; me: A
         }
         const extra = toNano(s.buyerCommitted ? GAS.payExtraCommitted : GAS.payExtraUncommitted);
         send({ ...txDealPay(addr, s.cfg.price, s.buyerCommitted),
-            item: { name, collection: v?.ok ? v.label : 'Unverified collection', address: s.cfg.nft.toString() },
+            item: { name, collection: v?.ok ? v.label : 'Unverified collection', address: s.cfg.nft.toString(), verified: !!v?.ok },
             action: `Yes, pay ${ton(s.cfg.price)} GRAM for ${name}`,
             lines: [['Price', `${ton(s.cfg.price)} GRAM`], ['Gas (unused part refunded)', `${fromNano(extra)} GRAM`]],
             dest: { title: `Your GRAM goes to: the ${name} deal`, explain: 'The escrow contract for this private deal. The item is already locked inside; you get it in the same step.', tag: 'Pay to' },
