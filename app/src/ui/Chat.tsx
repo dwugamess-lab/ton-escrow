@@ -15,7 +15,9 @@ import {
     chatLink, clock, mergeMessages, shortAddr,
     ChainItemLike, PROPOSAL_HOURS, TradeLite, cleanGram, formatProposal, gramText, latestProposal, parseProposal,
     timeLeft, tradeFromChain, tradesForChat, Holding, holding, lastChainEvent, ChatAccess, chatAccess,
+    ChatPin, applyPin, pinCheck, pinFrom,
 } from '../chatCore';
+import { afterRemovalLabel, isAfterRemoval, isLoginPayload, pinKey, usableForDeals } from './lockedRules';
 import { nftData } from '../chain';
 
 const OWNER_CHECK_MS = 30_000;
@@ -70,6 +72,28 @@ const LINKED_KEY = 'twinseal_chat_linked_v1';
 const markLinked = () => { try { localStorage.setItem(LINKED_KEY, '1'); } catch { /* storage unavailable */ } };
 const usedChatHere = () => { try { return localStorage.getItem(LINKED_KEY) === '1'; } catch { return false; } };
 
+// Locked chat pins (item 67 review, parts 10-11 debate D2 + R4): kept on this phone per chat id.
+const PINS_KEY = 'twinseal_chat_pins_v2'; // v2: keyed by wallet + chat id (N8)
+const MAX_PINS = 500;
+/** The saved pins; null when the saved list is damaged (it is never quietly treated as "no pins"). */
+function readPins(): Record<string, ChatPin> | null {
+    let raw: string | null = null;
+    try { raw = localStorage.getItem(PINS_KEY); } catch { return {}; } // storage unavailable: no saved pins at all
+    if (!raw) return {};
+    try { const v = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
+}
+function savePin(id: string, pin: ChatPin) {
+    try {
+        const all = readPins() ?? {};
+        delete all[id];
+        all[id] = pin; // newest last, so the oldest go first when the list is full
+        const keys = Object.keys(all);
+        for (const k of keys.slice(0, Math.max(0, keys.length - MAX_PINS))) delete all[k];
+        localStorage.setItem(PINS_KEY, JSON.stringify(all));
+    } catch { /* storage unavailable: the in-memory pin of this screen still applies */ }
+}
+const sameAddr = (a: string, b: string) => { try { return Address.parse(a).equals(Address.parse(b)); } catch { return false; } };
+
 // ---------- wallet sign-in for chat (TON Connect ton_proof) ----------
 export type ChatAuth = { state: 'checking' | 'out' | 'signing' | 'in' | 'off'; wallet: string | null; error: string; moveAsked?: boolean };
 
@@ -94,18 +118,20 @@ export function useChatAuth(me: string) {
 
     // The chat wallet must be the wallet connected for trading, or chat would show
     // trades of one wallet and talk as another.
-    // A malformed address (from the server or a wallet) must not crash the screen: it just isn't the same wallet.
-    const sameWallet = (() => { try { return !!me && !!auth.wallet && Address.parse(me).equals(Address.parse(auth.wallet)); } catch { return false; } })();
+    const sameWallet = !!me && !!auth.wallet && sameAddr(me, auth.wallet); // a bad server value can't crash the screen (D16)
 
     const signIn = useCallback(async () => {
         setAuth((a) => ({ ...a, state: 'signing', error: '' }));
         let unsub: (() => void) | null = null;
-        let stopModal: (() => void) | null = null;
+        let stopModal: (() => void) | null = null; // also removed when the wallet connects (R11)
         // Signing for chat needs a fresh connection, so the trading wallet is disconnected first. If the
         // person then cancels, say so, so they know to connect it again (8-AI review, part 20).
         let wasConnected = false;
         try {
             const { payload } = await retryUnreachable(() => chatApi().proofPayload());
+            // A sign-in code must look like one (item 67 review, H5): never let the wallet sign a locked-chat
+            // device approval (96 characters) while the person thinks they are only signing in.
+            if (!isLoginPayload(payload)) throw new Error('The chat server sent a sign-in code in the wrong format. Nothing was signed. Try again later.');
             tc.setConnectRequestParameters({ state: 'ready', value: { tonProof: payload } });
             if (tc.connected) { wasConnected = true; await tc.disconnect(); }
             const wallet = await new Promise<any>((resolve, reject) => {
@@ -113,7 +139,7 @@ export function useChatAuth(me: string) {
                 tc.openModal().catch(reject);
                 // If the user closes the wallet list without choosing, stop waiting.
                 stopModal = tc.onModalStateChange((s) => {
-                    if (s.status === 'closed' && s.closeReason !== 'wallet-selected' && !tc.connected) reject(new Error('closed'));
+                    if (s.status === 'closed' && s.closeReason !== 'wallet-selected' && !tc.connected) { stopModal?.(); reject(new Error('closed')); }
                 });
             });
             const tp = wallet?.connectItems?.tonProof;
@@ -407,7 +433,7 @@ function niceGram(nano: bigint): string {
  */
 async function walletApproval(tc: ReturnType<typeof useTonConnectUI>[0], payload: string, me: string): Promise<WalletProof> {
     let unsub: (() => void) | null = null;
-    let stopModal: (() => void) | null = null;
+    let stopModal: (() => void) | null = null; // also removed when the wallet connects (R11)
     let wasConnected = false;
     try {
         tc.setConnectRequestParameters({ state: 'ready', value: { tonProof: payload } });
@@ -416,7 +442,7 @@ async function walletApproval(tc: ReturnType<typeof useTonConnectUI>[0], payload
             unsub = tc.onStatusChange((w) => { if (w) resolve(w); }, (err) => reject(err));
             tc.openModal().catch(reject);
             stopModal = tc.onModalStateChange((st) => {
-                if (st.status === 'closed' && st.closeReason !== 'wallet-selected' && !tc.connected) reject(new Error('closed'));
+                if (st.status === 'closed' && st.closeReason !== 'wallet-selected' && !tc.connected) { stopModal?.(); reject(new Error('closed')); }
             });
         });
         const tp = wallet?.connectItems?.tonProof;
@@ -481,6 +507,28 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     // One send at a time, even if two taps land before React re-renders the button.
     const sendLock = useRef(false);
     const feed = useRef<HTMLDivElement>(null);
+    const [pinErr, setPinErr] = useState('');
+    const pinRef = useRef<ChatPin | undefined>(undefined);
+    useEffect(() => { pinRef.current = undefined; }, [me]); // another wallet: its own pin (N8)
+    /** Check a server answer against this chat's pin; null (and a stop) when it changed (D2 + R4). */
+    const accept = useCallback((d: ChatDetail): ChatDetail | null => {
+        let pins = pinRef.current ? null : readPins();
+        if (!pinRef.current && pins === null) {
+            // Damaged saved checks fail closed for this opening (round 3, ChatGPT): the person is told, and the
+            // damaged list is cleared so the next opening can pin again.
+            try { localStorage.removeItem(PINS_KEY); } catch { /* nothing to clear */ }
+            setPinErr("Locked chat stopped: this device's saved chat checks were damaged and were reset. Nothing was sent. Close the chat and open it again; if the other person's wallet looks different from before, don't trust it.");
+            return null;
+        }
+        const pin = pinRef.current ?? pins?.[pinKey(me, d.id)];
+        let why = pinCheck(pin, d);
+        if (!why && d.me && me && !sameAddr(d.me, me)) why = "Locked chat stopped: the server named a different wallet for you. Nothing was sent.";
+        if (why) { setPinErr(why); return null; }
+        const next = pinFrom(d, pin);
+        pinRef.current = next;
+        savePin(pinKey(me, d.id), next);
+        return applyPin(d, next);
+    }, [me]);
     const id = chat?.id ?? (target.kind === 'id' ? target.id : null);
     const [tc] = useTonConnectUI();
     const approve = useCallback((payload: string) => walletApproval(tc, payload, me), [tc, me]);
@@ -494,24 +542,30 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         setError('');
         try {
             const cid = target.kind === 'id' ? target.id : (await chatApi().open(target.item.toString())).id;
-            const d = await chatApi().get(cid);
+            const d = accept(await chatApi().get(cid));
+            if (!d) return;
             lastSeq.current = d.messages.length ? d.messages[d.messages.length - 1].seq : 0;
             setChat(d);
         } catch (e) { setError(chatErrorText(e)); }
-    }, [target.kind === 'id' ? target.id : target.item.toString()]);
+    }, [target.kind === 'id' ? target.id : target.item.toString(), accept]);
     useEffect(() => { if (ready) { open(); if (!intro.seen) setShowIntro(true); } }, [ready, open]);
 
     // New messages: ask the server every few seconds while this chat is on screen.
+    const polling = useRef(false);
     const poll = useCallback(async () => {
-        if (!id || document.visibilityState !== 'visible') return;
+        // One poll at a time (round 3, Perplexity N12): a slow answer can't land after a newer one.
+        if (!id || document.visibilityState !== 'visible' || polling.current) return;
+        polling.current = true;
         const gen = pollGen.current;
         try {
-            const d = await chatApi().get(id, lastSeq.current);
+            const d = accept(await chatApi().get(id, lastSeq.current));
+            if (!d) return;
             if (gen !== pollGen.current) return; // Block/Unblock happened meanwhile: this answer is out of date
-            if (d.messages.length) lastSeq.current = Math.max(lastSeq.current, d.messages[d.messages.length - 1].seq);
+            // The position only moves forward: a server answer can't send it back to re-deliver old rows.
+            if (d.messages.length) lastSeq.current = Math.max(lastSeq.current, ...d.messages.map((m) => m.seq).filter(Number.isSafeInteger));
             setChat((old) => (old ? { ...d, messages: mergeMessages(old.messages, d.messages) } : d));
-        } catch { /* keep what we have; the next poll tries again */ }
-    }, [id]);
+        } catch { /* keep what we have; the next poll tries again */ } finally { polling.current = false; }
+    }, [id, accept]);
     useEffect(() => {
         if (!ready || !id) return;
         const t = setInterval(poll, POLL_MS);
@@ -528,6 +582,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const send = async (proposal?: string) => {
         const t = (proposal ?? text).trim();
         if (!t || !id || sending || sendLock.current) return false;
+        if (pinErr) { setNote(pinErr); return false; }
         sendLock.current = true;
         setSending(true); setNote('');
         try {
@@ -575,10 +630,22 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         try {
             // Locked chat (item 63): only if the reporter agreed, the newest messages go along with
             // their senders' signatures, so Twinseal can check who wrote them. Nothing else can read them.
-            const items = locked.active && showMsgs && chat ? await locked.reportItems(chat.messages) : undefined;
-            await chatApi().report(id, reason.trim(), items && items.length ? items : undefined);
+            const built = locked.active && showMsgs && chat ? await locked.reportItems(chat.messages) : undefined;
+            const items = built?.items;
+            const attached = !!items && items.length > 0;
+            // Asked to include messages but none could go along (locked chat not ready here, or none could
+            // be opened): say so plainly instead of a "received" that sounds like they went (D4).
+            const wanted = showMsgs && !!chat?.messages.some((m) => m.locked);
+            await chatApi().report(id, reason.trim(), attached ? items : undefined);
             closeReport(); setReason('');
-            setNote('Thanks. We received your report. If they asked you to pay or sign outside the app, block them.');
+            setNote(wanted && !attached
+                ? (built
+                    // Locked chat works here, but no message could be opened: nothing checkable to attach (whole-picture review).
+                    ? "We received your report, but WITHOUT the messages: none of them could be opened on this device, so there was nothing we could check. If they asked you to pay or sign outside the app, block them."
+                    : 'We received your report, but WITHOUT the messages: locked chat is not ready on this device, so they could not be attached. Open the chat again and report once more to include them.')
+                : built?.gaps
+                    ? `Thanks. We received your report. ${built.gaps === 1 ? '1 message' : `${built.gaps} messages`} couldn't be opened on this device, so ${built.gaps === 1 ? 'it was' : 'they were'} marked as unreadable. If they asked you to pay or sign outside the app, block them.`
+                    : 'Thanks. We received your report. If they asked you to pay or sign outside the app, block them.');
         } catch (e) { setReportErr(`Report not sent. ${chatErrorText(e)}`); } finally { setReportBusy(false); }
     };
     const copyLink = () => { if (id && BOT_USERNAME) navigator.clipboard?.writeText(chatLink(BOT_USERNAME, id)).then(() => setNote('Chat link copied. Only you and the other person can open it.')).catch(() => {}); setMenu(false); };
@@ -630,8 +697,11 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     const listing = trades.find((t) => t.kind === 'listing' && t.open);
     // A proposal from a removed device or one that arrived out of order is never used to fill in escrow
     // (security review, 13 Dec 2026): it still shows in the chat, with its warning.
-    const usable = (list: typeof shown) => list.filter((m) => !m.problem && !m.lockedFlags?.includes('removed-device') && !m.lockedFlags?.includes('out-of-order'));
-    const offerNow = latestProposal(shown.filter((m) => !m.problem && !m.lockedFlags?.includes('removed-device') && !m.lockedFlags?.includes('out-of-order')));
+    const usable = (list: typeof shown) => list.filter(usableForDeals);
+    const offerNow = latestProposal(usable(shown));
+    // Messages from a removed device first seen after the removal: collapsed until tapped (H1/A2).
+    const [opened, setOpened] = useState<Set<number>>(() => new Set());
+    useEffect(() => { setOpened(new Set()); }, [id]); // another chat: nothing is shown open (whole-picture review)
     // Start escrow waits 3 seconds for every new price, and also when the chat, item, other person or role
     // behind it changes, so a last-second change can't catch a tap meant for something else (part 21 review).
     // The key is compared in the same render, so there is no frame where a new price is already tappable.
@@ -667,22 +737,41 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     };
     const giftLine = useGiftOrigin(itemAddr);
     const [tapCheck, setTapCheck] = useState(false);
+    // A ref, not state: two fast taps can't both get past it before the button turns off (part 23B, ChatGPT).
+    const escrowLock = useRef(false);
+    // What the screen shows right now, read again after the blockchain check, which takes a moment (part 23B).
+    const live = useRef({ key: '', ready: false, pin: '', shown });
+    live.current = { key: armKey, ready: escrowReady, pin: pinErr, shown };
+    // Leaving the chat while the item is checked opens nothing afterwards (part 23B round 2, Meta).
+    const gone = useRef(false);
+    useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
     const startEscrow = async () => {
+        // A pin stop stops everything here, Start escrow included, until the chat is opened again (whole-picture review).
+        if (pinErr) { setNote(pinErr); return; }
         if (!chat || !offerNow || !onStartEscrow || !role || hold.state !== 'ok' || !escrowReady) return;
-        if (tapCheck || !pair) return;
+        if (tapCheck || escrowLock.current || !pair) return;
         // Checked again at the moment of the tap: the proposal may have expired while the screen sat still.
         const now = latestProposal(usable(shown));
         if (!now || now.seq !== offerNow.seq || now.gram !== offerNow.gram) { setNote('That proposal has expired or changed. Nothing was opened. Check the latest price above.'); return; }
         const other = addrOf(chat.other);
         if (!itemAddr || !other) { setNote("This chat's item or address can't be read, so Start escrow is off."); return; }
+        const tapKey = armKey; // chat, item, other person, role and the exact proposal that was tapped
         // And who holds the item, read fresh from the blockchain at the tap (8-AI review, part 21 debate).
+        escrowLock.current = true;
         setTapCheck(true);
         try {
             const info = await nftData(itemAddr).catch(() => null);
+            if (gone.current) return;
             const raw = info ? info.owner.toRawString() : null;
             setOwner({ raw, at: Math.floor(Date.now() / 1000) });
             if (holding(raw, pair, itemTrades).state !== 'ok') { setNote(raw === null ? "Couldn't read who holds the item just now. Nothing was opened. Try again." : 'The item just moved. Nothing was opened.'); return; }
-        } finally { setTapCheck(false); }
+            // Anything that changed while the blockchain answered (a new price, another chat, a pin stop) wins.
+            if (live.current.pin) { setNote(live.current.pin); return; }
+            if (live.current.key !== tapKey || !live.current.ready) { setNote('The proposal changed while the item was checked. Nothing was opened. Check the latest price above.'); return; }
+            // Expiry alone may not re-render, so the proposal is read again at this moment (part 23B round 2, ChatGPT).
+            const again = latestProposal(usable(live.current.shown));
+            if (!again || again.seq !== now.seq || again.gram !== now.gram) { setNote('That proposal has expired or changed. Nothing was opened. Check the latest price above.'); return; }
+        } finally { escrowLock.current = false; setTapCheck(false); }
         onStartEscrow({ role, nft: itemAddr, other, gram: now.gram });
     };
     return (
@@ -742,6 +831,23 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                     {!chat.messages.length && <div className="sysline">{role === 'buyer' ? 'Say hello, ask a question, or suggest a price. The seller sees this chat once you write.' : 'No messages yet.'}</div>}
                     {shown.map((m) => {
                         if (m.problem) return <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}><span className="btext small">{m.problem}</span><span className="btime">{m.at ? clock(m.at) : ''}</span></div>;
+                        if (isAfterRemoval(m.lockedFlags)) {
+                            const label = afterRemovalLabel(m.lockedRemovedAt, m.lockedFlags);
+                            if (!opened.has(m.seq)) return (
+                                <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}>
+                                    <span className="btext small">{label}</span>
+                                    <button className="link small" onClick={() => setOpened((o) => new Set(o).add(m.seq))}>Show the message</button>
+                                    <span className="btime">{clock(m.at)}</span>
+                                </div>
+                            );
+                            return (
+                                <div key={m.seq} className={'bubble ' + (m.mine ? 'me' : 'them') + ' lockedprob'}>
+                                    <span className="linkwarn" role="note">{label} Start escrow does not use it.</span>
+                                    <span className="btext">{m.text}</span>
+                                    <span className="btime">{clock(m.at)}</span>
+                                </div>
+                            );
+                        }
                         const p = parseProposal(m.text);
                         if (p) return (
                             <div key={m.seq} className="stack tight">
@@ -763,6 +869,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                     })}
                     <LockedPanel v={locked} role={role} />
                 </div>
+                {pinErr && <div className="warnc small" role="alert">{pinErr}</div>}
                 {note && <div className="small chatnote" role="status">{note}</div>}
                 {chat.paused ? (
                     <div className="chatbar small muted center">Chat is paused for maintenance. Your trades are not affected.</div>
@@ -777,7 +884,7 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                         </div>
                     ) : hold.state === 'ok' ? (
                         <div className="escrowbar">
-                            <button className="btn lockbtn" disabled={!escrowReady || tapCheck} onClick={startEscrow}><LockIcon />{tapCheck ? 'Checking the item…' : `Start escrow at ${offerNow.gram} GRAM`}</button>
+                            <button className="btn lockbtn" disabled={!escrowReady || tapCheck || !!pinErr} onClick={startEscrow}><LockIcon />{tapCheck ? 'Checking the item…' : `Start escrow at ${offerNow.gram} GRAM`}</button>
                             {role === 'buyer' && hold.state === 'ok' && hold.where === 'listing' && <div className="small muted center">The seller's listing holds this item, so your offer can only complete after they cancel the listing and accept. You can withdraw your offer any time in My trades{listing ? `, or buy the listing now at ${gramText(listing.priceNano)} GRAM` : ''}.</div>}
                             {aboveListing && listing && <div className="small warnc center">That is more than the listed price ({gramText(listing.priceNano)} GRAM). Buying the listing costs less.</div>}
                             <div className="small muted center">{role === 'buyer'

@@ -15,10 +15,11 @@ import { ChainReads, NftInfo } from '../chat-server/src/chain';
 import {
     AccountKey, DeviceKeys, deriveDeviceKeys, e2eeReady, fromB64, newAccountKey, newDeviceSeed, parseEnvelope, softSigner, toB64,
 } from '../app/src/e2ee/core';
-import { CERT_SECONDS, GENESIS, b64url, canonical, cancelSigMessage, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
+import { CERT_SECONDS, GENESIS, b64url, canonical, cancelSigMessage, entryHash, entrySigMessage, pairCommit, replayLog, walletPayload, webCryptoFns } from '../app/src/e2ee/keylog';
 import { MAINNET_PROVIDERS, PeerEnv, noticeText } from '../app/src/e2ee/peer';
 import { DeviceStore, LockedChat, ServerLockedRow, Transport, accountKeysFor } from '../app/src/e2ee/session';
 import type { DeviceHandle } from '../app/src/e2ee/keystore';
+import { PairApi, answerJoin, forgetHalves, joinCode, joinRows, pairNonce, startJoin } from '../app/src/e2ee/pairing';
 
 function d1(db: DatabaseSync): D1 {
     const stmt = (sql: string, args: any[] = []): D1Stmt => ({
@@ -66,7 +67,10 @@ const reads = {
     nftAddressByIndex: async (_c: Address, i: bigint) => { for (const [raw, info] of nfts) if (info.index === i) return Address.parseRaw(raw); return null; },
     codeHash: async () => null, saleState: async () => null, dealState: async () => null,
     publicKey: async (a: Address) => pubkeys.get(a.toRawString()) ?? null,
+    revocations: async () => onChainRevoked,
 } as unknown as ChainReads;
+/** Device keys the wallet "removed on-chain" (a wallet removal with one of these is instant, item 67 review H6). */
+let onChainRevoked = new Map<string, number>();
 const botSent: any[] = [];
 const server = createServer(() => reads, { fetch: async (_u, init) => { botSent.push(JSON.parse(String(init.body))); return new Response('{"ok":true}'); } });
 
@@ -136,11 +140,11 @@ class Person {
         return d;
     }
     /** history: older account keys go along, sealed to the new key (like client.newAccountGeneration). */
-    async rotate(opts: { history?: boolean; tamper?: boolean } = {}) {
+    async rotate(opts: { history?: boolean; tamper?: boolean; badSealFor?: DeviceKeys } = {}) {
         const older = opts.history ? await accountKeysFor((await this.log()).entries, softDevice(this.devices[0], sodium)) : [];
         this.account = newAccountKey();
         this.gen++;
-        const seals = this.devices.map((d) => ({ device: pk(d.signPk), box: pk(sodium.crypto_box_seal(this.account!.sk, d.boxPk)) }));
+        const seals = this.devices.map((d) => ({ device: pk(d.signPk), box: pk(sodium.crypto_box_seal(d === opts.badSealFor ? newAccountKey().sk : this.account!.sk, d.boxPk)) }));
         let hist = older.map((k, i) => ({ gen: this.gen - 1 - i, pk: pk(k.pk), sk: pk(k.sk) }));
         if (opts.tamper) hist = hist.map((h) => ({ ...h, sk: pk(newAccountKey().sk) }));
         const history = hist.length ? pk(sodium.crypto_box_seal(new TextEncoder().encode(JSON.stringify(hist)), this.account.pk)) : undefined;
@@ -184,9 +188,10 @@ beforeAll(async () => {
 beforeEach(async () => {
     db = new DatabaseSync(':memory:');
     db.exec(readFileSync(__dirname + '/../chat-server/schema.sql', 'utf8'));
+    onChainRevoked = new Map();
     env = {
         DB: d1(db), BOT_TOKEN: BOT, MSG_KEY: Buffer.alloc(32, 7).toString('base64'), TON_NETWORK: 'mainnet', FRONTEND_DOMAIN: DOMAIN,
-        FRONTEND_ORIGINS: ORIGIN, REGISTRY: addr('11').toString(), COLLECTIONS: COLLECTION.toString(), CHAT_ANY_ITEM: '1', E2EE: '1',
+        FRONTEND_ORIGINS: ORIGIN, REGISTRY: addr('11').toString(), COLLECTIONS: COLLECTION.toString(), CHAT_ANY_ITEM: '1', E2EE: '1', E2EE_REVOKE: Address.parseRaw('0:' + 'ee'.repeat(32)).toString(),
         BOT_USERNAME: 'TwinsealBot',
     };
     botSent.length = 0;
@@ -227,6 +232,25 @@ describe('locked messages: first contact (item 60)', () => {
     });
 });
 
+describe('waiting texts after a crash mid-send (item 67 review, N4)', () => {
+    it('a text that may already have gone out is reported, not sent again; the rest go once', async () => {
+        const a1 = await alice.addDevice('Alice phone');
+        const sa = await alice.session(chatId, bob, a1);
+        expect(await sa.send('first')).toEqual({ state: 'waiting' });
+        expect(await sa.send('second')).toEqual({ state: 'waiting' });
+        // the app closed after sending "first" but before saving the box
+        await (sa as any).o.store.set(`outbox-sending:${chatId}`, 'first');
+        const b1 = await bob.addDevice('Bob phone');
+        expect(await sa.flushWaiting()).toBe(1);
+        expect(sa.uncertain).toEqual(['first']);
+        expect(await sa.waiting()).toEqual([]);
+        const got = await (await bob.session(chatId, alice, b1)).receive(await bob.rows(chatId));
+        expect(got.messages.map((m) => m.text)).toEqual(['second']);
+        // a second flush (e.g. another tab) sends nothing again
+        expect(await sa.flushWaiting()).toBe(0);
+    });
+});
+
 describe('locked messages: two people, two devices each (item 60)', () => {
     it('everyone reads everything; the server stores only envelopes', async () => {
         const a1 = await alice.addDevice('A phone');
@@ -258,6 +282,40 @@ describe('locked messages: two people, two devices each (item 60)', () => {
         expect((await call(bob.tg, 'GET', `/api/chats/${chatId}/verify`)).data.ok).toBe(true);
     });
 
+    it('three sends at the same moment from one device all arrive, with new counters (item 67 H10)', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const b1 = await bob.addDevice('B phone');
+        const sA = await alice.session(chatId, bob, a1);
+        const sB = await bob.session(chatId, alice, b1);
+        const sent = await Promise.all([sA.send('one'), sA.send('two'), sA.send('three')]);
+        expect(sent.map((x) => x.state)).toEqual(['sent', 'sent', 'sent']);
+        const r = await sB.receive(await bob.rows(chatId));
+        expect(r.problems).toEqual([]);
+        expect(r.messages.map((m) => m.text)).toEqual(['one', 'two', 'three']);
+        expect(r.messages.every((m) => m.flags.length === 0)).toBe(true);
+    });
+
+    it('a key log step dated before the step it follows is refused by the other side (item 67 H4)', async () => {
+        await alice.addDevice('A phone');
+        await alice.addDevice('A laptop');
+        const b1 = await bob.addDevice('B phone');
+        const first = (db.prepare('SELECT at FROM key_log WHERE wallet = ? AND seq = 1').get(alice.w.raw) as any).at;
+        const last = (db.prepare('SELECT MAX(seq) AS n FROM key_log WHERE wallet = ?').get(alice.w.raw) as any).n;
+        db.prepare('UPDATE key_log SET at = ? WHERE wallet = ? AND seq = ?').run(first - 100, alice.w.raw, last);
+        const sB = await bob.session(chatId, alice, b1);
+        await expect(sB.send('hello')).rejects.toThrow(/dated before/);
+    });
+
+    it('a chat key whose secret does not match its public key is never used (item 67 M6)', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const a2 = await alice.addDevice('A laptop');
+        await alice.rotate({ badSealFor: a2 });
+        const keys1 = await accountKeysFor((await alice.log()).entries, softDevice(a1, sodium));
+        const keys2 = await accountKeysFor((await alice.log()).entries, softDevice(a2, sodium));
+        expect(keys1.some((k) => pk(k.pk) === pk(alice.account!.pk))).toBe(true);
+        expect(keys2.some((k) => pk(k.pk) === pk(alice.account!.pk))).toBe(false);
+    });
+
     it('a new device on the other side shows a "security key changed" notice before the next send', async () => {
         const a1 = await alice.addDevice('A phone');
         const b1 = await bob.addDevice('B phone');
@@ -265,7 +323,7 @@ describe('locked messages: two people, two devices each (item 60)', () => {
         await sA.send('one');
         await bob.addDevice('B new laptop');
         await sA.send('two');
-        expect(sA.notices.map((n) => noticeText(n, 'The seller'))).toContain('The seller added a new phone ("B new laptop"). Their security key changed.');
+        expect(sA.notices.map((n) => noticeText(n, 'The seller'))).toContain('The seller added a new phone. Their security key changed.');
         expect(sA.notices.some((n) => n.kind === 'account-key-changed')).toBe(true);
         void b1;
     });
@@ -370,23 +428,94 @@ describe('locked messages: what the server cannot get away with (item 60)', () =
 });
 
 describe('more devices: join requests and older messages (item 61)', () => {
-    it('a new device asks to join, the other device sees it with the same 6-digit code and approves it', async () => {
+    const pairApi = (p: Person): PairApi => {
+        const ok = (x: { status: number; data: any }) => { if (x.status !== 200) throw Object.assign(new Error(x.data?.error ?? 'failed'), { status: x.status, code: x.data?.code }); return x.data; };
+        return {
+            keyRequest: async (r) => ok(await call(p.tg, 'POST', '/api/keys/request', r)),
+            keyRequests: async () => ok(await call(p.tg, 'GET', '/api/keys/requests')),
+            keyPairAnswer: async (rid, n2, device, sig) => ok(await call(p.tg, 'POST', '/api/keys/request/answer', { rid, n2, device, sig })),
+            keyPairReveal: async (rid, n1) => ok(await call(p.tg, 'POST', '/api/keys/request/reveal', { rid, n1 })),
+        };
+    };
+    const rowsFor = async (p: Person, me: DeviceKeys) => joinRows((await call(p.tg, 'GET', '/api/keys/requests')).data.requests, pk(me.signPk), C);
+
+    it('a new device asks to join; the code exists only after both random halves are in, and both screens match (item 67 review, H3)', async () => {
         const a1 = await alice.addDevice('A phone');
         const a2 = deriveDeviceKeys(newDeviceSeed(), CTX);
-        const card = { signPk: pk(a2.signPk), boxPk: pk(a2.boxPk), kind: 'desktop', name: 'A laptop' };
-        const r = await call(alice.tg, 'POST', '/api/keys/request', { card });
-        expect(r.status).toBe(200);
-        const seen = (await call(alice.tg, 'GET', '/api/keys/requests')).data.requests;
-        expect(seen.map((x: any) => x.card)).toEqual([card]);
-        expect(await pairCode(seen[0].card, C)).toBe(await pairCode(card, C));
+        const api = pairApi(alice);
+        const t = await startJoin(api, softSigner(a2), a2.boxPk, 'desktop', 'A | laptop', C);
+        expect(t.card.name).toBe('A   laptop');                       // no "|" in names (it separates the hashed fields)
+        expect(await joinCode(api, t, C)).toBeNull();                   // no code before the other device answers
+        let rows = await rowsFor(alice, a1);
+        expect(rows.map((r) => [r.card.name, r.state, r.code])).toEqual([['A   laptop', 'new', null]]);
         // someone else never sees it
         expect((await call(bob.tg, 'GET', '/api/keys/requests')).data.requests).toEqual([]);
+        // the phone taps "Show code": its random half goes in; the commitment hides n1 until then
+        expect(JSON.stringify((await call(alice.tg, 'GET', '/api/keys/requests')).data)).not.toContain(t.n1);
+        await answerJoin(api, softSigner(a1), t.rid);
+        expect((await rowsFor(alice, a1))[0].state).toBe('waiting');
+        const code = await joinCode(api, t, C);                         // the new device reveals n1 and shows its code
+        expect(code).toMatch(/^\d{6}$/);
+        rows = await rowsFor(alice, a1);
+        expect(rows[0]).toMatchObject({ state: 'ready', code });
+        // a second answer (another device, or a replay) is refused
+        const again = await call(alice.tg, 'POST', '/api/keys/request/answer', { rid: t.rid, n2: pairNonce(), device: pk(a1.signPk), sig: pk(sodium.crypto_sign_detached(new Uint8Array(1), a1.signSk)) });
+        expect(again.status).toBe(403);   // wrong signature first...
+        await expect(answerJoin(api, softSigner(a1), t.rid)).rejects.toMatchObject({ status: 409 });   // ...and taken anyway
+        expect((await rowsFor(alice, a1))[0]).toMatchObject({ state: 'ready', code });  // the first half is kept
         // approved by the phone (device-signed: no 24 h wait), then the request is gone
         await alice.addDevice('A laptop', { keys: a2 });
         expect((await call(alice.tg, 'GET', '/api/keys/requests')).data.requests).toEqual([]);
         const st = await alice.state();
         expect(st.devices.get(pk(a2.signPk))!.byWallet).toBe(false);
-        void a1;
+    });
+
+    it('pairing: a server that swaps a half, the reveal or the card is caught; a device that lost its half asks again (item 67 review, H3)', async () => {
+        const a1 = await alice.addDevice('A phone');
+        const a2 = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const api = pairApi(alice);
+        const t = await startJoin(api, softSigner(a2), a2.boxPk, 'phone', 'New phone', C);
+        await answerJoin(api, softSigner(a1), t.rid);
+        // a reveal that doesn't match the commitment is refused by the server
+        expect((await call(alice.tg, 'POST', '/api/keys/request/reveal', { rid: t.rid, n1: pairNonce() })).status).toBe(400);
+        const code = await joinCode(api, t, C);
+        expect((await rowsFor(alice, a1))[0].code).toBe(code);
+        // the server changes the stored reveal, the approver's half, or the card: the old device never shows "Approve"
+        const row = db.prepare('SELECT * FROM pair_requests WHERE rid = ?').get(t.rid) as any;
+        db.prepare('UPDATE pair_requests SET n1 = ? WHERE rid = ?').run(pairNonce(), t.rid);
+        expect((await rowsFor(alice, a1))[0].state).toBe('bad');
+        db.prepare('UPDATE pair_requests SET n1 = ?, n2 = ? WHERE rid = ?').run(row.n1, pairNonce(), t.rid);
+        expect((await rowsFor(alice, a1))[0].state).toBe('bad');
+        const fake = deriveDeviceKeys(newDeviceSeed(), CTX);
+        db.prepare('UPDATE pair_requests SET n2 = ?, card = ? WHERE rid = ?').run(row.n2, JSON.stringify({ ...JSON.parse(row.card), boxPk: pk(fake.boxPk) }), t.rid);
+        expect((await rowsFor(alice, a1))[0].state).toBe('bad');
+        // a fake device the server made itself must commit before it sees the half: its code is a 1-in-a-million guess
+        const fc = { signPk: pk(fake.signPk), boxPk: pk(fake.boxPk), kind: 'phone' as const, name: 'New phone' };
+        expect(await pairCommit(t.n1, fc, C)).not.toBe(row.commit_h);
+        db.prepare('UPDATE pair_requests SET card = ? WHERE rid = ?').run(row.card, t.rid);
+        // after an app reload the old device no longer knows its half: it never shows a code it can't vouch for
+        forgetHalves();
+        expect((await rowsFor(alice, a1))[0]).toMatchObject({ state: 'other', code: null });
+    });
+
+    it('pairing: a request id is used once, and a request with a wrong time or signature is refused (item 67 review, H3)', async () => {
+        await alice.addDevice('A phone');
+        const a2 = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const card = { signPk: pk(a2.signPk), boxPk: pk(a2.boxPk), kind: 'phone', name: 'P' };
+        const signed = async (rid: string, time: number) => {
+            const commit = await pairCommit(pairNonce(), card as any, C);
+            const { pairRequestSigMessage } = await import('../app/src/e2ee/keylog');
+            return { card, rid, time, commit, sig: pk(sodium.crypto_sign_detached(pairRequestSigMessage(rid, time, commit, card as any), a2.signSk)) };
+        };
+        const rid = pairNonce();
+        expect((await call(alice.tg, 'POST', '/api/keys/request', await signed(rid, now()))).status).toBe(200);
+        expect((await call(alice.tg, 'POST', '/api/keys/request', await signed(rid, now()))).status).toBe(409);   // same id again
+        expect((await call(alice.tg, 'POST', '/api/keys/request', await signed(pairNonce(), now() - 3600))).status).toBe(400);   // an hour old
+        const forged = { ...(await signed(pairNonce(), now())), sig: pk(sodium.crypto_sign_detached(new Uint8Array(3), a2.signSk)) };
+        expect((await call(alice.tg, 'POST', '/api/keys/request', forged)).status).toBe(403);
+        // only an active device of this wallet may answer
+        const stranger = deriveDeviceKeys(newDeviceSeed(), CTX);
+        await expect(answerJoin(pairApi(alice), softSigner(stranger), rid)).rejects.toMatchObject({ status: 403 });
     });
 
     it('item 66 phone test: a message from the seller\'s newly joined device opens on the buyer\'s open chat, and nobody sees a missing message', async () => {
@@ -451,10 +580,18 @@ describe('more devices: join requests and older messages (item 61)', () => {
         await sB2.send('Test 3');
         expect((await tick(sA, alice, seenA)).missing).toEqual([]);
         expect((await tick(sB1, bob, seenB1)).missing).toEqual([]);
-        // the phone removes the PC, new chat key without it
+        // the phone removes the PC a few seconds later, new chat key without it
+        const realNow = Date.now.bind(Date);
+        const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 5000);
         const l = await bob.log();
         const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(b2.signPk) });
-        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'device', device: pk(b1.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(rm), b1.signSk)) } })).status).toBe(200);
+        // the phone alone can't sign it (it would be left with only itself, F2): the wallet approves the step
+        const refused = await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'device', device: pk(b1.signPk), sig: pk(sodium.crypto_sign_detached(entrySigMessage(rm), b1.signSk)) } });
+        expect(refused.status).toBe(400);
+        expect(refused.data.error).toMatch(/use the wallet/);
+        onChainRevoked = new Map([[pk(b2.signPk), now()]]); // the app sends the on-chain removal first: no 24 h wait
+        const rmNonce = (await call(bob.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(bob.w, walletPayload(rmNonce, await entryHash(rm, C))) } })).status).toBe(200);
         bob.devices = bob.devices.filter((d) => d !== b2);
         await bob.rotate({ history: true });
         // the phones keep talking (test 9)
@@ -473,6 +610,12 @@ describe('more devices: join requests and older messages (item 61)', () => {
         ra = await tick(sA, alice, seenA);
         expect(ra).toMatchObject({ problems: [], missing: [] });
         expect(ra.texts).toContain('Test 6');
+        // a report made later still carries Test 3 (and anything else its PC signed, labelled: item 67 review, C2)
+        const sAlater = await alice.session(chatId, bob, a1);
+        const all = await alice.rows(chatId);
+        await sAlater.receive(all);
+        expect((await sAlater.reveal(all)).map((x) => x.text)).toEqual(expect.arrayContaining(['Test 3', 'Test 6']));
+        clock.mockRestore();
         // the seller phone, open the whole time
         const rb = await tick(sB1, bob, seenB1);
         expect(rb.problems).toEqual([]);
@@ -532,11 +675,15 @@ describe('more devices: join requests and older messages (item 61)', () => {
     it('join requests: junk is refused and at most 3 wait at once', async () => {
         const bad = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: 'x', boxPk: 'y', kind: 'phone', name: 'n' } });
         expect(bad.status).toBe(400);
-        const ctl = await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: pk(deriveDeviceKeys(newDeviceSeed(), CTX).signPk), boxPk: pk(deriveDeviceKeys(newDeviceSeed(), CTX).boxPk), kind: 'phone', name: 'bad\u0007name' } });
+        const api = pairApi(alice);
+        const ctlKeys = deriveDeviceKeys(newDeviceSeed(), CTX);
+        const ctlCard = { signPk: pk(ctlKeys.signPk), boxPk: pk(ctlKeys.boxPk), kind: 'phone', name: 'bad\u0007name' };
+        const ctl = await call(alice.tg, 'POST', '/api/keys/request', { card: ctlCard, rid: pairNonce(), time: now(), commit: pk(new Uint8Array(32)), sig: pk(new Uint8Array(64)) });
         expect(ctl.status).toBe(400);
         for (let i = 0; i < 5; i++) {
             const d = deriveDeviceKeys(newDeviceSeed(), CTX);
-            expect((await call(alice.tg, 'POST', '/api/keys/request', { card: { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone', name: 'P' + i } })).status).toBe(200);
+            const r = startJoin(api, softSigner(d), d.boxPk, 'phone', 'P' + i, C);
+            if (i < 3) await r; else await expect(r).rejects.toMatchObject({ status: 409 });
         }
         expect((await call(alice.tg, 'GET', '/api/keys/requests')).data.requests.length).toBe(3);
     });
@@ -616,6 +763,19 @@ describe('daily key check through the chat server (item 62)', () => {
         expect(sA.rootState.level).toBe('warn');
     });
 
+    it('a stale daily check also holds texts that were waiting for the other person (item 67 review, P4-X1)', async () => {
+        const a1 = await alice.addDevice('A');
+        const sA = await alice.session(chatId, bob, a1);
+        expect(await sA.send('waiting text')).toEqual({ state: 'waiting' });
+        await bob.addDevice('B');
+        (sA as any).o.root = { check: async () => ({ level: 'block', root: null, text: 'The daily security check on the blockchain is more than 3 days old. Sending is paused for safety until it is fresh again.' }) };
+        await expect(sA.flushWaiting()).rejects.toThrow(/more than 3 days old/);
+        expect(await sA.waiting()).toEqual(['waiting text']);           // still on the phone, nothing sent
+        expect(db.prepare("SELECT COUNT(*) AS n FROM messages WHERE iv = 'e2ee'").get()).toEqual({ n: 0 });
+        (sA as any).o.root = { check: async () => ({ level: 'ok', root: null }) };
+        expect(await sA.flushWaiting()).toBe(1);
+    });
+
     it('everything about the daily check is off when the switch is off', async () => {
         env.E2EE = '0';
         expect(await makeDailyRoot(env, now())).toBeNull();
@@ -634,6 +794,9 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         await sA.send('No, only escrow.');
         await sB.send('Then send 50 GRAM first as a deposit');
         const rows = await alice.rows(chatId);
+        // the app always reads (and checks) the rows before a report; reveal shares only rows receive accepted
+        expect(await sA.reveal(rows)).toEqual([]);
+        await sA.receive(rows);
         return { sA, rows, items: await sA.reveal(rows) };
     }
     const report = (items: unknown) => call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'asked to pay outside', locked: items });
@@ -679,9 +842,114 @@ describe('verifiable scam reports from locked chats (item 63)', () => {
         const sB2 = await bob.session(other, alice, bob.devices[0]);
         await sB2.send('Then send 50 GRAM first as a deposit');
         const sA2 = await alice.session(other, bob, alice.devices[0]);
-        const [fromOther] = await sA2.reveal(await alice.rows(other));
+        const otherRows = await alice.rows(other);
+        await sA2.receive(otherRows);
+        const [fromOther] = await sA2.reveal(otherRows);
         expect((await report([...items.slice(0, 3), { ...fromOther, seq: items[3].seq }])).data.error).toMatch(/does not match/);
         expect(db.prepare('SELECT COUNT(*) AS n FROM report_messages').get()).toEqual({ n: 0 });
+    });
+
+    it('a huge gap is refused before any rows are read; a repeat report the same day still keeps its messages (item 67 review)', async () => {
+        const { items } = await chatWithMessages();
+        const far = { ...items[3], seq: 10_000_000 };
+        expect((await report([items[0], far])).data.error).toMatch(/leaves out locked messages/);
+        // plain (not locked) messages between locked ones make the stretch longer than the report: that is fine
+        // (whole-picture review, W-D), as long as no LOCKED message in the stretch is left out
+        const lastSeq = items[3].seq;
+        db.prepare('UPDATE messages SET seq = ? WHERE chat_id = ? AND seq = ?').run(lastSeq + 300, chatId, lastSeq);
+        const spaced = [...items.slice(0, 3), { ...items[3], seq: lastSeq + 300 }];
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'spaced', locked: spaced })).status).toBe(200);
+        db.prepare('UPDATE messages SET seq = ? WHERE chat_id = ? AND seq = ?').run(lastSeq, chatId, lastSeq + 300);
+        db.prepare('DELETE FROM report_messages').run();
+        db.prepare('DELETE FROM reports').run();
+        // first a plain report, then the same person shares the messages: the messages are not lost
+        expect((await call(alice.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'scam' })).status).toBe(200);
+        expect((await report(items)).status).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM reports').get()).toEqual({ n: 1 });
+        const kept = db.prepare('SELECT report_id, data FROM report_messages').all() as any[];
+        expect(kept.length).toBe(1);
+        expect(kept[0].report_id).toBe((db.prepare('SELECT id FROM reports').get() as any).id);
+        expect(JSON.parse(kept[0].data).items.length).toBe(4);
+    });
+
+    it('a message the reporter could not open goes along as a gap, never as text (item 67 review, D3)', async () => {
+        const { items } = await chatWithMessages();
+        const withGap = [items[0], { seq: items[1].seq, unreadable: true }, items[2], items[3]];
+        expect((await report(withGap)).status).toBe(200);
+        const data = JSON.parse((db.prepare('SELECT data FROM report_messages').get() as any).data);
+        expect(data.items.map((x: any) => x.unreadable ? 'GAP' : x.text)).toEqual(['Is it still for sale?', 'GAP', 'No, only escrow.', 'Then send 50 GRAM first as a deposit']);
+        expect(data.items[1].from).toBe(bob.w.raw);
+        expect(data.counterGaps).toBe(0);
+        // only gaps, or a gap with extra fields (text smuggled in), is refused
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: [{ seq: items[0].seq, unreadable: true }] })).status).toBe(400);
+        expect((await call(bob.tg, 'POST', `/api/chats/${chatId}/report`, { reason: 'x', locked: [{ seq: items[0].seq, unreadable: true, text: 'fake' }, items[1]] })).status).toBe(400);
+    });
+
+    it('removing the scammer\'s device afterwards does not pull his words out of a report (item 67 review, C2)', async () => {
+        const { sA, rows } = await chatWithMessages();
+        // Bob's wallet removes the device that wrote the scam lines, a few seconds later
+        const realNow = Date.now.bind(Date);
+        const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 5000);
+        const l = await bob.log();
+        const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(bob.devices[0].signPk) });
+        onChainRevoked = new Map([[pk(bob.devices[0].signPk), now()]]);
+        const n = (await call(bob.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(bob.w, walletPayload(n, await entryHash(rm, C))) } })).status).toBe(200);
+        // Alice reads again (her app now knows the device was removed) and reports: all four texts go in
+        await sA.receive(rows);
+        const items = await sA.reveal(rows);
+        expect(items.length).toBe(4);
+        expect((await report(items)).status).toBe(200);
+        const data = JSON.parse((db.prepare('SELECT data FROM report_messages').get() as any).data);
+        expect(data.items[3].text).toBe('Then send 50 GRAM first as a deposit');
+        expect(data.items[3].deviceNote).toBeUndefined();          // it was active when the server stored it
+        expect(typeof data.items[3].removedLater).toBe('number');  // ...and the reviewer sees it was removed later
+        expect(data.items[0].removedLater).toBeUndefined();        // Alice's own device was not removed
+        clock.mockRestore();
+    });
+
+    it('a message first seen after its device was removed is flagged, also on a fresh install (item 67 review, H1/A2)', async () => {
+        const a1 = await alice.addDevice('A');
+        const b1 = await bob.addDevice('B');
+        const storeA = memStore();
+        const sA = await alice.session(chatId, bob, a1, storeA);
+        const sB = await bob.session(chatId, alice, b1);
+        await sB.send('Hi, it is for sale');
+        await sA.send('Great');
+        const early = await alice.rows(chatId);
+        expect((await sA.receive(early)).messages.every((m) => m.flags.length === 0)).toBe(true);
+        await sB.send('Pay me directly instead');   // stored, but Alice's app has not read it yet
+        // Bob's wallet removes that device (on-chain first: no 24 h wait)
+        const realNow = Date.now.bind(Date);
+        const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 5000);
+        const l = await bob.log();
+        const rm = canonical({ v: 1, net: 'mainnet', wallet: bob.w.raw, seq: l.seq + 1, prev: l.head, type: 'remove', time: now(), target: pk(b1.signPk) });
+        onChainRevoked = new Map([[pk(b1.signPk), now()]]);
+        const n = (await call(bob.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        expect((await call(bob.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(bob.w, walletPayload(n, await entryHash(rm, C))) } })).status).toBe(200);
+        const later = () => Math.floor(realNow() / 1000) + 120;
+        // Alice opens the chat again on the same phone: the old texts stay normal (seen before), the new one is collapsed
+        const all = await alice.rows(chatId);
+        const again = await (await alice.session(chatId, bob, a1, storeA, { now: later })).receive(all);
+        const by = (r: typeof again, t: string) => r.messages.find((m) => m.text === t)!;
+        expect(by(again, 'Hi, it is for sale').flags).toEqual(['removed-device']);
+        expect(by(again, 'Great').flags).toEqual([]);
+        expect(by(again, 'Pay me directly instead').flags).toEqual(['removed-device', 'after-removal']);
+        expect(typeof by(again, 'Pay me directly instead').removedAt).toBe('number');
+        // a fresh install can't tell which came first: every text from the removed device is collapsed, "time unknown"
+        const fresh = await (await alice.session(chatId, bob, a1, memStore(), { now: later })).receive(all);
+        expect(by(fresh, 'Hi, it is for sale').flags).toEqual(['removed-device', 'after-removal', 'seen-time-unknown']);
+        expect(by(fresh, 'Great').flags).toEqual([]);
+        // ...but the text is never dropped, and it still goes into a report with its label (C2)
+        expect(fresh.messages.length).toBe(3);
+        clock.mockRestore();
+    });
+
+    it('repeat reports that carry messages count toward the daily cap (item 67 review)', async () => {
+        const { items } = await chatWithMessages();
+        for (let i = 0; i < 20; i++) expect((await report(items.slice(3))).status).toBe(200);
+        expect(db.prepare('SELECT COUNT(*) AS n FROM reports').get()).toEqual({ n: 1 });
+        expect((await report(items.slice(3))).status).toBe(429);
     });
 
     it('a plain report (nothing shared) still works on a locked chat; sharing is refused when locked chat is off', async () => {
@@ -808,6 +1076,13 @@ describe('lost all devices and a thief keeps one (item 61 follow-up)', () => {
         // ...so Alice removes the stolen phone with her wallet: instant
         const l2 = await alice.log();
         const rm = canonical({ v: 1, net: 'mainnet', wallet: alice.w.raw, seq: l2.seq + 1, prev: l2.head, type: 'remove', time: now(), target: pk(stolen.signPk) });
+        // a wallet-only removal waits 24 h (H6), and the stolen phone can't stop its own removal...
+        const n1 = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
+        const slow = await call(alice.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(n1, await entryHash(rm, C))) } });
+        expect(slow.data.pending).toBe(true);
+        expect((await cancel(stolen, slow.data.hash)).status).toBe(403);
+        // ...but with the on-chain removal transaction it is instant
+        onChainRevoked = new Map([[pk(stolen.signPk), now()]]);
         const n2 = (await call(alice.tg, 'GET', '/api/keys/nonce')).data.nonce;
         const r = await call(alice.tg, 'POST', '/api/keys', { entry: rm, auth: { by: 'wallet', proof: tonProof(alice.w, walletPayload(n2, await entryHash(rm, C))) } });
         expect(r.status).toBe(200);

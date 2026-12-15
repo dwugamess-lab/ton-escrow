@@ -272,13 +272,21 @@ CREATE TABLE IF NOT EXISTS locked_waiting (
   at      INTEGER NOT NULL,
   PRIMARY KEY (chat_id, wallet)
 ) WITHOUT ROWID;
--- Item 61: a new device asks to join (public keys only); one of the person's existing devices approves
--- it after both screens show the same 6-digit code. Kept 15 minutes.
-CREATE TABLE IF NOT EXISTS key_requests (
-  wallet TEXT NOT NULL,
-  device TEXT NOT NULL,   -- the new device's signing public key
-  card   TEXT NOT NULL,   -- JSON: signPk, boxPk, kind, name
-  at     INTEGER NOT NULL,
+-- Item 61 + item 67 review (H3): a new device asks to join (public keys + a commitment to a secret n1);
+-- one of the person's existing devices answers with its own random n2; then the new device reveals n1 and
+-- both screens show the same 6-digit code made from both halves. Kept 10 minutes. (Replaces key_requests.)
+CREATE TABLE IF NOT EXISTS pair_requests (
+  wallet   TEXT NOT NULL,
+  device   TEXT NOT NULL,   -- the new device's signing public key
+  rid      TEXT NOT NULL UNIQUE,  -- single-use request id
+  card     TEXT NOT NULL,   -- JSON: signPk, boxPk, kind, name
+  commit_h TEXT NOT NULL,   -- sha256 commitment to n1 and the card
+  sig      TEXT NOT NULL,   -- the new device's signature over rid, time, commitment, card
+  time     INTEGER NOT NULL,
+  at       INTEGER NOT NULL,
+  n2       TEXT,            -- the answering device's random half
+  approver TEXT,            -- which device answered
+  n1       TEXT,            -- revealed by the new device after n2
   PRIMARY KEY (wallet, device)
 ) WITHOUT ROWID;
 
@@ -311,4 +319,13 @@ CREATE TABLE IF NOT EXISTS legacy_sections (
   blob       TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   PRIMARY KEY (chat_id, wallet)
+);
+
+-- Item 67 review (C3/E3): the newest backup generation per Telegram account. Telegram's cloud storage has no
+-- compare-and-set, so a device claims generation g+1 here before it writes a new backup; a stale or competing
+-- device is refused and told a newer code is current. Holds a number only, never a key or a code.
+CREATE TABLE IF NOT EXISTS backup_gens (
+  tg_id      INTEGER PRIMARY KEY,
+  gen        INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
 );

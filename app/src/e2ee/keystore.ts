@@ -446,17 +446,34 @@ export async function loadDevice(env: KeystoreEnv, opts: { create: boolean }): P
     return opts.create ? { state: 'unsupported', reason: 'no-storage' } : { state: 'none' };
 }
 
+/**
+ * Forget this device's keys and marker (after it removed itself, or before new keys are made).
+ * strict (a device that removed itself): if any secret can't be deleted, throw and KEEP the marker, so the app
+ * never reports a clean set-up while old keys are still here (round 4, ChatGPT). Not strict (before new keys):
+ * new keys are written over the same places anyway.
+ */
+export async function forgetThisDevice(env: KeystoreEnv, strict = false): Promise<void> {
+    // Secrets first, marker last (item 67 review, Meta part 5): if the app stops half way, the marker still
+    // says keys existed, so the next start reports a wipe instead of quietly bringing back old keys.
+    let failed = false;
+    if (isPhone(env.tg) && hasSecureStorage(env.tg)) {
+        try { if ((await call<boolean>((cb) => env.tg!.SecureStorage!.removeItem(seedKeyName(env), cb))).value === false) failed = true; } catch { failed = true; }
+    }
+    if (env.db) {
+        for (const k of [DB_SIGN, DB_BOX, DB_VAULT]) { try { await env.db.del(`${k}_${env.ctx.network}`); } catch { failed = true; } }
+    }
+    if (failed && strict) throw new Error("This device's chat keys couldn't be deleted.");
+    await env.marker.del(markerKey(env));
+}
+
 /** After a wipe (or to replace this device): forget the old marker and secrets, make new keys. */
 export async function startNewDevice(env: KeystoreEnv): Promise<LoadResult> {
     await e2eeReady();
-    await env.marker.del(markerKey(env));
-    if (isPhone(env.tg) && hasSecureStorage(env.tg)) {
-        try { await call<boolean>((cb) => env.tg!.SecureStorage!.removeItem(seedKeyName(env), cb)); } catch { /* ignore */ }
+    const phone = isPhone(env.tg) && hasSecureStorage(env.tg);
+    await forgetThisDevice(env);
+    if (phone) {
         const r = await createPhone(env);
         if (r.state === 'ready') return r;
-    }
-    if (env.db) {
-        for (const k of [DB_SIGN, DB_BOX, DB_VAULT]) { try { await env.db.del(`${k}_${env.ctx.network}`); } catch { /* ignore */ } }
     }
     return createDesktop(env);
 }

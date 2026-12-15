@@ -5,8 +5,8 @@
 //
 // One audited-style library only: libsodium (libsodium-wrappers-sumo, exact version pinned).
 // - Device keys: Ed25519 (signing) + X25519 (sealing), both derived from one 32-byte device seed
-//   with keyed BLAKE2b and a full label "twinseal-e2ee|v1|<network>|<origin>|<purpose>", so a key
-//   made for one network, website or job can never be reused for another.
+//   with keyed BLAKE2b and a full label "twinseal-e2ee|v1|<network>|keys-v2|<purpose>", so a key
+//   made for one network or job can never be reused for another (the seed itself is kept per website).
 // - Account key: a random X25519 key pair per wallet (rotated by later items).
 // - Envelope v1 (binary, versioned so a future MLS version can sit beside it):
 //     header  = magic "TSE1", network, chat id, message id, from wallet, to wallet,
@@ -59,13 +59,18 @@ function so(): Sodium {
 
 // ---------- hashing and key derivation ----------
 
+/** Bump only with a migration plan: every device key changes with it. */
+export const KEY_LABEL_VERSION = 'keys-v2';
+
 /** The full label every derived key is bound to. */
 export function keyLabel(ctx: KeyContext, purpose: KeyPurpose): string {
     if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(ctx.origin) && !/^http:\/\/localhost(:\d+)?$/.test(ctx.origin)) {
         throw new Error('bad origin');
     }
     if (!(ctx.network in NETWORK_BYTE)) throw new Error('bad network');
-    return `twinseal-e2ee|v${ENVELOPE_VERSION}|${ctx.network}|${ctx.origin}|${purpose}`;
+    // A fixed, versioned label, not the page's web address: moving the app to another domain must not silently
+    // change every device key (item 67 review, M9). The few tester devices set up again once.
+    return `twinseal-e2ee|v${ENVELOPE_VERSION}|${ctx.network}|${KEY_LABEL_VERSION}|${purpose}`;
 }
 
 /** 32 bytes for one purpose, from a 32-byte secret, with keyed BLAKE2b. */

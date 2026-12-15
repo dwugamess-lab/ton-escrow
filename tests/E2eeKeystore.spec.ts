@@ -1,7 +1,7 @@
 import { KeyContext, e2eeReady, newAccountKey, verifyLabelled, signWith } from '../app/src/e2ee/core';
 import {
     KeyDb, KeystoreEnv, MarkerStore, TgLike, TgStorageLike, desktopSelfTest, loadDevice, restorePhoneKey,
-    startNewDevice, tgMarkerStore, unsupportedText,
+    forgetThisDevice, startNewDevice, tgMarkerStore, unsupportedText,
 } from '../app/src/e2ee/keystore';
 
 // Item 57 (12 Dec 2026): device keys kept on the device. Telegram's SecureStorage / DeviceStorage and
@@ -222,5 +222,48 @@ describe('E2EE device keys: desktop (item 57)', () => {
         const marker: MarkerStore = { get: async (k) => store.get(k) ?? null, set: async (k, v) => { store.set(k, v); }, del: async (k) => { store.delete(k); } };
         const env: KeystoreEnv = { ctx: CTX, tg: null, subtle, db: mapDb(), marker };
         expect((await loadDevice(env, { create: true })).state).toBe('ready');
+    });
+});
+
+describe('E2EE device keys: a device that removed itself (whole-picture review, round 3)', () => {
+    it('phone: keys and marker are gone, so the next start is a clean set-up (not "lost its key")', async () => {
+        const { env, ss } = phoneEnv();
+        const a = await loadDevice(env, { create: true });
+        expect(a.state).toBe('ready');
+        await forgetThisDevice(env);
+        expect(ss.m.size).toBe(0);
+        expect(await loadDevice(env, { create: false })).toEqual({ state: 'none' });
+        const n = await loadDevice(env, { create: true });
+        expect(n.state).toBe('ready');
+        if (n.state === 'ready' && a.state === 'ready') expect(sodium.to_hex(n.device.signer.signPk)).not.toBe(sodium.to_hex(a.device.signer.signPk));
+    });
+
+    it('strict (round 4, ChatGPT): a key that can\'t be deleted throws and KEEPS the marker, never a fake clean set-up', async () => {
+        const { env, ss, ds } = phoneEnv();
+        expect((await loadDevice(env, { create: true })).state).toBe('ready');
+        ss.removeItem = (_k: string, cb?: any) => { setTimeout(() => cb?.('UNKNOWN_ERROR'), 0); };
+        const markers = ds.m.size;
+        await expect(forgetThisDevice(env, true)).rejects.toThrow("couldn't be deleted");
+        expect(ds.m.size).toBe(markers);
+        expect((await loadDevice(env, { create: false })).state).toBe('ready'); // still the old (removed) device, not "none"
+        // SecureStorage answering "false" (not removed) counts as a failure too
+        ss.removeItem = (_k: string, cb?: any) => { setTimeout(() => cb?.(null, false), 0); };
+        await expect(forgetThisDevice(env, true)).rejects.toThrow("couldn't be deleted");
+        // desktop: a failed IndexedDB delete
+        const { env: denv, db, ds: dds } = desktopEnv();
+        expect((await loadDevice(denv, { create: true })).state).toBe('ready');
+        db.del = async () => { throw new Error('blocked'); };
+        await expect(forgetThisDevice(denv, true)).rejects.toThrow("couldn't be deleted");
+        expect(dds.m.size).toBeGreaterThan(0);
+        // not strict (before new keys are written over them): carries on as before
+        await expect(forgetThisDevice(denv)).resolves.toBeUndefined();
+    });
+
+    it('desktop: stored keys are deleted too', async () => {
+        const { env } = desktopEnv();
+        const a = await loadDevice(env, { create: true });
+        expect(a.state).toBe('ready');
+        await forgetThisDevice(env);
+        expect(await loadDevice(env, { create: false })).toEqual({ state: 'none' });
     });
 });

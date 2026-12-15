@@ -9,6 +9,7 @@
 
 import { Address, Cell, beginCell } from '@ton/core';
 import type { FetchLike, Providers } from './peer';
+import { KEY32_RE } from './keylog';
 
 export const REVOKE_PREFIX = 'twinseal-revoke v1 ';
 export const REVOKE_GRAM = '0.01';
@@ -20,7 +21,7 @@ export class RevocationError extends Error {}
 export type Tx = { lt: string; utime: number; to: string | null; comment: string | null; ok: boolean };
 
 export function revokeComment(deviceSignPk: string): string {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(deviceSignPk)) throw new RevocationError('bad device key');
+    if (!KEY32_RE.test(deviceSignPk)) throw new RevocationError('bad device key');
     return REVOKE_PREFIX + deviceSignPk;
 }
 
@@ -108,7 +109,7 @@ export function revocationsIn(txs: Tx[], revokeAddress: string): Map<string, num
     for (const t of txs) {
         if (!t.ok || t.to !== target || !t.comment || !t.comment.startsWith(REVOKE_PREFIX)) continue;
         const key = t.comment.slice(REVOKE_PREFIX.length).trim();
-        if (!/^[A-Za-z0-9_-]{43}$/.test(key)) continue;
+        if (!KEY32_RE.test(key)) continue;
         if (!m.has(key) || m.get(key)! > t.utime) m.set(key, t.utime);
     }
     return m;
@@ -118,7 +119,26 @@ export function revocationsIn(txs: Tx[], revokeAddress: string): Map<string, num
  * Devices this wallet removed on-chain since `since` (seconds). Both providers must give the same
  * answer; anything else throws RevocationError (shown as "can't check, chat stopped for safety").
  */
-export async function scanRevocations(fetchFn: FetchLike, p: Providers, wallet: string, revokeAddress: string, since: number): Promise<Map<string, number>> {
+export const DISAGREE_RETRIES = 3;
+export const DISAGREE_WAIT_MS = 2000;
+
+/**
+ * As scanOnce, but a disagreement between the two sources is checked again a few times with growing waits
+ * (one source may simply be a few seconds behind) before the hard stop (item 67 review, N6).
+ */
+export async function scanRevocations(fetchFn: FetchLike, p: Providers, wallet: string, revokeAddress: string, since: number,
+    sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<Map<string, number>> {
+    for (let i = 0; ; i++) {
+        try {
+            return await scanOnce(fetchFn, p, wallet, revokeAddress, since);
+        } catch (e) {
+            if (!(e instanceof RevocationError && /disagree/.test(e.message)) || i >= DISAGREE_RETRIES) throw e;
+            await sleep(DISAGREE_WAIT_MS * 2 ** i);
+        }
+    }
+}
+
+async function scanOnce(fetchFn: FetchLike, p: Providers, wallet: string, revokeAddress: string, since: number): Promise<Map<string, number>> {
     let a: Tx[], b: Tx[];
     try {
         [a, b] = await Promise.all([toncenterTxs(fetchFn, p.toncenter, wallet, since), tonapiTxs(fetchFn, p.tonapi, wallet, since)]);
@@ -130,4 +150,30 @@ export async function scanRevocations(fetchFn: FetchLike, p: Providers, wallet: 
     const same = ra.size === rb.size && [...ra].every(([k, t]) => rb.get(k) === t);
     if (!same) throw new RevocationError('Two blockchain sources disagree about removed devices. Chat stopped for safety.');
     return ra;
+}
+
+type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void };
+export const PAID_KEEP_S = 7 * 86400;
+/**
+ * Removals already paid on-chain from this phone (target device key -> time), kept 7 days (item 67 review M18, part 22 review):
+ * a retry after a failed log step must not ask for the 0.01 GRAM again. Storage trouble only means asking again.
+ */
+export function paidMemory(store: () => KV | null, key: string, clock = () => Math.floor(Date.now() / 1000)) {
+    const read = (): Record<string, number> => {
+        try { const v = JSON.parse(store()?.getItem(key) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+    };
+    return {
+        has(target: string): boolean {
+            const t = read()[target], now = clock();
+            return typeof t === 'number' && now >= t && now - t < PAID_KEEP_S;
+        },
+        mark(target: string, on: boolean): void {
+            try {
+                const all = read(), now = clock();
+                for (const k of Object.keys(all)) if (typeof all[k] !== 'number' || now - all[k] >= PAID_KEEP_S) delete all[k];
+                if (on) all[target] = now; else delete all[target];
+                store()?.setItem(key, JSON.stringify(all));
+            } catch { /* storage unavailable */ }
+        },
+    };
 }

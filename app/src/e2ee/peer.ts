@@ -14,10 +14,11 @@
 //  - Changes in the other person's devices or account key produce "security key changed" notices,
 //    and both people can compare an optional safety number.
 
+import { publicDeviceName } from './devname';
 import { Address, Cell, contractAddress, loadStateInit } from '@ton/core';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import {
-    CryptoFns, KeyLogError, LogState, StoredEntry, TonProofLike, activeDevices, replayLog, splitWalletPayload,
+    CryptoFns, KeyLogError, LogState, StoredEntry, TonProofLike, WALLET_ADD_WAIT, activeDevices, replayLog, splitWalletPayload,
 } from './keylog';
 
 export class PeerCheckError extends Error {
@@ -152,6 +153,20 @@ export type PeerEnv = {
 /** How long one on-chain removal scan is reused (ms). A removal takes about this long to settle on-chain anyway. */
 export const REVOCATION_CACHE_MS = 60_000;
 
+/** The server keeps a waiting wallet-only device this long after it became ready (chat-server cleanup). */
+export const PENDING_KEPT = 7 * 24 * 3600;
+
+/** Is a wallet proof's time right for when the server stored this entry? */
+export function walletProofTimeOk(se: { entry: string; at: number }, timestamp: number): boolean {
+    const age = se.at - timestamp;
+    if (age < -3600) return false; // from the future
+    // Every wallet-only step that can wait 24 h (a new device, bringing back an expired one, and a removal: item 67
+    // review, H6) goes into the log only when someone taps Finish, so its proof can be older by that much.
+    let waits = false;
+    try { waits = ['add', 'renew', 'remove'].includes(JSON.parse(se.entry)?.type); } catch { return false; }
+    return age <= (waits ? WALLET_ADD_WAIT + PENDING_KEPT + 3600 : 3600);
+}
+
 /** Checks one wallet approval of one entry. */
 export async function checkWalletApproval(env: PeerEnv, wallet: string, se: StoredEntry): Promise<boolean> {
     if (se.auth.by !== 'wallet') return false;
@@ -162,7 +177,10 @@ export async function checkWalletApproval(env: PeerEnv, wallet: string, se: Stor
     try { parts = splitWalletPayload(p.payload); } catch { return false; }
     if (parts.hash !== se.hash) return false;
     // The proof must be from around when the server got the entry (the server can't move a proof to a later step: its payload names the step).
-    if (Math.abs(p.timestamp - se.at) > 3600) return false;
+    // A wallet-only new device goes into the log only after its 24 h wait, when the person taps Finish (the
+    // server keeps the waiting row up to 7 more days), so its proof is older by that much (item 67 review, F3:
+    // before, everyone refused that person's whole key log after the wait).
+    if (!walletProofTimeOk(se, p.timestamp)) return false;
     let key = stateInit ? keyFromStateInit(wallet, stateInit) : null;
     if (!key) {
         key = env.keyCache?.get(wallet) ?? null;
@@ -189,7 +207,7 @@ export type Pin = {
     seq: number;
     head: string;
     /** hash and approver of every step seen, to tell a rollback from a fork and who approved what */
-    steps: { hash: string; by: 'device' | 'wallet' }[];
+    steps: { hash: string; by: 'device' | 'wallet'; at?: number }[];
     devices: string[];       // active device keys last time
     accountGen: number;
     accountPk: string | null;
@@ -206,7 +224,7 @@ export type CheckResult = { state: LogState; pin: Pin; notices: Notice[] };
 function pinOf(state: LogState, entries: StoredEntry[], at: number): Pin {
     return {
         v: 1, wallet: state.wallet, seq: state.seq, head: state.head,
-        steps: entries.map((e) => ({ hash: e.hash, by: e.auth.by })),
+        steps: entries.map((e) => ({ hash: e.hash, by: e.auth.by, at: e.at })),
         devices: activeDevices(state, at).map((d) => d.card.signPk).sort(),
         accountGen: state.account?.gen ?? 0,
         accountPk: state.account?.pk ?? null,
@@ -230,7 +248,18 @@ export async function checkPeerLog(
             if (entries[i].hash === pinned.steps[i]?.hash) continue;
             // A split. The wallet may overrule a step that only a device approved; nothing else may.
             const mine = pinned.steps[i]?.by;
-            if (entries[i].auth.by === 'wallet' && mine === 'device') { override = i + 1; break; }
+            // The overruling step must be NEWER than the step it replaces (by the time inside the wallet-signed
+            // entry), so a server can't bring back an old wallet step it kept, e.g. a cancelled wallet add
+            // (item 67 review, M14). It builds on the same earlier head as the replaced step (the hash chain).
+            if (entries[i].auth.by === 'wallet' && mine === 'device') {
+                const was = pinned.steps[i]?.at;
+                let t = NaN;
+                try { t = Number(JSON.parse(entries[i].entry).time); } catch { /* checked below */ }
+                if (was !== undefined && !(Number.isSafeInteger(t) && t > was)) {
+                    throw new PeerCheckError("This person's security keys were changed with an old wallet approval. Chat stopped for safety.", 'fork');
+                }
+                override = i + 1; break;
+            }
             throw new PeerCheckError("This person's security keys don't match what you saw before. Chat stopped for safety.", 'fork');
         }
         if (override === null && entries.length < pinned.seq) {
@@ -254,7 +283,8 @@ export async function checkPeerLog(
         const after = new Set(pin.devices);
         for (const d of pin.devices) if (!before.has(d)) {
             const card = state.devices.get(d)!.card;
-            notices.push({ kind: 'device-added', device: d, name: card.name, deviceKind: card.kind });
+            // Never the real device name (item 67 review, M20): "Phone" or "Computer".
+            notices.push({ kind: 'device-added', device: d, name: publicDeviceName(card), deviceKind: card.kind });
         }
         for (const d of pinned.devices) if (!after.has(d) && state.devices.get(d)?.removed) notices.push({ kind: 'device-removed', device: d });
         if (pin.accountGen !== pinned.accountGen || pin.accountPk !== pinned.accountPk) notices.push({ kind: 'account-key-changed', gen: pin.accountGen });
@@ -264,7 +294,7 @@ export async function checkPeerLog(
 
 export function noticeText(n: Notice, who = 'This person'): string {
     switch (n.kind) {
-        case 'device-added': return `${who} added a new ${n.deviceKind === 'desktop' ? 'computer' : 'phone'} ("${n.name}"). Their security key changed.`;
+        case 'device-added': return `${who} added a new ${n.deviceKind === 'desktop' ? 'computer' : 'phone'}. Their security key changed.`;
         case 'device-removed': return `${who} removed a device. Their security key changed.`;
         case 'account-key-changed': return `${who}'s chat key was renewed.`;
         case 'wallet-override': return `${who} reset their devices with their wallet. Their security key changed.`;

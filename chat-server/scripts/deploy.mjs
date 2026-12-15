@@ -6,6 +6,7 @@
 //    If MSG_KEY already exists it is left alone (replacing it would make old messages unreadable).
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const wrangler = (args, input) => {
     const r = spawnSync('npx', ['wrangler', ...args], { input, encoding: 'utf8', stdio: [input === undefined ? 'inherit' : 'pipe', 'pipe', 'inherit'] });
@@ -15,6 +16,10 @@ const wrangler = (args, input) => {
 
 console.log('1/3 database tables');
 process.stdout.write(wrangler(['d1', 'execute', 'twinseal-chat', '--remote', '--file=schema.sql', '--yes']));
+// The locked-chat key tables may live in their own database (binding KEYS_DB, switch-on day): give it the
+// same tables too, or pairing, backup generations and the key log would fail there (item 67 whole-picture pass).
+const keysDb = /binding\s*=\s*"KEYS_DB"\s*\n\s*database_name\s*=\s*"([^"]+)"/.exec(readFileSync('wrangler.toml', 'utf8'));
+if (keysDb) process.stdout.write(wrangler(['d1', 'execute', keysDb[1], '--remote', '--file=schema.sql', '--yes']));
 
 console.log('2/3 upload the Worker');
 process.stdout.write(wrangler(['deploy']));

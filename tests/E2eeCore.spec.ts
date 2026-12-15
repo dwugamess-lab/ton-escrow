@@ -45,8 +45,10 @@ describe('E2EE key derivation (item 56)', () => {
         expect(sodium.to_hex(a.signPk)).toBe(sodium.to_hex(b.signPk));
         expect(sodium.to_hex(a.boxPk)).toBe(sodium.to_hex(b.boxPk));
         const testnet = deriveDeviceKeys(seed, { ...CTX, network: 'testnet' });
-        const otherSite = deriveDeviceKeys(seed, { ...CTX, origin: 'https://evil.example' });
-        for (const x of [testnet, otherSite]) {
+        // the web address is NOT part of the label any more (item 67 review, M9): a domain move keeps the keys
+        const otherSite = deriveDeviceKeys(seed, { ...CTX, origin: 'https://twinseal.example' });
+        expect(sodium.to_hex(otherSite.signPk)).toBe(sodium.to_hex(a.signPk));
+        for (const x of [testnet]) {
             expect(sodium.to_hex(x.signPk)).not.toBe(sodium.to_hex(a.signPk));
             expect(sodium.to_hex(x.boxPk)).not.toBe(sodium.to_hex(a.boxPk));
         }
@@ -54,12 +56,12 @@ describe('E2EE key derivation (item 56)', () => {
         expect(sodium.to_hex(deriveKey(seed, CTX, 'device-sign'))).not.toBe(sodium.to_hex(deriveKey(seed, CTX, 'device-box')));
     });
 
-    it('label holds version, network, origin and purpose; rejects odd origins and seeds', async () => {
-        expect(keyLabel(CTX, 'device-sign')).toBe('twinseal-e2ee|v1|mainnet|https://twinseal.pages.dev|device-sign');
+    it('label holds version, network, a fixed key-label version and purpose; rejects odd origins and seeds', async () => {
+        expect(keyLabel(CTX, 'device-sign')).toBe('twinseal-e2ee|v1|mainnet|keys-v2|device-sign');
         expect(() => keyLabel({ ...CTX, origin: 'https://a.b/path' }, 'test')).toThrow();
         expect(() => keyLabel({ ...CTX, origin: 'http://twinseal.pages.dev' }, 'test')).toThrow();
         expect(() => keyLabel({ ...CTX, origin: 'https://a|b' }, 'test')).toThrow();
-        expect(keyLabel({ ...CTX, origin: 'http://localhost:5173' }, 'test')).toContain('localhost');
+        expect(keyLabel({ ...CTX, origin: 'http://localhost:5173' }, 'test')).toBe('twinseal-e2ee|v1|mainnet|keys-v2|test');
         expect(() => deriveKey(new Uint8Array(31), CTX, 'test')).toThrow();
     });
 

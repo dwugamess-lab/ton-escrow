@@ -17,7 +17,7 @@
 
 import { AccountKey, Network, OpenedMessage, e2eeReady, fromB64, openMessage, parseEnvelope, sealMessage, toB64 } from './core';
 import { ackSignedBytes } from './envelope';
-import { CryptoFns, LogState, StoredEntry, b64url, canonical, fromB64url, parseEntry } from './keylog';
+import { CryptoFns, KEY32_RE, LogState, StoredEntry, b64url, canonical, fromB64url, parseEntry } from './keylog';
 import { messageFlags } from './flags';
 import { CheckResult, Notice, PeerCheckError, PeerEnv, Pin, REVOCATION_CACHE_MS, checkPeerLog } from './peer';
 import type { DeviceHandle } from './keystore';
@@ -52,8 +52,14 @@ export type LockedMessage = {
     device: string;
     hasLink: boolean;
     hasAddress: boolean;
-    flags: ('replayed' | 'out-of-order' | 'removed-device')[];
+    flags: ('replayed' | 'out-of-order' | 'removed-device' | 'after-removal' | 'seen-time-unknown')[];
+    /** When its device was removed (seconds), for the 'after-removal' label. */
+    removedAt?: number;
 };
+
+/** How many first-seen times one chat keeps (oldest dropped first). */
+export const SEEN_CAP = 5000;
+type SeenBook = { created: number; m: Record<string, number> };
 
 export type ReceiveResult = {
     messages: LockedMessage[];
@@ -82,6 +88,7 @@ export type SessionOpts = {
 
 export class LockedChat {
     private known = new Set<string>();     // message hashes received or sent (b64url)
+    private reportable = new Set<string>(); // hashes receive() accepted: opened, signed, from a device in the sender's log
     private heads = new Set<string>();     // newest messages nobody has referred to yet
     private referenced = new Set<string>();
     private ids = new Set<string>();       // message ids seen (replay check)
@@ -97,6 +104,35 @@ export class LockedChat {
     private pinKey() { return `pin:${this.o.net}:${this.o.peer}`; }
     private counterKey() { return `ctr:${this.o.chatId}:${b64url(this.o.device.signer.signPk)}`; }
     private outboxKey() { return `outbox:${this.o.chatId}`; }
+    private sendingKey() { return `outbox-sending:${this.o.chatId}`; }
+    private seenKey() { return `seen:${this.o.chatId}`; }
+    private seen: SeenBook | null = null;
+    private seenDirty = false;
+    /** This app's own record of when it first saw each message (item 67 review, H1/A2). Never from the server. */
+    private async seenBook(): Promise<SeenBook> {
+        if (this.seen) return this.seen;
+        let book: SeenBook | null = null;
+        try {
+            const raw = await this.o.store.get(this.seenKey());
+            const v = raw ? JSON.parse(raw) : null;
+            if (v && typeof v.created === 'number' && v.m && typeof v.m === 'object') book = v;
+        } catch { /* broken record: start again, everything counts as "time unknown" */ }
+        if (!book) { book = { created: this.now(), m: {} }; this.seenDirty = true; }
+        this.seen = book;
+        return book;
+    }
+    private async saveSeen() {
+        if (!this.seen || !this.seenDirty) return;
+        const keys = Object.keys(this.seen.m);
+        if (keys.length > SEEN_CAP) {
+            keys.sort((a, b) => this.seen!.m[a] - this.seen!.m[b]);
+            for (const k of keys.slice(0, keys.length - SEEN_CAP)) delete this.seen.m[k];
+        }
+        await this.o.store.set(this.seenKey(), JSON.stringify(this.seen));
+        this.seenDirty = false;
+    }
+    /** Waiting texts that may already have gone out (the app closed while sending one): shown, never resent silently (N4). */
+    uncertain: string[] = [];
 
     /** Fetch and check the other person's keys. Throws PeerCheckError (shown to the person) on any problem. */
     async checkPeer(): Promise<CheckResult | null> {
@@ -143,6 +179,20 @@ export class LockedChat {
         return r;
     }
 
+    private queue: Promise<unknown> = Promise.resolve();
+    /**
+     * One send or flush at a time for this chat on this device (item 67 H10/N4): two sends at once could take the
+     * same counter (the server then refuses one), and two tabs flushing could send a waiting text twice. Across tabs
+     * the browser's Web Locks are used when it has them.
+     */
+    private serial<T>(fn: () => Promise<T>): Promise<T> {
+        const locks = (globalThis as any).navigator?.locks;
+        const run = () => (locks?.request ? locks.request(`twinseal-locked:${this.o.chatId}`, fn) as Promise<T> : fn());
+        const p = this.queue.then(run, run);
+        this.queue = p.catch(() => undefined);
+        return p;
+    }
+
     private async nextCounter(): Promise<number> {
         const cur = Number((await this.o.store.get(this.counterKey())) ?? '0') || 0;
         const next = cur + 1;
@@ -151,7 +201,10 @@ export class LockedChat {
     }
 
     /** Send one text. Returns 'waiting' when the other person has no locked-chat keys yet (the text waits on this phone). */
-    async send(text: string): Promise<{ state: 'sent'; seq: number } | { state: 'waiting' }> {
+    send(text: string): Promise<{ state: 'sent'; seq: number; envelope: string } | { state: 'waiting' }> {
+        return this.serial(() => this.sendNow(text));
+    }
+    private async sendNow(text: string): Promise<{ state: 'sent'; seq: number; envelope: string } | { state: 'waiting' }> {
         await e2eeReady();
         const peer = await this.checkPeer();
         if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
@@ -167,7 +220,9 @@ export class LockedChat {
         return this.sealAndSend(text, peer.state);
     }
 
-    private async sealAndSend(text: string, peer: LogState): Promise<{ state: 'sent'; seq: number }> {
+    private async sealAndSend(text: string, peer: LogState, beforeSend?: () => Promise<void>): Promise<{ state: 'sent'; seq: number; envelope: string }> {
+        // Every way out (a new text AND waiting texts) stops while the daily check is too old (item 67 review, P4-X1).
+        if (this.rootState.level === 'block') throw new PeerCheckError(this.rootState.text ?? 'Sending is paused for safety.', 'root-stale');
         const mine = await this.o.myLog();
         if (!mine.account) throw new PeerCheckError('Set up locked chat on this device first.', 'invalid');
         if (mine.account.stale) throw new PeerCheckError('A device was removed, so your chat key is being renewed. Close and reopen this chat, then send again.', 'invalid');
@@ -184,9 +239,13 @@ export class LockedChat {
             signer: this.o.device.signer,
             recipients: [fromB64url(mine.account.pk), fromB64url(peer.account!.pk)],
         });
-        const r = await this.o.transport.send(this.o.chatId, toB64(envelope));
+        const env64 = toB64(envelope);
+        if (beforeSend) await beforeSend();
+        const r = await this.o.transport.send(this.o.chatId, env64);
         this.addToGraph(b64url(hash), []);
-        return { state: 'sent', seq: r.seq };
+        // The envelope goes back too, so the screen can tell its own row from one the server swapped in
+        // at the same seq (item 67 review, parts 10-11 debate A1).
+        return { state: 'sent', seq: r.seq, envelope: env64 };
     }
 
     private async outbox(): Promise<string[]> {
@@ -199,17 +258,36 @@ export class LockedChat {
     async waiting(): Promise<string[]> { return this.outbox(); }
 
     /** If the other person now has keys, send every waiting text, in order, unchanged. Returns how many went. */
-    async flushWaiting(): Promise<number> {
+    flushWaiting(): Promise<number> { return this.serial(() => this.flushNow()); }
+    private async flushNow(): Promise<number> {
         const box = await this.outbox();
         if (!box.length) return 0;
         const peer = await this.checkPeer();
         if (!peer || !peer.state.account || peer.state.account.stale) return 0;
+        // A text marked "sending" that is still first in the box: the app stopped between sending and saving.
+        // It may have gone out, so it is NOT sent again; the person is told and decides (item 67 review, N4).
+        const was = await this.o.store.get(this.sendingKey());
+        if (was && box.length && box[0] === was) {
+            this.uncertain.push(box.shift()!);
+            await this.saveOutbox(box);
+        }
+        if (was) await this.o.store.set(this.sendingKey(), '');
         let sent = 0;
         while (box.length) {
-            await this.sealAndSend(box[0], peer.state);
+            // Marked just before it leaves: a stop BEFORE this (e.g. the daily check is too old) is not a maybe-sent.
+            try {
+                await this.sealAndSend(box[0], peer.state, () => this.o.store.set(this.sendingKey(), box[0]));
+            } catch (e: any) {
+                // The server answered and refused it (a 4xx): it surely didn't go out, so it stays a normal waiting
+                // text, not a maybe-sent one (round 2, Perplexity). No answer at all stays a maybe-sent.
+                const status = Number(e?.status);
+                if (status >= 400 && status < 500) await this.o.store.set(this.sendingKey(), '');
+                throw e;
+            }
             box.shift();
             sent++;
             await this.saveOutbox(box);
+            await this.o.store.set(this.sendingKey(), '');
         }
         return sent;
     }
@@ -227,6 +305,7 @@ export class LockedChat {
         if (!this.peerState && rows.some((r) => !r.mine)) await this.checkPeer();
         const out: ReceiveResult = { messages: [], problems: [], missing: [] };
         let refreshed = false, keysReloaded = false;
+        const seen = await this.seenBook();
         for (const row of rows) {
             let opened: OpenedMessage | null = null;
             let reason = 'could not be opened';
@@ -269,11 +348,33 @@ export class LockedChat {
             const hash = b64url(opened.hash);
             if (flags.includes('replayed')) { out.problems.push({ seq: row.seq, reason: 'this message was sent again (replayed)' }); continue; }
             this.addToGraph(hash, h.seen.map(b64url));
-            out.messages.push({ seq: row.seq, mine: fromMe, text: opened.text, at: row.at, hash, device, ...messageFlags(opened.text), flags });
+            // Every message this device opened and checked goes into a report WITH its text, also from a device
+            // that was removed later: Twinseal labels those, so a scammer can't pull his words out of a report by
+            // removing his device (item 67 review, C2; replaces the N3 rule).
+            this.reportable.add(hash);
+            // First seen by THIS app (H1/A2): a message from a removed device that this app first saw after the
+            // removal is collapsed and labelled, never shown as normal text and never used for deal actions.
+            let first = seen.m[hash];
+            if (first === undefined) { first = this.now(); seen.m[hash] = first; this.seenDirty = true; }
+            let removedAt: number | undefined;
+            if (ds.removed && ds.removedAt !== undefined) {
+                removedAt = ds.removedAt;
+                if (first > ds.removedAt) {
+                    flags.push('after-removal');
+                    // This app's record started after the removal and the message was in its first load: it can't
+                    // tell whether the message came before the removal (fresh install).
+                    if (seen.created > ds.removedAt && first <= seen.created + 60) flags.push('seen-time-unknown');
+                }
+            }
+            out.messages.push({ seq: row.seq, mine: fromMe, text: opened.text, at: row.at, hash, device, ...messageFlags(opened.text), flags, ...(removedAt !== undefined ? { removedAt } : {}) });
         }
+        await this.saveSeen();
         out.missing = this.missingNow();
         return out;
     }
+
+    /** Has this device received or sent the message with this hash? */
+    knows(hash: string): boolean { return this.known.has(hash); }
 
     /** Messages that later messages point to but that never reached this device. */
     missingNow(): string[] {
@@ -283,7 +384,8 @@ export class LockedChat {
     /**
      * For a scam report (item 63): open these rows again and return what the reporter will show
      * Twinseal: the text, plus the sender's own signature over it. No side effects on this session.
-     * Rows this device can't open are left out (the report then covers only the newest rows it can).
+     * Rows this device can't open, or that receive() did not accept (bad signature, unknown device, replay),
+     * are left out; the report marks them as gaps.
      */
     async reveal(rows: ServerLockedRow[]): Promise<{ seq: number; text: string; kind: number; innerSig: string }[]> {
         await e2eeReady();
@@ -295,6 +397,7 @@ export class LockedChat {
                 const acc = this.o.accountKeys.find((k) => p.seals.some((s) => b64url(s.accountPk) === b64url(k.pk)));
                 if (!acc) continue;
                 const o = openMessage(bytes, acc, { network: this.o.net, chatId: this.o.chatId, wallets: [this.o.me, this.o.peer] });
+                if (!this.reportable.has(b64url(o.hash))) continue; // goes as a marked gap instead
                 out.push({ seq: row.seq, text: o.text, kind: o.kind, innerSig: b64url(o.innerSig) });
             } catch { /* not readable here */ }
         }
@@ -326,6 +429,8 @@ export class LockedChat {
             try { o = JSON.parse(a.ack); } catch { bad++; continue; }
             const d = this.peerState?.devices.get(o?.device);
             if (!d || o.chat !== this.o.chatId || o.wallet !== this.o.peer) { bad++; continue; }
+            // Shape first (item 67 review, F14): a list of up to 8 message hashes, nothing else.
+            if (!Array.isArray(o.seen) || o.seen.length > 8 || !o.seen.every((h: unknown) => typeof h === 'string' && KEY32_RE.test(h))) { bad++; continue; }
             let ok = false;
             try { ok = await c.ed25519Verify(fromB64url(a.sig), ackSignedBytes(a.ack), fromB64url(o.device)); } catch { ok = false; }
             if (!ok) { bad++; continue; }
@@ -353,6 +458,9 @@ export async function accountKeysFor(entries: StoredEntry[], device: DeviceHandl
         let sk: Uint8Array;
         try { sk = await device.openSeal(fromB64url(seal.box)); } catch { continue; }
         const pk = fromB64url(a.pk);
+        // The opened secret must really make the published key (item 67 review, M6/F15): a broken rotation from
+        // another device is not used (messages sealed to it show as not readable here, never as wrong text).
+        if (sk.length !== 32 || b64url(s.crypto_scalarmult_base(sk)) !== a.pk) continue;
         byGen.set(a.gen, { pk, sk });
         if (a.history) {
             try {

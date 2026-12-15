@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Address } from '@ton/core';
 import { StoredEntry, webCryptoFns } from '../app/src/e2ee/keylog';
 import {
-    EMPTY, KeyRootError, ROOT_BLOCK_SECONDS, ROOT_WARN_SECONDS, RootRecord, checkLogAgainstRoot, checkPublishedMap, judgeRoot, leafKey, leafValue,
+    EMPTY, KeyRootError, ROOT_BLOCK_SECONDS, ROOT_EPOCH, ROOT_MIN_GAP, checkNextRoot, maxRootN, ROOT_WARN_SECONDS, RootRecord, checkLogAgainstRoot, checkPublishedMap, judgeRoot, leafKey, leafValue,
     makeProof, mapRoot, newestRoot, parseRootComment, rootComment, verifyProof,
 } from '../app/src/e2ee/keyroot';
 import { MAINNET_PROVIDERS } from '../app/src/e2ee/peer';
@@ -185,5 +185,40 @@ describe('daily key check: the public checker (item 62)', () => {
         // a wallet left out of the file
         const { [Object.keys(map)[0]]: _gone, ...less } = map;
         expect((await checkPublishedMap(C, { ...file, map: less }, onChain)).length).toBeGreaterThan(0);
+    });
+});
+
+describe('root numbers can not jump (item 67 review, P7-X1 / F32)', () => {
+    const k = (i: number) => i.toString(16).padStart(64, '0');
+    const h = (i: number) => (i + 10).toString(16).padStart(64, 'a');
+    it('apps ignore a root whose number is too high for its date', () => {
+        const good: RootRecord = { net: 'mainnet', n: 3, time: T, root: EMPTY, count: 0 };
+        const huge: RootRecord = { ...good, n: 999_999_999 };
+        expect(maxRootN(ROOT_EPOCH)).toBe(1);
+        expect(maxRootN(ROOT_EPOCH + 10 * ROOT_MIN_GAP)).toBe(11);
+        const list = [
+            { comment: rootComment(good), ok: true, utime: T + 10 },
+            { comment: rootComment(huge), ok: true, utime: T + 20 },  // a hacked server got this posted
+        ];
+        expect(newestRoot(list, 'mainnet')!.n).toBe(3);               // never pinned, so later honest roots still work
+    });
+    it('the publisher refuses a jump, an old time, or a wallet going backwards', () => {
+        const now = T + 86400;
+        const posted: RootRecord = { net: 'mainnet', n: 5, time: T, root: EMPTY, count: 2 };
+        const prevMap = { [k(1)]: `3:${h(1)}`, [k(2)]: `1:${h(2)}` };
+        const next = { n: 6, time: now - 60, count: 3, map: { [k(1)]: `4:${h(3)}`, [k(2)]: `1:${h(2)}`, [k(3)]: `1:${h(4)}` } };
+        expect(checkNextRoot(next, posted, prevMap, now)).toEqual([]);
+        expect(checkNextRoot({ ...next, n: 9_999 }, posted, prevMap, now).join()).toMatch(/next root must be #6 to #6/);
+        expect(checkNextRoot({ ...next, n: 5 }, posted, prevMap, now).join()).toMatch(/next root must be/);
+        // three missed days: up to #9 is fine
+        expect(checkNextRoot({ ...next, n: 8, time: T + 3 * 86400 }, posted, prevMap, T + 3 * 86400)).toEqual([]);
+        expect(checkNextRoot({ ...next, time: now - 40 * 3600 }, posted, prevMap, now).join()).toMatch(/not recent/);
+        expect(checkNextRoot({ ...next, map: { ...next.map, [k(1)]: `2:${h(5)}` } }, posted, prevMap, now).join()).toMatch(/went back/);
+        expect(checkNextRoot({ ...next, map: { ...next.map, [k(2)]: `1:${h(9)}` } }, posted, prevMap, now).join()).toMatch(/changed history/);
+        const { [k(2)]: _gone, ...less } = next.map;
+        expect(checkNextRoot({ ...next, map: less }, posted, prevMap, now).join()).toMatch(/disappeared/);
+        expect(checkNextRoot(next, posted, null, now).join()).toMatch(/not available/);
+        expect(checkNextRoot({ ...next, n: 2 }, null, null, now).join()).toMatch(/first root must be #1/);
+        expect(checkNextRoot({ ...next, n: 1 }, null, null, now)).toEqual([]);
     });
 });

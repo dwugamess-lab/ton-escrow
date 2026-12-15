@@ -6,9 +6,12 @@ import { createHash } from 'node:crypto';
 import { Address, beginCell, storeStateInit } from '@ton/core';
 import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
-import { e2eeReady, deriveDeviceKeys, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
+import { e2eeReady, deriveDeviceKeys, newAccountKey, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
+import { isSealedName, logDeviceName, ownDeviceName } from '../app/src/e2ee/devname';
+import { PENDING_KEPT, walletProofTimeOk } from '../app/src/e2ee/peer';
+import { WALLET_ADD_WAIT } from '../app/src/e2ee/keylog';
 import {
-    CERT_SECONDS, GENESIS, StoredEntry, b64url, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns,
+    CERT_SECONDS, DEVICE_REMOVE_GAP_S, GENESIS, StoredEntry, approvalTree, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns,
 } from '../app/src/e2ee/keylog';
 import {
     MAINNET_PROVIDERS, PeerCheckError, PeerEnv, Pin, chainKey, checkPeerLog, checkWalletApproval, keyFromStateInit, noticeText, safetyNumber,
@@ -160,8 +163,18 @@ describe('wallet approvals checked by the peer (item 59)', () => {
         const log = await new LogBuilder(w).add(dev(), 'wallet', T0, { stateInit: true });
         const moved = { ...log.entries[0], hash: 'cd'.repeat(32) };
         expect(await checkWalletApproval(noNet, w.raw, moved)).toBe(false);
-        const late = { ...log.entries[0], at: T0 + 7200 };
-        expect(await checkWalletApproval(noNet, w.raw, late)).toBe(false);
+        // a wallet-only new device is stored when the person taps Finish after the 24 h wait (F3): accepted
+        const afterWait = { ...log.entries[0], at: T0 + 25 * 3600 };
+        expect(await checkWalletApproval(noNet, w.raw, afterWait)).toBe(true);
+        const tooLate = { ...log.entries[0], at: T0 + WALLET_ADD_WAIT + PENDING_KEPT + 2 * 3600 };
+        expect(await checkWalletApproval(noNet, w.raw, tooLate)).toBe(false);
+        const fromFuture = { ...log.entries[0], at: T0 - 7200 };
+        expect(await checkWalletApproval(noNet, w.raw, fromFuture)).toBe(false);
+        // a wallet-only removal can wait 24 h too (item 67 review, H6); any other wallet step must be within an hour
+        expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'remove' }), at: T0 + 25 * 3600 }, T0)).toBe(true);
+        expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'account' }), at: T0 + 7200 }, T0)).toBe(false);
+        expect(walletProofTimeOk({ entry: JSON.stringify({ type: 'remove' }), at: T0 + 600 }, T0)).toBe(true);
+        expect(walletProofTimeOk({ entry: 'junk', at: T0 }, T0)).toBe(false);
     });
 
     it('a server that invents a device for someone is caught', async () => {
@@ -183,14 +196,40 @@ describe('pinning: rollback and fork (item 59)', () => {
         return { w, e, d1, b, first };
     }
 
+    it('device names are sealed to the owner: their own devices read "Kave\'s iPhone", the other person sees "Phone" (item 67 review, M20)', async () => {
+        const { w, e, d1, b, first } = await setup();
+        const s = await e2eeReady();
+        const old = newAccountKey(), cur = newAccountKey();
+        const name = await logDeviceName("Kave's iPhone 📱", 'phone', pk(old.pk));
+        expect(isSealedName(name)).toBe(true);
+        expect(name).not.toContain('Kave');
+        await b.add(dev(), d1, T0 + 60, { name });
+        const st = await checkPeerLog(e, 'mainnet', w.raw, b.entries, first.pin, T0 + 60);   // the log accepts it
+        expect(st.notices[0]).toMatchObject({ kind: 'device-added', name: 'Phone' });
+        expect(noticeText(st.notices[0])).not.toContain('Kave');
+        // own devices open it with any account key generation they hold (older ones come from the key history)
+        expect(await ownDeviceName({ name, kind: 'phone' }, [cur, old])).toBe("Kave's iPhone 📱");
+        expect(await ownDeviceName({ name, kind: 'phone' }, [cur])).toBe('Phone');            // can't open: the kind word
+        expect(await ownDeviceName({ name: 's1:junk', kind: 'desktop' }, [cur])).toBe('Computer');
+        expect(await ownDeviceName({ name: 'Old plain name', kind: 'phone' }, [])).toBe('Old plain name');
+        // a first device (no account key yet) is written as the plain kind word
+        expect(await logDeviceName('My PC', 'desktop', null)).toBe('Computer');
+        // a long name in another script still fits the log's limit
+        expect(isSealedName(await logDeviceName('電話'.repeat(30), 'phone', pk(cur.pk)))).toBe(true);
+        const long = await logDeviceName('電話'.repeat(30), 'phone', pk(cur.pk));
+        await b.add(dev(), d1, T0 + 120, { name: long });
+        await expect(checkPeerLog(e, 'mainnet', w.raw, b.entries, null, T0 + 120)).resolves.toBeTruthy();
+        void s;
+    });
+
     it('pins the newest head; a log that goes back is refused', async () => {
         const { w, e, d1, b, first } = await setup();
         const d2 = dev();
         await b.add(d2, d1, T0 + 60, { name: 'Laptop' });
         const second = await checkPeerLog(e, 'mainnet', w.raw, b.entries, first.pin, T0 + 60);
         expect(second.pin.seq).toBe(2);
-        expect(second.notices).toEqual([{ kind: 'device-added', device: pk(d2.signPk), name: 'Laptop', deviceKind: 'phone' }]);
-        expect(noticeText(second.notices[0])).toBe('This person added a new phone ("Laptop"). Their security key changed.');
+        expect(second.notices).toEqual([{ kind: 'device-added', device: pk(d2.signPk), name: 'Phone', deviceKind: 'phone' }]);
+        expect(noticeText(second.notices[0])).toBe('This person added a new phone. Their security key changed.');
         const err = await checkPeerLog(e, 'mainnet', w.raw, b.entries.slice(0, 1), second.pin, T0 + 120).catch((x) => x);
         expect(err).toBeInstanceOf(PeerCheckError);
         expect(err.code).toBe('rollback');
@@ -201,7 +240,8 @@ describe('pinning: rollback and fork (item 59)', () => {
         const d2 = dev();
         await b.add(d2, d1, T0 + 60, { name: 'Telegram Web' });
         const seen = await checkPeerLog(e, 'mainnet', w.raw, b.entries, first.pin, T0 + 60);
-        await b.remove(d2, d1, T0 + 120);
+        // a device can't sign away the last device besides itself and its own tree (F2): the wallet removes it
+        await b.remove(d2, 'wallet', T0 + 120);
         const after = await checkPeerLog(e, 'mainnet', w.raw, b.entries, seen.pin, T0 + 120);
         expect(after.notices.map((n) => n.kind)).toContain('device-removed');
         expect(after.notices.map((n) => noticeText(n))).toContain('This person removed a device. Their security key changed.');
@@ -235,6 +275,21 @@ describe('pinning: rollback and fork (item 59)', () => {
         const back = new LogBuilder(w); back.entries = [...b.entries];
         await back.add(dev(), d1, T0 + 80, { name: 'Again' });
         expect((await checkPeerLog(e, 'mainnet', w.raw, back.entries, r.pin, T0 + 80).catch((x) => x)).code).toBe('fork');
+    });
+
+    it('item 67 review M14: an OLD wallet step kept by the server can\'t overrule a newer device step', async () => {
+        const { w, e, d1, b, first } = await setup();
+        // the server kept a wallet-signed step 2 from earlier (e.g. a wallet add that was cancelled)...
+        const old = new LogBuilder(w); old.entries = [...b.entries];
+        await old.add(dev(), 'wallet', T0 + 30, { name: 'Old wallet add' });
+        // ...then the person's device took step 2 for real
+        const real = new LogBuilder(w); real.entries = [...b.entries];
+        await real.add(dev(), d1, T0 + 60, { name: 'Laptop' });
+        const pin = (await checkPeerLog(e, 'mainnet', w.raw, real.entries, first.pin, T0 + 60)).pin;
+        // later the server shows the old wallet step instead: refused, it is older than the step it replaces
+        const err = await checkPeerLog(e, 'mainnet', w.raw, old.entries, pin, T0 + 600).catch((x) => x);
+        expect(err.code).toBe('fork');
+        expect(err.message).toMatch(/old wallet approval/);
     });
 
     it('saved keys for another wallet are refused', async () => {
@@ -277,12 +332,95 @@ describe('devices: certificates, renewals and on-chain removal (item 61)', () =>
         expect((await replay(b3)).devices.get(pk(d1.signPk))!.expires).toBe(T0 + 2 * CERT_SECONDS + 10);
     });
 
+    it('item 67 review F1-F3: a device removes only devices added through it, never ends alone with its tree, once a day', async () => {
+        const owner = dev(), laptop = dev(), thief = dev(), t1 = dev(), t2 = dev();
+        // owner phone (wallet) adds a laptop; a stolen device (also wallet-added) pairs two helpers
+        const b = await new LogBuilder(w()).add(owner, 'wallet', T0);
+        await b.add(laptop, owner, T0 + 60);
+        await b.add(thief, 'wallet', T0 + 120);
+        await b.add(t1, thief, T0 + 180);
+        await b.add(t2, t1, T0 + 240);
+        const s = await replay(b);
+        expect([...approvalTree(s, pk(thief.signPk))].sort()).toEqual([pk(t1.signPk), pk(t2.signPk)].sort());
+        // F1: the stolen device can't remove the owner's phone or laptop
+        expect(deviceRemoveBlock(s, pk(thief.signPk), pk(owner.signPk), T0 + 300)).toMatch(/only the wallet/);
+        expect(deviceRemoveBlock(s, pk(t2.signPk), pk(laptop.signPk), T0 + 300)).toMatch(/only the wallet/);
+        const tryRemove = async (target: DeviceKeys, by: DeviceKeys, at: number) => {
+            await b.remove(target, by, at);
+            const r = await replay(b).then(() => null, (x) => x);
+            if (r) b.entries.pop();
+            return r;
+        };
+        expect(String(await tryRemove(owner, thief, T0 + 300))).toMatch(/only the wallet/);
+        // the owner's phone may remove its own laptop (others are left: the thief's tree isn't its own)
+        expect(await tryRemove(laptop, owner, T0 + 300)).toBeNull();
+        // F3: a second device-signed removal of another device the same day is refused...
+        expect(String(await tryRemove(t2, thief, T0 + 400))).toMatch(/once a day/);
+        // ...but removing itself is always fine and doesn't use the daily slot
+        expect(await tryRemove(t2, t2, T0 + 400)).toBeNull();
+        // F2: a day later, the thief may not remove its helper if only itself + its tree would be left... (owner still there: allowed)
+        expect(await tryRemove(t1, thief, T0 + 300 + DEVICE_REMOVE_GAP_S)).toBeNull();
+    });
+
+    it('item 67 review F2: a device can\'t prune everything else down to itself and its tree', async () => {
+        const a = dev(), b1 = dev();
+        const b = await new LogBuilder(w()).add(a, 'wallet', T0);
+        await b.add(b1, a, T0 + 60);
+        const s = await replay(b);
+        expect(deviceRemoveBlock(s, pk(a.signPk), pk(b1.signPk), T0 + 120)).toMatch(/use the wallet/);
+        expect(deviceRemoveBlock(s, pk(b1.signPk), pk(b1.signPk), T0 + 120)).toBeNull();
+    });
+
+    it('item 67 review C1(c): the wallet or the chain removes the named device and everything added through it', async () => {
+        const owner = dev(), thief = dev(), t1 = dev(), t2 = dev(), laptop = dev();
+        const b = await new LogBuilder(w()).add(owner, 'wallet', T0);
+        await b.add(thief, owner, T0 + 60);   // e.g. a pair code the owner approved by mistake
+        await b.add(t1, thief, T0 + 120);
+        await b.add(t2, t1, T0 + 180);
+        await b.add(laptop, 'wallet', T0 + 240);
+        // wallet removal of the thief takes its helpers with it; the wallet-approved laptop stays
+        await b.remove(thief, 'wallet', T0 + 300);
+        const s = await replay(b);
+        for (const k of [thief, t1, t2]) expect(s.devices.get(pk(k.signPk))!.removed).toBe(true);
+        expect(s.devices.get(pk(owner.signPk))!.removed).toBe(false);
+        expect(s.devices.get(pk(laptop.signPk))!.removed).toBe(false);
+        // same through the chain: an on-chain removal naming only the thief
+        const c = await new LogBuilder(w()).add(owner, 'wallet', T0);
+        await c.add(thief, owner, T0 + 60);
+        await c.add(t1, thief, T0 + 120);
+        const sc = await replay(c, new Map([[pk(thief.signPk), T0 + 150]]));
+        expect(sc.devices.get(pk(t1.signPk))!.removed).toBe(true);
+        expect(sc.devices.get(pk(t1.signPk))!.removedAt).toBe(T0 + 150);
+        // and a helper of an on-chain-removed device can't approve anything after that time
+        await c.add(t2, t1, T0 + 200);
+        await expect(replay(c, new Map([[pk(thief.signPk), T0 + 150]]))).rejects.toThrow(/removed on the blockchain/);
+    });
+
+    it('whole-picture review round 2: a device removing a device it added removes that device\'s helpers too; removing itself does not', async () => {
+        const owner = dev(), phone = dev(), x = dev(), x1 = dev(), x2 = dev(), other = dev();
+        const b = await new LogBuilder(w()).add(owner, 'wallet', T0);
+        await b.add(other, 'wallet', T0 + 30);
+        await b.add(x, owner, T0 + 60);   // a device the owner's phone paired, later stolen
+        await b.add(x1, x, T0 + 120);     // helpers the thief paired through it
+        await b.add(x2, x1, T0 + 180);
+        await b.add(phone, owner, T0 + 200);
+        await b.remove(x, owner, T0 + 300);
+        const s = await replay(b);
+        for (const k of [x, x1, x2]) { expect(s.devices.get(pk(k.signPk))!.removed).toBe(true); expect(s.devices.get(pk(k.signPk))!.removedAt).toBe(T0 + 300); }
+        for (const k of [owner, phone, other]) expect(s.devices.get(pk(k.signPk))!.removed).toBe(false);
+        // the old phone removing ITSELF keeps the phone it paired (swapping phones)
+        await b.remove(owner, owner, T0 + 400);
+        const s2 = await replay(b);
+        expect(s2.devices.get(pk(owner.signPk))!.removed).toBe(true);
+        expect(s2.devices.get(pk(phone.signPk))!.removed).toBe(false);
+    });
+
     it('a renewal can only extend, and never skip over a removal', async () => {
         const d1 = dev(), d2 = dev();
         const b = await new LogBuilder(w()).add(d1, 'wallet', T0);
         await b.add(d2, d1, T0 + 60);
         const before = { seq: b.entries.length + 1, prev: b.head };
-        await b.remove(d2, d1, T0 + 120);
+        await b.remove(d2, 'wallet', T0 + 120);
         // d2 tries to renew itself on the head from before its removal: refused as a fork
         await renew(b, d2, d2, T0 + 180, before);
         await expect(replay(b)).rejects.toThrow(/already taken|fork/);
@@ -335,12 +473,16 @@ describe('devices: certificates, renewals and on-chain removal (item 61)', () =>
         expect((await replay(b)).account!.stale).toBe(false);
     });
 
-    it('the join code is 6 digits and the same on both screens, different for other keys', async () => {
+    it('the join code is 6 digits, the same on both screens, and changes with either random half, the card or the approver (item 67 review, H3)', async () => {
         const d = dev();
-        const card = { signPk: pk(d.signPk), boxPk: pk(d.boxPk) };
-        const c1 = await pairCode(card, C);
+        const card = { signPk: pk(d.signPk), boxPk: pk(d.boxPk), kind: 'phone' as const, name: 'P' };
+        const p = { n1: 'a'.repeat(22), n2: 'b'.repeat(22), card, approver: pk(dev().signPk) };
+        const c1 = await pairCode(p, C);
         expect(c1).toMatch(/^\d{6}$/);
-        expect(await pairCode({ ...card }, C)).toBe(c1);
-        expect(await pairCode({ ...card, boxPk: pk(dev().boxPk) }, C)).not.toBe(c1);
+        expect(await pairCode({ ...p, card: { ...card } }, C)).toBe(c1);
+        expect(await pairCode({ ...p, n1: 'c'.repeat(22) }, C)).not.toBe(c1);
+        expect(await pairCode({ ...p, n2: 'c'.repeat(22) }, C)).not.toBe(c1);
+        expect(await pairCode({ ...p, card: { ...card, boxPk: pk(dev().boxPk) } }, C)).not.toBe(c1);
+        expect(await pairCode({ ...p, approver: pk(dev().signPk) }, C)).not.toBe(c1);
     });
 });
