@@ -53,6 +53,7 @@ const SWEEP_MS = envNumber('SWEEP_MS', 8 * 60 * 1000, 30_000);
 // Closes sent per contract (count, time of the last one): a contract that keeps refusing its close is retried
 // less and less often instead of costing 0.05 GRAM every run (part 24 review).
 let sent: Record<string, Sent> = {};
+const RECHECK_DONE = envNumber('RECHECK_DONE', 10, 0);
 
 // STATE_FILE keeps this between runs (the GitHub Actions job caches it), so
 // each run only reads new transactions and older trades are never forgotten.
@@ -145,6 +146,8 @@ async function sweepOne(addrS: string, kind: 'offer' | 'deal', now: number, bot:
         return;
     }
     if (st.closed) { done.add(addrS); return; }
+    // Marked closed in the saved state but open on chain (a tampered cache): forget the mark.
+    if (done.has(addrS)) { console.log(`${addrS} was marked closed but is still open: checking it again`); done.delete(addrS); }
     if (now < Number(st.cfg.expiry)) return;
     // A close already went out recently (or keeps failing): don't pay for another one yet.
     if (!sendDue(sent[addrS], now)) return;
@@ -193,6 +196,15 @@ async function main() {
             const now = Math.floor(Date.now() / 1000);
             let skipped = 0, inARow = 0;
             const list = [...known].filter(([a]) => !done.has(a));
+            // Re-check a few contracts the saved state says are closed, picked at random each run: a cache that
+            // wrongly marks open contracts closed is then caught within days, without waiting for the weekly
+            // fresh start (part 24 debate, DeepSeek).
+            const closed = [...known].filter(([a]) => done.has(a));
+            for (let i = 0; i < Math.min(RECHECK_DONE, closed.length); i++) {
+                const j = i + Math.floor(Math.random() * (closed.length - i));
+                [closed[i], closed[j]] = [closed[j], closed[i]];
+                list.push(closed[i]);
+            }
             const until = Date.now() + SWEEP_MS;
             let checked = 0;
             for (; checked < list.length; checked++) {

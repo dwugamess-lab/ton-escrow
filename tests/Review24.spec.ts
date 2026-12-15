@@ -163,6 +163,15 @@ describe('part 25 (Claude pass): workflows', () => {
     });
 });
 
+describe('part 24 debate: closed marks are re-checked', () => {
+    it('a few contracts marked closed are read again each run, and an open one loses its mark', () => {
+        expect(keeper).toMatch(/const closed = \[\.\.\.known\]\.filter\(\(\[a\]\) => done\.has\(a\)\);/);
+        expect(keeper).toMatch(/list\.push\(closed\[i\]\)/);
+        expect(keeper).toMatch(/if \(done\.has\(addrS\)\) \{[\s\S]{0,200}?done\.delete\(addrS\); \}/);
+        expect(keeper.indexOf('done.delete(addrS)')).toBeGreaterThan(keeper.indexOf('if (st.closed) { done.add(addrS); return; }'));
+    });
+});
+
 describe('part 24 (Meta piece 2): bot wallet secret', () => {
     it('a missing secret gives a clear error, before any network call', async () => {
         const { openBotWallet } = require('../scripts/wallet');
