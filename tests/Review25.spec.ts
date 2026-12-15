@@ -92,3 +92,13 @@ describe('part 25 round 1: ChatGPT D and G', () => {
         expect(s.slice(s.indexOf('TSA did not finish')).match(/upload-artifact@[0-9a-f]{40}[^\n]*\n\s+if: always\(\)/)).not.toBeNull();
     });
 });
+
+describe('part 25 round 2: Perplexity', () => {
+    it('the publish job refuses built files with links or without index.html', () => {
+        const s = wf('deploy-app.yml');
+        const publish = s.slice(s.indexOf('\n  publish:'));
+        expect(publish).toContain('find dist ! -type f ! -type d');
+        expect(publish).toContain('test -f dist/index.html');
+        expect(publish.indexOf('Check the built files')).toBeLessThan(publish.indexOf('TGCLOUD_TOKEN'));
+    });
+});

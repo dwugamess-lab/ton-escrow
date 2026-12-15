@@ -94,6 +94,11 @@ jobs:
         run: npm ci --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: app-dist, path: app/dist }
+      - name: Check the built files
+        run: |
+          # Only plain files and folders may be published; no links out of dist (part 25 review, round 2).
+          test -f dist/index.html || { echo "::error::No index.html in the built files"; exit 1; }
+          if [ -n "$(find dist ! -type f ! -type d)" ]; then echo "::error::The built files hold links or special files"; exit 1; fi
       - name: Publish on Telegram Serverless
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
