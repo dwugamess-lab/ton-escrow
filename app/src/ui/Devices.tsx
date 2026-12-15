@@ -6,6 +6,8 @@ import { ChatClient, chatErrorText } from '../chatCore';
 import type { LockedView } from './Locked';
 import type { DeviceRow, JoinRow } from '../e2ee/client';
 import { BACKUP_WARNING } from '../e2ee/texts';
+import { plainLabel } from '../labelText';
+import { readPaid, writePaid } from '../e2ee/paidRemoval';
 
 export type Overview = { devices: DeviceRow[]; joins: JoinRow[]; waiting: { hash: string; name: string; readyAt: number } | null; canRemove: boolean };
 export type Backup = { on: boolean | null; available?: boolean; code?: string };
@@ -13,6 +15,16 @@ export type Confirm = { kind: 'approve'; join: JoinRow } | { kind: 'remove'; dev
 
 const day = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const kindWord = (k: 'phone' | 'desktop') => (k === 'desktop' ? 'Computer' : 'Phone');
+/** Device names come from the person's own devices, but never show hidden or direction-changing characters. */
+const nameOf = (n: string) => plainLabel(n) || 'Unnamed device';
+
+/** What went wrong while removing a device: say plainly whether the 0.01 GRAM already left the wallet. */
+export function deviceRemoveErrorText(e: unknown): string {
+    if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent)
+        return 'Your wallet already sent the 0.01 GRAM removal, but the last step did not finish. Tap Remove again: it will not ask for another payment.';
+    if (e instanceof Error && /closed|reject|cancel/i.test(e.message)) return 'The wallet did not send anything. Nothing changed.';
+    return chatErrorText(e);
+}
 
 export function DevicesSheet({ v, api, sendTx, onClose }: {
     v: LockedView; api: () => ChatClient; onClose: () => void;
@@ -41,12 +53,15 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         return () => clearInterval(t);
     }, [load]);
 
-    const run = async (f: () => Promise<void>, ok?: () => void) => {
+    const run = async (f: () => Promise<void>, errText: (e: unknown) => string = chatErrorText) => {
+        if (busy) return;
         setBusy(true); setError('');
-        try { await f(); ok?.(); setConfirm(null); await load(); v.reload(); } catch (e) {
-            setError(e instanceof Error && /closed|reject|cancel/i.test(e.message) ? 'The wallet did not send anything. Nothing changed.' : chatErrorText(e));
+        try { await f(); setConfirm(null); await load().catch(() => { /* the 8 s refresh tries again */ }); v.reload(); } catch (e) {
+            setError(errText(e));
         } finally { setBusy(false); }
     };
+    // Removal payments that already went out from this device (7 days), so a retry never pays twice.
+    const paidKey = v.me ? `twinseal.paidRemoval.${v.me}` : '';
 
     const approve = (j: JoinRow) => run(async () => {
         const c = await import('../e2ee/client');
@@ -54,8 +69,14 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     });
     const remove = (d: DeviceRow) => run(async () => {
         const c = await import('../e2ee/client');
-        await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx);
-    });
+        try {
+            await c.removeDevice(api(), v.me, v.device()!, d.signPk, sendTx, { txAlreadySent: readPaid(paidKey).has(d.signPk) });
+        } catch (e) {
+            if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent) writePaid(paidKey, d.signPk, true);
+            throw e;
+        }
+        writePaid(paidKey, d.signPk, false);
+    }, deviceRemoveErrorText);
     const stopWaiting = (hash: string) => run(async () => {
         const c = await import('../e2ee/client');
         await c.stopWaitingDevice(api(), v.device()!, hash);
@@ -109,7 +130,7 @@ export function DevicesView({ o, error, busy, confirm, setConfirm, hidden, onDec
                 {!confirm && <>
                 {o?.waiting && (
                     <div className="lockcard warncard small" role="alert">
-                        <b>"{o.waiting.name}" was approved with your wallet only.</b>
+                        <b>"{nameOf(o.waiting.name)}" was approved with your wallet only.</b>
                         <div>{o.waiting.readyAt > now ? `It can join in about ${Math.max(1, Math.ceil((o.waiting.readyAt - now) / 3600))} hours.` : 'It can join now.'} If this wasn't you, stop it.</div>
                         <div><button className="btn" disabled={busy} onClick={() => onStop(o.waiting!.hash)}>Stop it</button></div>
                     </div>
@@ -117,7 +138,7 @@ export function DevicesView({ o, error, busy, confirm, setConfirm, hidden, onDec
 
                 {joins.map((j) => (
                     <div key={j.card.signPk} className="lockcard small">
-                        <b>{kindWord(j.card.kind)} "{j.card.name}" wants to join</b>
+                        <b>{kindWord(j.card.kind)} "{nameOf(j.card.name)}" wants to join</b>
                         <div>Code <span className="paircode inline">{j.code.slice(0, 3)} {j.code.slice(3)}</span></div>
                         <div className="row left"><button className="btn" disabled={busy} onClick={() => setConfirm({ kind: 'approve', join: j })}>Approve</button>
                             <button className="ghost" disabled={busy} onClick={() => onDecline(j.card.signPk)}>Decline</button></div>
@@ -129,7 +150,7 @@ export function DevicesView({ o, error, busy, confirm, setConfirm, hidden, onDec
                         {o.devices.map((d) => (
                             <li key={d.signPk} className="devrow">
                                 <div className="devmain">
-                                    <b className="ellipsis">{d.name}</b>
+                                    <b className="ellipsis">{nameOf(d.name)}</b>
                                     <span className="small muted">{kindWord(d.kind)} · added {day(d.addedAt)}{d.thisDevice ? ' · this device' : ''}</span>
                                 </div>
                                 {!d.thisDevice && o.canRemove && <button className="ghost small" disabled={busy} onClick={() => setConfirm({ kind: 'remove', device: d })}>Remove</button>}
@@ -161,7 +182,7 @@ export function DevicesView({ o, error, busy, confirm, setConfirm, hidden, onDec
                 )}
                 {confirm?.kind === 'remove' && (
                     <div className="lockcard small" role="alertdialog" aria-label="Remove device">
-                        <b>Remove "{confirm.device.name}"?</b>
+                        <b>Remove "{nameOf(confirm.device.name)}"?</b>
                         <div>Your wallet sends 0.01 GRAM plus a small network fee to Twinseal's removal address. That record on the blockchain is what makes the removal stick, even if our server were hacked. It's public, like every transaction. The removed device can't read new locked messages.</div>
                         <div className="row left"><button className="btn" disabled={busy} onClick={() => onRemove(confirm.device)}>{busy ? 'Waiting for your wallet…' : 'Remove'}</button>
                             <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button></div>

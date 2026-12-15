@@ -305,16 +305,23 @@ export async function stopWaitingDevice(api: ChatClient, device: DeviceHandle, p
  * so the removed device can't read anything new.
  */
 export async function removeDevice(api: ChatClient, me: string, device: DeviceHandle, target: string,
-    sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>): Promise<void> {
+    sendTx: (to: string, gram: string, payloadBoc: string) => Promise<void>, opts: { txAlreadySent?: boolean } = {}): Promise<void> {
     if (!REVOKE_ADDRESS) throw new Error('Removing devices is not switched on yet.');
-    await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
-    const { state } = await myCheckedLog(api, me, device);
-    if (target !== b64url(device.signer.signPk)) {
-        const now = Math.floor(Date.now() / 1000);
-        const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'remove', time: now, target });
-        const sig = await device.signer.signRaw(entrySigMessage(entry));
-        await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
+    if (target === b64url(device.signer.signPk)) throw new Error("This device can't remove itself here.");
+    if (!opts.txAlreadySent) await sendTx(REVOKE_ADDRESS, REVOKE_GRAM, revokePayloadBoc(target));
+    try {
+        const { state } = await myCheckedLog(api, me, device);
+        // Already removed (an earlier try got this far): only the new account key may be missing.
+        if (state.devices.get(target)?.removed !== true) {
+            const now = Math.floor(Date.now() / 1000);
+            const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'remove', time: now, target });
+            const sig = await device.signer.signRaw(entrySigMessage(entry));
+            await api.keyStep(entry, { by: 'device', device: b64url(device.signer.signPk), sig: b64url(sig) });
+        }
         await newAccountGeneration(api, me, device);
+    } catch (e) {
+        // The 0.01 GRAM already left the wallet: say so, and let a retry skip the payment (part 23 review).
+        throw Object.assign(e instanceof Error ? e : new Error(String(e)), { revokeTxSent: true });
     }
 }
 

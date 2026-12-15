@@ -2,7 +2,8 @@
 //  - Before the switch date: a notice with "Copy older messages", so people can keep their own copy.
 //  - After: a separate, clearly labelled section that only this person can open (sealed to their own
 //    key). Never mixed in with locked messages and never shown as verified.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { plainLabel } from '../labelText';
 import type { ChatClient, ChatDetail, ChatMessage } from '../chatCore';
 import type { LockedView } from './Locked';
 import type { LegacyItem } from '../e2ee/legacy';
@@ -36,16 +37,24 @@ export function OlderMessages({ v, chat, otherName, api }: { v: LockedView; chat
     const [open, setOpen] = useState(false);
     const [items, setItems] = useState<LegacyItem[] | null>(null);
     const [error, setError] = useState('');
-    if (!chat.legacySection) return null;
-    const show = async () => {
-        setOpen(true);
-        if (items || !v.active) return;
+    const opening = useRef(false);
+    const load = async () => {
+        if (items || !v.active || opening.current) return;
+        opening.current = true;
+        setError('');
         try {
             const c = await import('../e2ee/client');
             const r = await c.openOlderMessages(api(), chat.id, v.me, v.device()!);
             setItems(r?.items ?? []);
-        } catch (e) { setError(e instanceof Error ? e.message : "Couldn't open the older messages."); }
+        } catch (e) {
+            // Part 23 review: a plain message, and a later open tries again (the error no longer sticks).
+            setError("Couldn't open the older messages. Close and open this section to try again." + (e instanceof Error && e.message ? ` (${plainLabel(e.message).slice(0, 120)})` : ''));
+        } finally { opening.current = false; }
     };
+    // Locked chat turned on while the section is open: open the messages now.
+    useEffect(() => { if (open && v.active && !items) void load(); }, [open, v.active]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!chat.legacySection) return null;
+    const show = () => { setOpen(true); void load(); };
     return (
         <div className="oldersec">
             <button className="olderhead" aria-expanded={open} onClick={() => (open ? setOpen(false) : show())}>
