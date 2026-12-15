@@ -77,6 +77,8 @@ describe('part 24 round 1: keeper state, wallet choice, scripts', () => {
     });
     it('owner scripts ask before guessing a 0% royalty or deploying a registry', () => {
         const sc = readFileSync(__dirname + '/../scripts/setCollections.ts', 'utf8');
+        expect(sc.indexOf('Nothing was sent')).toBeLessThan(sc.indexOf('market.send('));
+        expect(sc).toMatch(/feeBps must be a whole number from 0 to 300/);
         expect(sc).toMatch(/catch \(err\) \{[\s\S]*?await ui\.prompt\([\s\S]*?continue;/);
         const dm = readFileSync(__dirname + '/../scripts/deployMarketplace.ts', 'utf8');
         expect(dm.indexOf('ui.prompt(')).toBeGreaterThan(0);
