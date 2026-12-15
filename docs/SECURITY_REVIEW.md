@@ -15,6 +15,50 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 15 Dec 2026
+- **Eight-AI cross-check, part 22 (the locked-chat panel; locked chat is still switched off except for testers).**
+  A locked message that failed to open during a short outage is opened again once the safety check clears, instead of
+  staying on "Opening…". Overlapping start-up checks can no longer overwrite each other, and a damaged locked message
+  now says so. The other person's device name only appears in "added a new phone" lines when it is one of the names
+  the app itself gives (so a made-up name can't look like an instruction from Twinseal). Removing a lost device with
+  your wallet now tells you when the 0.01 GRAM already went out, and a retry only asks for the free approval, not a
+  second payment. Nothing can be sent through locked chat unless it is fully ready on this device.
+- **Eight-AI cross-check, part 21 (the deal chat screen).** A chat whose item or address can't be read now shows a
+  warning and turns Start escrow off instead of stopping the screen. Your own message no longer makes the app skip a
+  message the other person sent at the same moment. Start escrow re-checks at the moment you tap that the proposal is
+  still the newest and not expired and reads who holds the item again, and waits 3 seconds after any change of price, item, person or role. The "listed"
+  price chip shows the exact listed price. Sending, reporting and blocking can't be doubled or undone by a slow
+  answer, report errors show inside the report sheet, and the ownership check runs again when you come back to the
+  app. Device approval checks the network and disconnects a wrong wallet, and the chat screen can only ask your wallet
+  for a device removal (exact amount, address and comment). The banner now says "Chat messages can't move money".
+- **Eight-AI cross-check, part 20 (deal chat core and the start of the chat screen).** Signing in to the deal chat
+  no longer stops with an error when a saved wallet address can't be read, and the wallet window's listener is
+  removed after each sign-in and device approval, and the app accepts only the wallet that just signed. If signing in had to disconnect your trading wallet, the message now
+  says so. A "Proposal: 0 GRAM" chat line is no longer treated as a price, and an expired offer or deal card now says
+  the GRAM or deposits are not yet returned instead of just "Expired".
+- **Eight-AI cross-check, part 19 (Terms & Privacy, privacy notes, end of the alerts sheet).** The Terms' short
+  version and privacy section now name everything the server keeps when you use them: the deal chat and also
+  new-listing alerts and the daily sales recap. They now say that blocking the bot deletes alert settings only the next
+  time the bot tries to send a list, not at once, and the device-storage list now includes the saved copy of the market list. The public
+  "Gifted by" line of one gift can no longer show for a different item in chat, a gift's warning in Sell is checked
+  again when the item's collection arrives late, a failed lookup of that line in chat is tried again, and the wallet
+  privacy note no longer shows the previous wallet's findings after a wallet switch and checks the wallet again after
+  10 minutes.
+- **Eight-AI cross-check, part 18 (My trades, the on-chain record and new-listing alerts).** The on-chain record's
+  "Recent sales" no longer counts a sale as delivered when the item can't be read; it says the delivery couldn't be
+  re-checked. A private deal opened from a link by a wallet that is neither the seller nor the buyer is now shown
+  for viewing only, never as "Buying" or "You paid" and never in that wallet's totals. Finish, Accept offer, Lock
+  in a deal and the .ton re-check before paying now say "Nothing was sent" when a network read fails, instead of
+  doing nothing; a failed item check in a deal keeps paying turned off. The alerts button says "Recap" (not "On")
+  when only the daily recap is on, the bot name is checked before it goes into a link, and the alerts sheet always
+  reloads your current settings when opened.
+- **Eight-AI cross-check, part 17 (the Sell screens, the item picker and My trades).** Signature 2 of a new listing now
+  locks the item only into the listing made in that same flow: listings of the item that already existed when you
+  started are left out, and so is any listing whose creation time is unknown. If the app can't prepare signature 2
+  on a busy network, it now says so (nothing is sent) instead of a button that does nothing. A .ton domain whose
+  renewal and auction state can't be read can no longer be listed until a retry reads it, and an unreadable
+  Telegram top-up is shown as unknown instead of zero. The "this gift's public page names people" note can't be
+  skipped while it is still loading, or when the page can't be read. My trades drops late answers that belong to a wallet you switched away from,
+  re-checks when a trade changes state, and one unreadable .ton domain no longer hides the others' renewal notes.
 - **Eight-AI cross-check, part 16 (the market screen and the "check before you sign" sheet).** The sign sheet now
   shows "Twinseal-verified" only when the screen that built it has confirmed the item with its collection (an
   explicit yes/no, not the collection's name text), and the short sheets (change price, cancel, withdraw, commit)
@@ -608,6 +652,30 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-58 | Low | Short sign sheets (change price, cancel, withdraw, commit, deliver) did not show the address the wallet sends to | Fixed: every sheet shows the full address; a move without an item card shows where the item moves to (Meta AI, ChatGPT, DeepSeek, Mistral; part 16) |
 | W-59 | Low | A quick double tap could open two wallet requests; an older send's status checks could overwrite a newer one's; checks stopped after about 96 s although the wallet may still send the message for 5 minutes; a failed name load was never retried | Fixed: one request at a time, a new request ends the old checks, checks continue quietly until the wallet's deadline, and name loads retry (Gemini, ChatGPT, DeepSeek, Mistral, Perplexity; part 16) |
 | W-60 | Low | A listing check that failed because the network was busy kept Buy off for the whole visit; a failed domain or collection lookup gave no message | Fixed: such checks run again on the next market refresh, up to 3 times, one at a time per listing; the lookups now show "couldn't check" messages (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 16) |
+| W-61 | Low | Sell step 4 could accept a listing with no known creation time (only the seller's own listing of the same item at the same price, so nothing could be lost), and a phone clock more than 5 minutes fast left the screen waiting | Fixed: listings of the item that existed at signature 1 are excluded, a known creation time is required, the newest match wins, 30 minutes of clock slack, and a "Didn't sign it? Go back" button (Claude, ChatGPT, Gemini, Grok, DeepSeek, Mistral, Perplexity, Meta AI; part 17) |
+| W-62 | Low | "Continue: signature 2" did nothing if reading the item failed on a busy network | Fixed: the error is shown with "Nothing was sent" (Claude, Gemini, Mistral; part 17) |
+| W-63 | Low-Medium | The Sell review step let a .ton domain be listed when its renewal and auction state couldn't be read, showed an unreadable Telegram top-up as 0, and could take a late answer for another item | Fixed: unreadable domain state blocks Start with "Try again", an unknown top-up is said (the signature 2 sheet shows the exact amount), late answers are dropped, and an item with no collection explains why Start is off (ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 17) |
+| W-64 | Low | The gift "public page names people" note could be skipped while it was still loading | Fixed: Continue and Review wait for the lookup; if the lookup fails for a Telegram gift, the seller must still tick a "couldn't check this gift's public page" warning (Gemini, DeepSeek, Perplexity, Meta AI; part 17) |
+| W-65 | Low | My trades background checks had no guard after a wallet switch, no error handling, and did not re-run when a trade changed state; one unreadable domain hid all renewal notes | Fixed: late answers dropped, every lookup caught, state changes re-run the checks, a wallet switch clears old answers, domains checked one by one (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 17) |
+| W-66 | Low | The on-chain record's "Recent sales" counted a sale as delivered when the item couldn't be read | Fixed: an unreadable item is "couldn't re-check the delivery just now", never delivered (Claude, ChatGPT, Gemini, Grok, DeepSeek, Mistral, Perplexity, Meta AI; part 18) |
+| W-67 | Low | A private deal opened from a link by a wallet that is neither side showed as "Buying" and, once closed, as "You paid" in that wallet's history and totals | Fixed: a view-only "Not your deal" row, no totals; the expired close button says deposits go back to both sides (DeepSeek, Mistral, Perplexity, Meta AI; part 18) |
+| W-68 | Low | Finish, Accept offer, Lock in a deal and the .ton re-check before paying did nothing if a network read failed; a deal's item check had no stale guard | Fixed: "Nothing was sent" message on the row or deal, late answers dropped, a failed item check keeps paying off (Claude, Gemini, DeepSeek, Perplexity; part 18) |
+| W-69 | Low | The alerts button said "On" when only the daily recap was on; the bot name from the server went into a t.me link unchecked; the alerts sheet could open with settings from an earlier opening | Fixed: "Recap" label, bot name checked against Telegram's username rules, the sheet reloads on every opening and drops late answers (Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 18) |
+| W-70 | Low | Terms' short version and privacy section said the deal chat was the only thing stored, though new-listing alerts and the sales recap also keep a Telegram ID; "blocking the bot deletes it" happens only the next time the bot tries to send a list; the market copy on the device was not listed | Fixed: wording names alerts and recap, says when a block deletes them, lists the market copy; chat visibility and the trade-count line worded precisely (Claude, ChatGPT, Grok, DeepSeek, Perplexity, Meta AI; part 19) |
+| W-71 | Low | In chat, the "Gifted by" line of the previous item could show for one moment for a new item, and a failed lookup was not caught | Fixed: the line is bound to its item, errors are caught and a failed lookup is retried up to 3 times (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity; part 19) |
+| W-72 | Low | In Sell, a gift's warning check did not run again if the item's collection arrived after the item, so a failed lookup could skip the tick | Fixed: the check reruns when the collection arrives and is bound to item + collection (DeepSeek, Perplexity, Meta AI; part 19) |
+| W-73 | Low | The wallet privacy note could show the previous wallet's findings, or stay closed, after a wallet switch | Fixed: the note is bound to its wallet, resets on a switch, and a wallet is checked again after 10 minutes (Claude, ChatGPT, Gemini; part 19) |
+| W-74 | Low | Deal chat sign-in could stop with an error when a saved wallet address was not readable; the wallet window listener stayed attached after sign-in and device approval; a disconnected trading wallet was not mentioned | Fixed: address check can't throw, listener removed in every case, the server's answer must name the wallet that signed, the message says the wallet was disconnected (Claude, ChatGPT, Gemini, Grok, DeepSeek, Mistral, Perplexity, Meta AI; part 20) |
+| W-75 | Low | A "Proposal: 0 GRAM" line counted as a price, and expired offer/deal cards said only "Expired" while funds were still held | Fixed: only prices above 0 count; cards say "Expired, GRAM not yet returned" / "Expired, deposits not yet returned" (DeepSeek, Perplexity; part 20) |
+| W-76 | Medium | A chat item or address the app could not read stopped the chat screen with an error | Fixed: addresses are read safely; an unreadable item shows a warning and turns Start escrow off (Claude, ChatGPT, Gemini, DeepSeek, Mistral; part 21) |
+| W-77 | Low | After you sent a message, a message the other person sent at the same moment could be skipped until the chat was reopened | Fixed: your own send no longer moves the "read up to" point; the next check fetches everything (Perplexity; part 21) |
+| W-78 | Low | Start escrow used the proposal as it was when the screen last changed (it could have expired), and a new price or person could be tappable for one frame | Fixed: the proposal and who holds the item are checked again at the tap; a buyer is told when the seller's listing holds the item; the 3-second wait covers chat, item, person, role and price and is compared in the same render (Claude, ChatGPT, Grok, Meta AI; part 21) |
+| W-79 | Low | Report could be sent twice and its error was hidden behind the sheet; a failed proposal's error was hidden; a slow check could undo Block; double taps could send twice; the chat list could show an older load; the ownership stop card showed before sign-in; "Nothing was taken" was too broad; the "listed" chip was rounded | Fixed: one-at-a-time locks, errors inside each sheet, out-of-date answers dropped, exact price, precise wording (several AIs; part 21) |
+| W-80 | Low | Device approval did not check the network or disconnect a wrong wallet, and the chat screen's wallet sender was not limited to device removal | Fixed: network checked, wrong wallet disconnected, only the device-removal payment (exact amount, removal address and the "twinseal-revoke v1" comment, nothing else) can be sent from the chat screen; a cancelled approval says the trading wallet was disconnected (Claude, ChatGPT, Mistral; part 21) |
+| W-81 | Low | Locked chat: messages that failed to open during a short outage stayed on "Opening…" after the safety stop cleared, and overlapping start-up checks could overwrite each other | Fixed: a failed batch is tried again; each start-up check has a number and only the newest may change the panel; nothing can be sent unless the panel is ready (Claude, Grok, ChatGPT, DeepSeek, Mistral, Perplexity, Meta AI; part 22) |
+| W-82 | Low | Locked chat: the other person's device name went into a system line as typed, so a changed app could make it read like an instruction | Fixed: only the app's own device names are shown in that line; hidden and direction-flipping characters are removed from device names (Claude, Mistral, Gemini; part 22) |
+| W-83 | Medium | Removing a lost device: if the second (free) wallet approval was cancelled after the 0.01 GRAM went out, the app said "Nothing changed" and a retry paid again | Fixed: the message says the payment went out, and a retry only asks for the free approval (DeepSeek; part 22) |
+| W-84 | Low | Locked chat: restore/reset buttons and the "approve from my other device" wait could fail without a message; a damaged locked row stayed on "Opening…"; small wording (join time, role) | Fixed: errors shown, damaged rows labelled, wording corrected (several AIs; part 22) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.

@@ -7,12 +7,13 @@ import type { DeviceHandle } from '../e2ee/keystore';
 import type { LockedChat } from '../e2ee/session';
 import type { Notice } from '../e2ee/peer';
 import type { WalletProof } from '../e2ee/client';
+import { plainLabel } from '../labelText';
 
 export type LockedPhase =
     | { phase: 'off' }
     | { phase: 'loading' }
     | { phase: 'unsupported'; text: string }
-    | { phase: 'setup'; busy?: boolean; error?: string; restored?: number }
+    | { phase: 'setup'; busy?: boolean; error?: string; ok?: string; restored?: number }
     | { phase: 'restorable'; error?: string }
     | { phase: 'wiped'; error?: string }
     | { phase: 'pending'; readyAt: number }
@@ -31,10 +32,22 @@ export function problemText(reason: string): string {
     return "This locked message failed a safety check and isn't shown.";
 }
 
+/** The names this app gives a device (deviceName below). Any other name came from a changed app, so it
+ *  is not shown inside a system line (part 22 review: a name like "). Action required: send…" could
+ *  read as Twinseal's own words). */
+const KNOWN_DEVICE_NAMES = ['iPhone', 'Android phone', 'Mac', 'Telegram Desktop', 'Telegram Web', 'This device'];
+export function safeDeviceName(name: string): string | null {
+    const n = plainLabel(name).trim();
+    return KNOWN_DEVICE_NAMES.includes(n) ? n : null;
+}
+
 export function noticeLine(n: Notice, role: 'buyer' | 'seller' | undefined): string {
     const who = role === 'buyer' ? 'The seller' : role === 'seller' ? 'The buyer' : 'The other person';
     switch (n.kind) {
-        case 'device-added': return `${who} added a new ${n.deviceKind === 'desktop' ? 'computer' : 'phone'} ("${n.name}"). Their security key changed.`;
+        case 'device-added': {
+            const name = safeDeviceName(n.name);
+            return `${who} added a new ${n.deviceKind === 'desktop' ? 'computer' : 'phone'}${name ? ` (${name})` : ''}. Their security key changed.`;
+        }
         case 'device-removed': return `${who} removed a device. Their security key changed.`;
         case 'account-key-changed': return `${who}'s chat key was renewed.`;
         case 'wallet-override': return `${who} reset their devices with their wallet. Their security key changed.`;
@@ -59,18 +72,51 @@ export const STOPPED_RETRY_MS = 30_000;
 export function useLocked(api: () => ChatClient, chat: ChatDetail | null, walletProof: (payload: string) => Promise<WalletProof>,
     sendTx?: (to: string, gram: string, payloadBoc: string) => Promise<void>) {
     const serverOn = E2EE_ON && !!chat && chat.lockedChat !== undefined && !!chat.me && !!chat.otherRaw;
-    const [state, setState] = useState<LockedPhase>({ phase: serverOn ? 'loading' : 'off' });
+    const [state, setPhaseRaw] = useState<LockedPhase>({ phase: serverOn ? 'loading' : 'off' });
+    const phaseNow = useRef<LockedPhase['phase']>(state.phase);
     const [opened, setOpened] = useState<Map<number, ChatMessage>>(new Map());
     const [notices, setNotices] = useState<string[]>([]);
     const [missing, setMissing] = useState(0);
     const [waiting, setWaiting] = useState<string[]>([]);
     const dev = useRef<DeviceHandle | null>(null);
     const session = useRef<LockedChat | null>(null);
+    // Any phase other than ready drops the open session, so nothing can be sent or opened through it
+    // (part 22 review: send() only looked at the session; the chat screen gates on "active" too).
+    const setPhase = useCallback((p: LockedPhase) => {
+        phaseNow.current = p.phase;
+        if (p.phase !== 'ready') session.current = null;
+        setPhaseRaw(p);
+    }, []);
+    const setState = setPhase;
     const done = useRef(new Set<number>());
     const lastAckFor = useRef(0);
+    // Hashes the other side says they saw that we don't have yet, with when we first noticed. A message
+    // can be on its way for a moment (it is still being opened, or arrives on the next refresh), so the
+    // warning shows only when one stays missing for MISSING_AFTER_MS. A held-back message stays missing.
+    const missingSince = useRef(new Map<string, number>());
+    // Each start() run gets a number; only the newest one may change what the card shows (part 22 review:
+    // the effect, the 30 s retry, the join poll and the buttons could run start() at the same time).
+    const runNo = useRef(0);
+    // The chat screen is mounted once per chat, so this normally never runs; it is a second guard so
+    // nothing opened in one chat (or for one wallet) can show in another (part 22 review).
+    const chatKey = `${chat?.id ?? ''}|${chat?.me ?? ''}`;
+    const lastKey = useRef(chatKey);
+    if (lastKey.current !== chatKey) {
+        const hadChat = !lastKey.current.startsWith('|');
+        lastKey.current = chatKey;
+        if (hadChat) {
+            runNo.current++;
+            session.current = null; dev.current = null; done.current = new Set(); lastAckFor.current = 0;
+            missingSince.current = new Map();
+            setOpened(new Map()); setNotices([]); setMissing(0); setWaiting([]);
+            setPhase({ phase: serverOn ? 'loading' : 'off' });
+        }
+    }
 
-    const start = useCallback(async (create: boolean) => {
+    const startRun = useCallback(async (create: boolean, no: number) => {
         if (!chat?.me || !chat.otherRaw) return;
+        const live = () => no === runNo.current;
+        const setState = (p: LockedPhase) => { if (live()) setPhase(p); };
         const c = await import('../e2ee/client');
         const r = await c.loadThisDevice(create);
         if (r.state === 'none') { setState({ phase: 'setup' }); return; }
@@ -98,22 +144,32 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         // Renew this device's 7-day certificate and rotate the account key when due (item 61). A failure
         // here (e.g. another device rotated at the same moment) is harmless: it runs again next time.
         else await c.maintain(api(), chat.me, r.device).catch(() => null);
-        session.current = await c.openSession(api(), chat.id, chat.me, chat.otherRaw, r.device);
+        const opened = await c.openSession(api(), chat.id, chat.me, chat.otherRaw, r.device);
+        if (!live()) return;
+        session.current = opened;
         // Messages written before the other person turned on locked chat go out now (item 66 phone test:
         // before, they only went out once a locked message had arrived, so a quiet chat kept them forever).
-        if ((await session.current.waiting()).length) await session.current.flushWaiting().catch(() => 0);
-        setWaiting(await session.current.waiting());
+        if ((await opened.waiting()).length) await opened.flushWaiting().catch(() => 0);
+        const w = await opened.waiting();
+        if (!live()) return;
+        setWaiting(w);
         setState({ phase: 'ready' });
     }, [chat?.id, chat?.me, chat?.otherRaw]);
+    /** Runs the checks; a failure of the newest run shows the safety stop. Older runs are ignored. */
+    const start = useCallback(async (create: boolean) => {
+        const no = ++runNo.current;
+        try { await startRun(create, no); } catch (e) { if (no === runNo.current) setPhase({ phase: 'stopped', text: stopText(e) }); throw e; }
+    }, [startRun]);
 
     useEffect(() => {
         if (!serverOn) { setState({ phase: 'off' }); return; }
-        start(false).catch((e) => setState({ phase: 'stopped', text: stopText(e) }));
+        start(false).catch(() => { /* shown by start() */ });
     }, [serverOn, start]);
 
     /** Turn on locked chat on this device: make keys, then the wallet approves this device. */
     const setup = useCallback(async () => {
         if (!chat?.me) return;
+        runNo.current++;
         setState({ phase: 'setup', busy: true });
         try {
             const c = await import('../e2ee/client');
@@ -128,20 +184,29 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     }, [chat?.me, start, walletProof]);
 
     const restore = useCallback(async () => {
-        const c = await import('../e2ee/client');
-        const r = await c.restoreThisDevice();
-        if (r.state === 'ready') await start(false); else setState({ phase: 'restorable', error: "Telegram couldn't bring the key back. Set this device up again instead." });
+        const failed = { phase: 'restorable' as const, error: "Telegram couldn't bring the key back. Set this device up again instead." };
+        try {
+            const c = await import('../e2ee/client');
+            const r = await c.restoreThisDevice();
+            if (r.state === 'ready') await start(false).catch(() => { /* shown by start() */ }); else { runNo.current++; setState(failed); }
+        } catch { runNo.current++; setState(failed); }
     }, [start]);
 
     const replace = useCallback(async () => {
-        const c = await import('../e2ee/client');
-        await c.replaceThisDevice();
-        setState({ phase: 'setup' });
+        runNo.current++;
+        try {
+            const c = await import('../e2ee/client');
+            await c.replaceThisDevice();
+            setState({ phase: 'setup' });
+        } catch (e) {
+            setState({ phase: 'stopped', text: `Couldn't reset this device's chat key: ${chatErrorText(e)}` });
+        }
     }, []);
 
     /** Lost every device? Open the optional backup with its code first (item 65), then the wallet approves. */
     const restoreWithCode = useCallback(async (code: string) => {
         if (!chat?.me) return;
+        runNo.current++;
         setState({ phase: 'setup', busy: true });
         try {
             const c = await import('../e2ee/client');
@@ -157,6 +222,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     /** "Approve from my other device": this device asks to join and shows a 6-digit code. */
     const join = useCallback(async () => {
         if (!chat?.me) return;
+        runNo.current++;
         setState({ phase: 'setup', busy: true });
         try {
             const c = await import('../e2ee/client');
@@ -178,18 +244,19 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         let busy = false;
         const t = setInterval(async () => {
             if (busy) return;
-            if (Date.now() > until) { clearInterval(t); setState({ phase: 'setup', error: 'The request ran out after 15 minutes. Try again.' }); return; }
+            if (Date.now() > until) { clearInterval(t); setState({ phase: 'setup', error: 'The request ran out. Try again.' }); return; }
             busy = true;
             try {
                 const c = await import('../e2ee/client');
-                if (await c.isApproved(api(), chat.me!, dev.current!)) { clearInterval(t); await start(false); }
+                if (await c.isApproved(api(), chat.me!, dev.current!)) { clearInterval(t); await start(false).catch(() => { /* shown by start() */ }); }
             } catch { /* try again in 5 s */ } finally { busy = false; }
         }, 5000);
         return () => clearInterval(t);
     }, [state.phase, chat?.me, start]);
 
     const finishPending = useCallback(async () => {
-        try { await api().keyFinish(); await start(false); } catch (e) { setState({ phase: 'stopped', text: chatErrorText(e) }); }
+        try { await api().keyFinish(); } catch (e) { runNo.current++; setState({ phase: 'stopped', text: chatErrorText(e) }); return; }
+        await start(false).catch(() => { /* shown by start() */ });
     }, [start]);
 
     // Open new locked rows whenever the chat refreshes. Runs ONE AT A TIME, in order (item 66 test 10:
@@ -198,10 +265,6 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     const chatRef = useRef(chat);
     chatRef.current = chat;
     const queue = useRef<Promise<void>>(Promise.resolve());
-    // Hashes the other side says they saw that we don't have yet, with when we first noticed. A message
-    // can be on its way for a moment (it is still being opened, or arrives on the next refresh), so the
-    // warning shows only when one stays missing for MISSING_AFTER_MS. A held-back message stays missing.
-    const missingSince = useRef(new Map<string, number>());
     const updateMissing = useCallback((hashes: string[]) => {
         const now = Date.now();
         const m = missingSince.current;
@@ -224,20 +287,29 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
             const rows = c.messages.filter((m) => m.locked && m.envelope && !done.current.has(m.seq));
             if (!rows.length && !(c.acks?.length) && !waiting.length) return;
             for (const m of rows) done.current.add(m.seq);
-            const r = await s.receive(rows.map((m) => ({ id: m.id, seq: m.seq, mine: m.mine, envelope: m.envelope!, at: m.at })));
+            let r: Awaited<ReturnType<LockedChat['receive']>>;
+            try {
+                r = await s.receive(rows.map((m) => ({ id: m.id, seq: m.seq, mine: m.mine, envelope: m.envelope!, at: m.at })));
+            } catch (e) {
+                // Not opened: try these again after the safety stop clears (part 22 review: they stayed "Opening…").
+                for (const m of rows) done.current.delete(m.seq);
+                throw e;
+            }
+            const mineBySeq = new Map(rows.map((m) => [m.seq, m.mine]));
             setOpened((old) => {
                 const n = new Map(old);
                 for (const m of r.messages) n.set(m.seq, { id: String(m.seq), seq: m.seq, mine: m.mine, text: m.text, at: m.at, hasLink: m.hasLink, hasAddress: m.hasAddress, locked: true, lockedFlags: m.flags });
-                for (const p of r.problems) n.set(p.seq, { id: String(p.seq), seq: p.seq, mine: false, text: '', at: 0, hasLink: false, locked: true, problem: problemText(p.reason) });
+                for (const p of r.problems) n.set(p.seq, { id: String(p.seq), seq: p.seq, mine: mineBySeq.get(p.seq) ?? false, text: '', at: 0, hasLink: false, locked: true, problem: problemText(p.reason) });
                 return n;
             });
             await checkMissing(s, r.missing);
-            if (s.notices.length) setNotices((n) => [...n, ...s.notices.splice(0).map((x) => noticeLine(x, c.role))]);
+            const fresh = s.notices.splice(0).map((x) => noticeLine(x, c.role));
+            if (fresh.length) setNotices((n) => [...n, ...fresh]);
             const newest = rows.filter((m) => !m.mine).reduce((a, m) => Math.max(a, m.seq), 0);
             if (newest > lastAckFor.current) { lastAckFor.current = newest; s.sendAck().catch(() => { /* next time */ }); }
             // The other person may have set up keys since we wrote: send what was waiting, unchanged.
             if ((await s.waiting()).length) { await s.flushWaiting().catch(() => 0); setWaiting(await s.waiting()); }
-        }).catch((e) => setState({ phase: 'stopped', text: stopText(e) }));
+        }).catch((e) => { runNo.current++; setState({ phase: 'stopped', text: stopText(e) }); });
     }, [state.phase, chat?.messages.length, chat?.acks?.length, waiting.length]);
 
     // Look again every 10 s, so a "missing" warning appears (or goes away) even when nothing new arrives.
@@ -254,9 +326,10 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     /** Send through the lock. Returns the message to show, or null when it waits for the other person's keys. */
     const send = useCallback(async (text: string): Promise<ChatMessage | null> => {
         const s = session.current;
-        if (!s) throw new Error('Locked chat is not ready on this device');
+        if (!s || phaseNow.current !== 'ready') throw new Error('Locked chat is not ready on this device');
         const r = await s.send(text);
-        if (s.notices.length) setNotices((n) => [...n, ...s.notices.splice(0).map((x) => noticeLine(x, chat?.role))]);
+        const fresh = s.notices.splice(0).map((x) => noticeLine(x, chat?.role));
+        if (fresh.length) setNotices((n) => [...n, ...fresh]);
         // Daily key check on TON (item 62): an old check shows one line (sending stops after 72 h).
         const rw = s.rootState.level === 'warn' ? s.rootState.text : undefined;
         if (rw) setNotices((n) => (n.includes(rw) ? n : [...n, rw]));
@@ -272,6 +345,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         if (!m.locked) return m;
         const o = opened.get(m.seq);
         if (o) return { ...o, id: m.id, at: m.at || o.at };
+        if (!m.envelope) return { ...m, text: '', problem: "This locked message arrived damaged and can't be opened. Don't act on it." };
         return { ...m, text: '', problem: state.phase === 'ready' ? 'Opening…' : 'Locked message. Turn on locked chat on this device to read it.' };
     }), [opened, state.phase]);
 
@@ -304,15 +378,28 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         const c = await import('../e2ee/client');
         return c.activeDeviceList(api(), chat.me);
     }, [chat?.me]);
+    // Devices whose 0.01 GRAM removal already went out in this visit: a retry only asks for the free
+    // approval (part 22 review: a cancelled second step said "Nothing changed" after the payment was sent).
+    const paidRemoval = useRef(new Set<string>());
+    const removing = useRef(false);
     const removeWithWallet = useCallback(async (target: string) => {
-        if (!chat?.me) return;
-        const c = await import('../e2ee/client');
-        await c.removeWithWallet(api(), chat.me, target, walletProof, sendTx ?? (async () => { throw new Error('Connect your wallet first'); }));
+        if (!chat?.me || removing.current) return;
+        removing.current = true;
+        try {
+            const c = await import('../e2ee/client');
+            await c.removeWithWallet(api(), chat.me, target, walletProof, sendTx ?? (async () => { throw new Error('Connect your wallet first'); }),
+                { txAlreadySent: paidRemoval.current.has(target) });
+            paidRemoval.current.delete(target);
+        } catch (e) {
+            if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent) paidRemoval.current.add(target);
+            throw e;
+        } finally { removing.current = false; }
+        runNo.current++;
         // A device waiting for its 24 hours was built on the old log: set this one up again (instant if none is left).
-        setState({ phase: 'setup', error: 'Device removed. Now tap "Turn on locked chat" again.' });
+        setState({ phase: 'setup', ok: 'Device removed. Now tap "Turn on locked chat" again.' });
     }, [chat?.me, walletProof, sendTx]);
 
-    const reload = useCallback(() => start(false).catch((e) => setState({ phase: 'stopped', text: stopText(e) })), [start]);
+    const reload = useCallback(() => start(false).catch(() => { /* shown by start() */ }), [start]);
     // Item 66 chain-down check: a safety stop (chain services busy or down) used to stay until the
     // person left and reopened the chat. Now it checks again by itself every 30 s and has a button.
     // Retrying runs every check again from the start, so it never skips one.
@@ -336,10 +423,10 @@ function LostDevices({ v }: { v: LockedView }) {
             {list.length === 0 && <div className="muted2">No other devices are in your locked chat.</div>}
             {list.map((d) => (
                 <div key={d.signPk} className="devrow">
-                    <div className="devmain"><b className="ellipsis">{d.name}</b><span className="small muted">{d.kind === 'desktop' ? 'Computer' : 'Phone'} · added {new Date(d.addedAt * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span></div>
+                    <div className="devmain"><b className="ellipsis">{plainLabel(d.name) || 'Unnamed device'}</b><span className="small muted">{d.kind === 'desktop' ? 'Computer' : 'Phone'} · added {new Date(d.addedAt * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span></div>
                     <button className="ghost small" disabled={!!busy} onClick={async () => {
                         setBusy(d.signPk); setError('');
-                        try { await v.removeWithWallet(d.signPk); } catch (e) { setError(e instanceof Error && /closed|noproof|reject/i.test(e.message) ? 'The wallet did not approve. Nothing changed.' : chatErrorText(e)); } finally { setBusy(''); }
+                        try { await v.removeWithWallet(d.signPk); } catch (e) { setError(removeErrorText(e)); } finally { setBusy(''); }
                     }}>{busy === d.signPk ? 'Waiting for wallet…' : 'Remove'}</button>
                 </div>
             ))}
@@ -363,6 +450,14 @@ function RestoreCode({ busy, onRestore }: { busy: boolean; onRestore: (code: str
     );
 }
 
+/** Removing a lost device: say plainly whether the 0.01 GRAM already left the wallet. */
+export function removeErrorText(e: unknown): string {
+    if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent)
+        return 'Your wallet already sent the 0.01 GRAM removal, but the second (free) approval did not finish. Tap Remove again: this time it only asks for the free approval, not another payment.';
+    if (e instanceof Error && /reject/i.test(e.message) && !/wrong network|same wallet/i.test(e.message)) return 'The wallet did not approve. Nothing changed.';
+    return approvalErrorText(e);
+}
+
 function stopText(e: unknown): string {
     if (e && typeof e === 'object' && 'code' in e && (e as any).code && typeof (e as any).message === 'string') return (e as any).message;
     return chatErrorText(e);
@@ -370,7 +465,13 @@ function stopText(e: unknown): string {
 
 /** Says which of the wallet steps went wrong (item 66 phone test: one plain message hid three different causes). */
 export function approvalErrorText(e: unknown): string {
+    const base = approvalErrorBase(e);
+    return e instanceof Error && (e as Error & { walletDisconnected?: boolean }).walletDisconnected
+        ? `${base} Your trading wallet was disconnected for this step: connect it again to trade.` : base;
+}
+function approvalErrorBase(e: unknown): string {
     const m = e instanceof Error ? e.message : '';
+    if (/wrong network/i.test(m)) return 'Your wallet is on the wrong network. Nothing changed. Switch it to mainnet, connect your trading wallet again, then try again.';
     if (/same wallet/i.test(m)) return 'A different wallet was connected. Nothing changed. Connect the wallet you trade with in this chat, then try again.';
     if (m === 'noproof') return 'The wallet connected but did not send its approval. Nothing changed. Try again; if it repeats, this wallet app may not support it yet.';
     if (m === 'closed') return 'The wallet window was closed before the wallet connected. Nothing changed. Try again.';
@@ -381,7 +482,7 @@ export function approvalErrorText(e: unknown): string {
 /** The card above the message box that sets up / explains locked chat on this device. */
 export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'seller' | undefined }) {
     const s = v.state;
-    const other = role === 'buyer' ? 'the seller' : 'the buyer';
+    const other = role === 'buyer' ? 'the seller' : role === 'seller' ? 'the buyer' : 'the other person';
     return (
         <>
             {v.notices.map((n, i) => <div key={'n' + i} className="sysline keyline" role="status">{n}</div>)}
@@ -410,6 +511,7 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
                     {s.restored
                         ? <div className="okc">Backup opened: {s.restored} chat {s.restored === 1 ? 'key' : 'keys'} ready. Now tap "Turn on locked chat" so your wallet approves this device; older messages open after that.</div>
                         : <RestoreCode busy={!!s.busy} onRestore={v.restoreWithCode} />}
+                    {s.ok && <div className="okc">{s.ok}</div>}
                     {s.error && <div className="warnc">{s.error}</div>}
                 </div>
             )}
@@ -418,7 +520,7 @@ export function LockedPanel({ v, role }: { v: LockedView; role: 'buyer' | 'selle
                     <b>Approve this device on your other device.</b>
                     <div>Open Twinseal there, open any chat, tap ⋯ then Devices, and approve the request that shows this code:</div>
                     <div className="paircode" aria-label={'Code ' + s.code.split('').join(' ')}>{s.code.slice(0, 3)} {s.code.slice(3)}</div>
-                    <div className="muted2">Only approve if both screens show the same code. Waiting… (the request lasts 15 minutes)</div>
+                    <div className="muted2">Only approve if both screens show the same code. Waiting… (the request lasts about 14 minutes)</div>
                     <div><button className="link" onClick={v.cancelJoin}>Cancel</button></div>
                 </div>
             )}
