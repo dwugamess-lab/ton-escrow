@@ -740,8 +740,11 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     // A ref, not state: two fast taps can't both get past it before the button turns off (part 23B, ChatGPT).
     const escrowLock = useRef(false);
     // What the screen shows right now, read again after the blockchain check, which takes a moment (part 23B).
-    const live = useRef({ key: '', ready: false, pin: '' });
-    live.current = { key: armKey, ready: escrowReady, pin: pinErr };
+    const live = useRef({ key: '', ready: false, pin: '', shown });
+    live.current = { key: armKey, ready: escrowReady, pin: pinErr, shown };
+    // Leaving the chat while the item is checked opens nothing afterwards (part 23B round 2, Meta).
+    const gone = useRef(false);
+    useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
     const startEscrow = async () => {
         // A pin stop stops everything here, Start escrow included, until the chat is opened again (whole-picture review).
         if (pinErr) { setNote(pinErr); return; }
@@ -758,12 +761,16 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         setTapCheck(true);
         try {
             const info = await nftData(itemAddr).catch(() => null);
+            if (gone.current) return;
             const raw = info ? info.owner.toRawString() : null;
             setOwner({ raw, at: Math.floor(Date.now() / 1000) });
             if (holding(raw, pair, itemTrades).state !== 'ok') { setNote(raw === null ? "Couldn't read who holds the item just now. Nothing was opened. Try again." : 'The item just moved. Nothing was opened.'); return; }
             // Anything that changed while the blockchain answered (a new price, another chat, a pin stop) wins.
             if (live.current.pin) { setNote(live.current.pin); return; }
             if (live.current.key !== tapKey || !live.current.ready) { setNote('The proposal changed while the item was checked. Nothing was opened. Check the latest price above.'); return; }
+            // Expiry alone may not re-render, so the proposal is read again at this moment (part 23B round 2, ChatGPT).
+            const again = latestProposal(usable(live.current.shown));
+            if (!again || again.seq !== now.seq || again.gram !== now.gram) { setNote('That proposal has expired or changed. Nothing was opened. Check the latest price above.'); return; }
         } finally { escrowLock.current = false; setTapCheck(false); }
         onStartEscrow({ role, nft: itemAddr, other, gram: now.gram });
     };

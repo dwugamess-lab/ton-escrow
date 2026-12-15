@@ -30,6 +30,13 @@ export function deviceRemoveErrorText(e: unknown, name: string): string {
     return e instanceof Error && (e as Error & { walletDisconnected?: boolean }).walletDisconnected
         ? `${base} Your trading wallet was disconnected for this step: connect it again to trade.` : base;
 }
+/** Approve's own plain texts ("That code doesn't match…") are shown as they are; anything else keeps the
+ *  usual chat text. Before this, a wrong code showed "Chat is unreachable" (part 23B round 2, Perplexity). */
+export function approveErrorText(e: unknown): string {
+    if (e instanceof Error && / Nothing was approved\./.test(e.message)) return e.message;
+    return chatErrorText(e);
+}
+
 function removeErrorBase(e: unknown, name: string): string {
     // A safety check (tampered or forked keys) stopped it after the payment: say both, never "tap again" alone (part 23B).
     if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent && isTamperStop(e))
@@ -99,7 +106,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     const approve = (j: JoinRow, typed: string) => run(async () => {
         const c = await import('../e2ee/client');
         await c.approveJoin(api(), v.me, v.device()!, j.rid, typed);
-    });
+    }, undefined, approveErrorText);
     /** "Make the code": this device adds its random half; the code appears once the new device answers (item 67 review, H3). */
     const showCode = (j: JoinRow) => run(async () => {
         const c = await import('../e2ee/client');

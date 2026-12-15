@@ -88,7 +88,7 @@ describe('part 23B round 1', () => {
         expect(chat).toMatch(/if \(tapCheck \|\| escrowLock\.current \|\| !pair\) return;/);
         expect(chat).toMatch(/finally \{ escrowLock\.current = false; setTapCheck\(false\); \}/);
         const i = chat.indexOf('const info = await nftData(itemAddr)', chat.indexOf('const startEscrow'));
-        const after = chat.slice(i, i + 1200);
+        const after = chat.slice(i, i + 1800);
         expect(after).toMatch(/if \(live\.current\.pin\)/);
         expect(after).toMatch(/live\.current\.key !== tapKey \|\| !live\.current\.ready/);
         expect(after.indexOf('live.current.key')).toBeLessThan(after.indexOf('onStartEscrow('));
@@ -128,5 +128,37 @@ describe('part 23B round 1, DeepSeek', () => {
         expect(devices).toMatch(/revokeTxSent && isTamperStop\(e\)\)\n\s+return `Your wallet already sent the 0\.01 GRAM, but a safety check stopped/);
         expect(client).not.toMatch(/REVOKE_ADDRESS && removalPaid/);
         expect(read('app/src/ui/Older.tsx')).toMatch(/from \$\{when\(Math\.min\(\.\.\.plain\.map\(\(m\) => m\.at\)\)\)\} to \$\{when\(Math\.max/);
+    });
+});
+
+describe('part 23B round 2, Perplexity', () => {
+    it("approve's own texts reach the person (a wrong code no longer shows \"Chat is unreachable\")", () => {
+        expect(devices).toMatch(/await c\.approveJoin\(api\(\), v\.me, v\.device\(\)!, j\.rid, typed\);\n\s+\}, undefined, approveErrorText\);/);
+        const i = devices.indexOf('export function approveErrorText');
+        const body = devices.slice(i, i + 300);
+        expect(body).toMatch(/\/ Nothing was approved\\\.\/\.test\(e\.message\)\) return e\.message;/);
+        expect(body).toMatch(/return chatErrorText\(e\);/);
+        // every approve refusal in client.ts carries the phrase the sheet passes through
+        const throws = client.match(/throw new Error\([^)]*Nothing was approved[^)]*\)/g) || [];
+        expect(throws.length).toBeGreaterThanOrEqual(3);
+    });
+});
+
+describe('part 23B round 2, Meta', () => {
+    it('leaving the chat while the item is checked opens no escrow form', () => {
+        const chat = read('app/src/ui/Chat.tsx');
+        expect(chat).toMatch(/useEffect\(\(\) => \{ gone\.current = false; return \(\) => \{ gone\.current = true; \}; \}, \[\]\);/);
+        expect(chat).toMatch(/const info = await nftData\(itemAddr\)\.catch\(\(\) => null\);\n\s+if \(gone\.current\) return;/);
+    });
+});
+
+describe('part 23B round 2, ChatGPT', () => {
+    it('the proposal is read again after the blockchain check, so one that expired meanwhile opens nothing', () => {
+        const chat = read('app/src/ui/Chat.tsx');
+        expect(chat).toMatch(/live\.current = \{ key: armKey, ready: escrowReady, pin: pinErr, shown \};/);
+        const i = chat.indexOf('const info = await nftData(itemAddr)', chat.indexOf('const startEscrow'));
+        const body = chat.slice(i, i + 1800);
+        expect(body).toMatch(/const again = latestProposal\(usable\(live\.current\.shown\)\);\n\s+if \(!again \|\| again\.seq !== now\.seq \|\| again\.gram !== now\.gram\)/);
+        expect(body.indexOf('const again')).toBeLessThan(body.indexOf('finally'));
     });
 });
