@@ -162,3 +162,13 @@ describe('part 23B round 2, ChatGPT', () => {
         expect(body.indexOf('const again')).toBeLessThan(body.indexOf('finally'));
     });
 });
+
+describe('part 23B round 2, Mistral', () => {
+    it('the Locked card also says "already paid, safety stop, don\'t retry" for a tamper stop after the payment', () => {
+        const l = read('app/src/ui/Locked.tsx');
+        const i = l.indexOf('export function removeErrorText');
+        const body = l.slice(i, i + 1200);
+        expect(body).toMatch(/revokeTxSent && isTamperStop\(e\)\)\n\s+return `Your wallet already sent the 0\.01 GRAM, but a safety check stopped the removal: \$\{stopText\(e\)\} Don't retry until this is cleared\.`;/);
+        expect(body.indexOf('isTamperStop(e)')).toBeLessThan(body.indexOf('Tap Remove again'));
+    });
+});

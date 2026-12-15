@@ -528,6 +528,9 @@ function RestoreCode({ busy, onRestore }: { busy: boolean; onRestore: (code: str
 export function removeErrorText(e: unknown): string {
     // Paid and approved, but the blockchain doesn't show it yet: the client's own words say what is known.
     if (e instanceof Error && /^Your wallet sent the removal/.test(e.message)) return e.message;
+    // A safety check stopped it after the payment: say both, never "tap again" alone (part 23B round 2, Mistral).
+    if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent && isTamperStop(e))
+        return `Your wallet already sent the 0.01 GRAM, but a safety check stopped the removal: ${stopText(e)} Don't retry until this is cleared.`;
     if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent)
         return 'Your wallet already sent the 0.01 GRAM removal, but the second (free) approval did not finish. Tap Remove again: this time it only asks for the free approval, not another payment.';
     if (e instanceof Error && /reject/i.test(e.message) && !/wrong network|same wallet/i.test(e.message)) return 'The wallet did not approve. Nothing changed.';
