@@ -110,3 +110,15 @@ describe('part 21 debate: follow-ups', () => {
         expect(locked).toMatch(/if \(\/wrong network\/i\.test\(m\)\)/);
     });
 });
+
+describe('part 21 debate: DeepSeek S and T', () => {
+    it('Start escrow reads who holds the item again at the tap', () => {
+        expect(chat).toMatch(/const info = await nftData\(itemAddr\)\.catch\(\(\) => null\);\n\s*const raw = info \? info\.owner\.toRawString\(\) : null;/);
+        expect(chat).toMatch(/if \(holding\(raw, pair, itemTrades\)\.state !== 'ok'\)/);
+        expect(chat).toMatch(/The item just moved\. Nothing was opened\./);
+    });
+    it("a buyer is told when the seller's listing holds the item", () => {
+        expect(chat).toMatch(/role === 'buyer' && hold\.state === 'ok' && hold\.where === 'listing'/);
+        expect(chat).toMatch(/You can withdraw your offer any time in My trades/);
+    });
+});

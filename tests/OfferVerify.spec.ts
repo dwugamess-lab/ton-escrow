@@ -60,7 +60,7 @@ describe('signing screens never pick up the wrong listing or a last-second price
     it('chat Start escrow ignores flagged proposals, waits after a price change, and warns above the listing', () => {
         const chat = src('app/src/ui/Chat.tsx');
         expect(chat).toMatch(/latestProposal\(shown\.filter\(\(m\) => !m\.problem && !m\.lockedFlags\?\.includes\('removed-device'\) && !m\.lockedFlags\?\.includes\('out-of-order'\)\)\)/);
-        expect(chat).toContain('disabled={!escrowReady}');
+        expect(chat).toContain('disabled={!escrowReady || tapCheck}');
         expect(chat).toContain("hold.state !== 'ok' || !escrowReady) return;");
         expect(chat).toContain('That is more than the listed price');
     });

@@ -666,13 +666,23 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
         if (await send(formatProposal(g, pHours))) setProposing(false);
     };
     const giftLine = useGiftOrigin(itemAddr);
-    const startEscrow = () => {
+    const [tapCheck, setTapCheck] = useState(false);
+    const startEscrow = async () => {
         if (!chat || !offerNow || !onStartEscrow || !role || hold.state !== 'ok' || !escrowReady) return;
+        if (tapCheck || !pair) return;
         // Checked again at the moment of the tap: the proposal may have expired while the screen sat still.
         const now = latestProposal(usable(shown));
         if (!now || now.seq !== offerNow.seq || now.gram !== offerNow.gram) { setNote('That proposal has expired or changed. Nothing was opened. Check the latest price above.'); return; }
         const other = addrOf(chat.other);
         if (!itemAddr || !other) { setNote("This chat's item or address can't be read, so Start escrow is off."); return; }
+        // And who holds the item, read fresh from the blockchain at the tap (8-AI review, part 21 debate).
+        setTapCheck(true);
+        try {
+            const info = await nftData(itemAddr).catch(() => null);
+            const raw = info ? info.owner.toRawString() : null;
+            setOwner({ raw, at: Math.floor(Date.now() / 1000) });
+            if (holding(raw, pair, itemTrades).state !== 'ok') { setNote(raw === null ? "Couldn't read who holds the item just now. Nothing was opened. Try again." : 'The item just moved. Nothing was opened.'); return; }
+        } finally { setTapCheck(false); }
         onStartEscrow({ role, nft: itemAddr, other, gram: now.gram });
     };
     return (
@@ -767,7 +777,8 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
                         </div>
                     ) : hold.state === 'ok' ? (
                         <div className="escrowbar">
-                            <button className="btn lockbtn" disabled={!escrowReady} onClick={startEscrow}><LockIcon />Start escrow at {offerNow.gram} GRAM</button>
+                            <button className="btn lockbtn" disabled={!escrowReady || tapCheck} onClick={startEscrow}><LockIcon />{tapCheck ? 'Checking the item…' : `Start escrow at ${offerNow.gram} GRAM`}</button>
+                            {role === 'buyer' && hold.state === 'ok' && hold.where === 'listing' && <div className="small muted center">The seller's listing holds this item, so your offer can only complete after they cancel the listing and accept. You can withdraw your offer any time in My trades{listing ? `, or buy the listing now at ${gramText(listing.priceNano)} GRAM` : ''}.</div>}
                             {aboveListing && listing && <div className="small warnc center">That is more than the listed price ({gramText(listing.priceNano)} GRAM). Buying the listing costs less.</div>}
                             <div className="small muted center">{role === 'buyer'
                                 ? 'Opens the offer form, filled in. You confirm in your wallet.'
