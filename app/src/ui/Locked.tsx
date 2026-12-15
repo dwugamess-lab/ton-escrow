@@ -140,6 +140,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
         if (hadChat) {
             runNo.current++;
             session.current = null; dev.current = null; done.current = new Set(); lastAckFor.current = 0;
+            ticket.current = null; // a join started for the old chat or wallet holds its secret half: drop it (part 23B)
             missingSince.current = new Map();
             setOpened(new Map()); setNotices([]); setMissing(0); setWaiting([]); setOtherWaiting(null);
             setPhase({ phase: serverOn ? 'loading' : 'off' });
@@ -243,6 +244,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     }, [chat?.me, start, walletProof]);
 
     const restore = useCallback(async () => {
+        runNo.current++; // a queued check must not change the card while Telegram brings the key back (part 23B)
         const failed = { phase: 'restorable' as const, error: "Telegram couldn't bring the key back. Set this device up again instead." };
         try {
             const c = await import('../e2ee/client');
@@ -441,6 +443,7 @@ export function useLocked(api: () => ChatClient, chat: ChatDetail | null, wallet
     const removeWithWallet = useCallback(async (target: string) => {
         if (!chat?.me || removing.current) return;
         removing.current = true;
+        runNo.current++; // a queued check must not swap the card while the wallet is open (part 23B)
         try {
             const c = await import('../e2ee/client');
             await c.removeWithWallet(api(), chat.me, target, walletProof, sendTx ?? (async () => { throw new Error('Connect your wallet first'); }));

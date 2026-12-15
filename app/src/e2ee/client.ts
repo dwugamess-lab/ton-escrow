@@ -18,6 +18,7 @@ import {
 import { MAINNET_PROVIDERS, PeerEnv, Pin, TESTNET_PROVIDERS, checkPeerLog } from './peer';
 import { DeviceStore, LockedChat, Transport, accountKeysFor } from './session';
 import { JoinRow, JoinTicket, answerJoin, joinCode, joinRows, startJoin } from './pairing';
+import { approveCheck } from './deviceCheck';
 import { isSealedName, kindName, logDeviceName, ownDeviceName } from './devname';
 import { Address } from '@ton/core';
 
@@ -396,11 +397,19 @@ export async function askToJoin(api: ChatClient, device: DeviceHandle, name: str
 }
 
 /** An existing device approves a join request (instant: no 24 h wait, it's signed by a device). */
-export async function approveJoin(api: ChatClient, me: string, device: DeviceHandle, join: JoinRow): Promise<void> {
-    // Only after both halves are in and the code was shown on both screens (item 67 review, H3).
-    if (join.state !== 'ready' || !join.code) throw new Error('Tap "Make the code" first, then type the code the new device shows.');
-    const card = { ...join.card, name: '' };
+export async function approveJoin(api: ChatClient, me: string, device: DeviceHandle, rid: string, typed: string): Promise<void> {
     const { state } = await myCheckedLog(api, me, device);
+    // Read the requests again right now and work out the code from THIS device's own half (never the server's copy),
+    // so a request that ran out, changed or got a twin since the screen last looked is never approved (part 23B review).
+    const known = new Set(state.devices.keys());
+    const rows = await joinRows((await api.keyRequests()).requests.filter((r) => !known.has(r.card.signPk)), b64url(device.signer.signPk));
+    const join = rows.find((j) => j.rid === rid);
+    // Only after both halves are in (item 67 review, H3) and the person typed the code the new device shows.
+    if (!join || join.state !== 'ready' || !join.code) throw new Error('This request ran out or changed. Nothing was approved. Ask the new device to try again.');
+    const check = approveCheck(join, typed, rows.filter((j) => j.state === 'ready'));
+    if (check === 'twin') throw new Error('Two requests show the same code. Nothing was approved. Ask the new device to try again.');
+    if (check !== 'ok') throw new Error("That code doesn't match the new device. Nothing was approved.");
+    const card = { ...join.card, name: '' };
     const now = Math.floor(Date.now() / 1000);
     card.name = await logDeviceName(join.card.name, join.card.kind, state.account?.pk);
     const entry = canonical({ v: 1, net: NETWORK, wallet: me, seq: state.seq + 1, prev: state.head, type: 'add', time: now, device: card, expires: now + CERT_SECONDS });
@@ -482,8 +491,8 @@ export async function removeDevice(api: ChatClient, me: string, device: DeviceHa
                 return api.keyStep(entry, { by: 'device', device: self, sig: b64url(sig) });
             });
         } else {
-            if (!walletProof) throw new Error('Removing this device needs your wallet to approve it.');
             const r = await paidStep(async () => {
+                if (!walletProof) throw new Error('Removing this device needs your wallet to approve it.');
                 const { nonce } = await api.keyNonce();
                 const wp = await walletProof(walletPayload(nonce, await entryHash(entry, C)));
                 return api.keyStep(entry, wp.stateInit ? { by: 'wallet', proof: wp.proof, stateInit: wp.stateInit } : { by: 'wallet', proof: wp.proof });

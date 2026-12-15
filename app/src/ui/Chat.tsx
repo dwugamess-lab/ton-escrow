@@ -737,24 +737,34 @@ export function ChatScreen({ me, target, onBack, onTerms, items, onStartEscrow, 
     };
     const giftLine = useGiftOrigin(itemAddr);
     const [tapCheck, setTapCheck] = useState(false);
+    // A ref, not state: two fast taps can't both get past it before the button turns off (part 23B, ChatGPT).
+    const escrowLock = useRef(false);
+    // What the screen shows right now, read again after the blockchain check, which takes a moment (part 23B).
+    const live = useRef({ key: '', ready: false, pin: '' });
+    live.current = { key: armKey, ready: escrowReady, pin: pinErr };
     const startEscrow = async () => {
         // A pin stop stops everything here, Start escrow included, until the chat is opened again (whole-picture review).
         if (pinErr) { setNote(pinErr); return; }
         if (!chat || !offerNow || !onStartEscrow || !role || hold.state !== 'ok' || !escrowReady) return;
-        if (tapCheck || !pair) return;
+        if (tapCheck || escrowLock.current || !pair) return;
         // Checked again at the moment of the tap: the proposal may have expired while the screen sat still.
         const now = latestProposal(usable(shown));
         if (!now || now.seq !== offerNow.seq || now.gram !== offerNow.gram) { setNote('That proposal has expired or changed. Nothing was opened. Check the latest price above.'); return; }
         const other = addrOf(chat.other);
         if (!itemAddr || !other) { setNote("This chat's item or address can't be read, so Start escrow is off."); return; }
+        const tapKey = armKey; // chat, item, other person, role and the exact proposal that was tapped
         // And who holds the item, read fresh from the blockchain at the tap (8-AI review, part 21 debate).
+        escrowLock.current = true;
         setTapCheck(true);
         try {
             const info = await nftData(itemAddr).catch(() => null);
             const raw = info ? info.owner.toRawString() : null;
             setOwner({ raw, at: Math.floor(Date.now() / 1000) });
             if (holding(raw, pair, itemTrades).state !== 'ok') { setNote(raw === null ? "Couldn't read who holds the item just now. Nothing was opened. Try again." : 'The item just moved. Nothing was opened.'); return; }
-        } finally { setTapCheck(false); }
+            // Anything that changed while the blockchain answered (a new price, another chat, a pin stop) wins.
+            if (live.current.pin) { setNote(live.current.pin); return; }
+            if (live.current.key !== tapKey || !live.current.ready) { setNote('The proposal changed while the item was checked. Nothing was opened. Check the latest price above.'); return; }
+        } finally { escrowLock.current = false; setTapCheck(false); }
         onStartEscrow({ role, nft: itemAddr, other, gram: now.gram });
     };
     return (

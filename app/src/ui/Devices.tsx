@@ -25,6 +25,12 @@ const kindWord = (k: 'phone' | 'desktop') => (k === 'desktop' ? 'Computer' : 'Ph
 const nameOf = (n: string) => plainLabel(n) || 'Unnamed device';
 /** A removal that failed: say plainly whether the 0.01 GRAM already left the wallet (part 23 review). */
 export function deviceRemoveErrorText(e: unknown, name: string): string {
+    const base = removeErrorBase(e, name);
+    // The wallet proof step may have disconnected the trading wallet: say so, as the waiting card does (part 23B).
+    return e instanceof Error && (e as Error & { walletDisconnected?: boolean }).walletDisconnected
+        ? `${base} Your trading wallet was disconnected for this step: connect it again to trade.` : base;
+}
+function removeErrorBase(e: unknown, name: string): string {
     if (e instanceof Error && (e as Error & { revokeTxSent?: boolean }).revokeTxSent)
         return `Removing "${name}" didn't finish, but your wallet already sent the 0.01 GRAM. Tap Remove again within 7 days: it only asks for the free approval, not another payment.`;
     if (e instanceof Error && /^Your wallet sent the removal/.test(e.message)) return e.message;
@@ -50,8 +56,8 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
     const loadNo = useRef(0);
     const load = useCallback(async () => {
         const device = v.device();
-        if (!device || !v.me) return;
         const no = ++loadNo.current;
+        if (!device || !v.me) { setO(null); setConfirm(null); return; } // this device is gone: show nothing old (part 23B)
         const c = await import('../e2ee/client');
         const next = await c.devicesOverview(api(), v.me, device);
         const on = await c.backupIsOn(device);
@@ -86,9 +92,10 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
         busyNow.current = false; setBusy(false);
     };
 
-    const approve = (j: JoinRow) => run(async () => {
+    // The typed code goes along: the client reads the requests again and checks it at the moment of approving (part 23B).
+    const approve = (j: JoinRow, typed: string) => run(async () => {
         const c = await import('../e2ee/client');
-        await c.approveJoin(api(), v.me, v.device()!, j);
+        await c.approveJoin(api(), v.me, v.device()!, j.rid, typed);
     });
     /** "Make the code": this device adds its random half; the code appears once the new device answers (item 67 review, H3). */
     const showCode = (j: JoinRow) => run(async () => {
@@ -149,7 +156,7 @@ export function DevicesSheet({ v, api, sendTx, onClose }: {
 /** The sheet itself, without loading (also used by the screenshot check). */
 export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden, declined, onDecline, onApprove, onPairCode, onRemove, onLeave, onStop, onClose, backup, onBackupOn, onBackupOff, onCodeSaved, onBackupSave, onShowCode, onBackupDrop }: {
     o: Overview | null; error: string; note?: string; busy: boolean; confirm: Confirm; setConfirm: (c: Confirm) => void; hidden: Set<string>; declined?: boolean;
-    onDecline: (signPk: string) => void; onApprove: (j: JoinRow) => void; onPairCode?: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onLeave?: () => void; onStop: (hash: string) => void; onClose: () => void;
+    onDecline: (signPk: string) => void; onApprove: (j: JoinRow, typed: string) => void; onPairCode?: (j: JoinRow) => void; onRemove: (d: DeviceRow) => void; onLeave?: () => void; onStop: (hash: string) => void; onClose: () => void;
     backup: Backup; onBackupOn: () => void; onBackupOff: () => void; onCodeSaved: () => void;
     onBackupSave?: (typed: [string, string]) => void; onShowCode?: () => void; onBackupDrop?: () => void;
 }) {
@@ -261,7 +268,7 @@ export function DevicesView({ o, error, note, busy, confirm, setConfirm, hidden,
                             {check === 'twin' && <div className="warnc" role="alert">Two requests have the same code, so one may be a copy. Decline both and start again on your new device.</div>}
                             {check === 'wrong' && typed.replace(/\D/g, '').length === 6 && <div className="warnc" role="alert">That code doesn't match. Don't approve: check the new device again.</div>}
                             <div>Only approve a device you are holding right now. It will be able to read your locked chats.</div>
-                            <div className="row left"><button className="btn" disabled={busy || check !== 'ok'} onClick={() => onApprove(confirm.join)}>{busy ? 'Approving…' : 'Approve'}</button>
+                            <div className="row left"><button className="btn" disabled={busy || check !== 'ok'} onClick={() => onApprove(confirm.join, typed)}>{busy ? 'Approving…' : 'Approve'}</button>
                                 <button className="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button></div>
                         </div>
                     );

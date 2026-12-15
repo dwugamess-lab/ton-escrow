@@ -38,25 +38,37 @@ export function OlderMessages({ v, chat, otherName, api }: { v: LockedView; chat
     const [items, setItems] = useState<LegacyItem[] | null>(null);
     const [error, setError] = useState('');
     const opening = useRef(false);
+    // Each open gets a number; turning locked chat off or another chat or wallet makes the old open count for
+    // nothing, so a slow answer can't fill the section later, and a new open isn't blocked by it (part 23B).
+    const openNo = useRef(0);
     const load = async () => {
         if (items || !v.active || opening.current) return;
+        const no = ++openNo.current;
         opening.current = true;
         setError('');
         try {
             const c = await import('../e2ee/client');
             const r = await c.openOlderMessages(api(), chat.id, v.me, v.device()!);
-            if (activeNow.current) setItems(r?.items ?? []);
+            if (no === openNo.current && activeNow.current) setItems(r?.items ?? []);
         } catch (e) {
             // Part 23 review: a plain message, and a later open tries again (the error no longer sticks).
-            setError(`Couldn't open the older messages. Close and open this section to try again. (${chatErrorText(e)})`);
-        } finally { opening.current = false; }
+            if (no === openNo.current) setError(`Couldn't open the older messages. Close and open this section to try again. (${chatErrorText(e)})`);
+        } finally { if (no === openNo.current) opening.current = false; }
     };
     // Locked chat turned on while the section is open: open the messages now. Turned off (this device
     // removed, or another account): forget what was opened, so nothing stays on screen (part 23 review).
     const activeNow = useRef(v.active);
     activeNow.current = v.active;
     useEffect(() => { if (open && v.active && !items) void load(); }, [open, v.active]); // eslint-disable-line react-hooks/exhaustive-deps
-    useEffect(() => { if (!v.active) { setItems(null); setError(''); } }, [v.active]);
+    useEffect(() => { if (!v.active) { openNo.current++; opening.current = false; setItems(null); setError(''); } }, [v.active]);
+    // Another chat or wallet in the same screen: start closed and empty (part 23B).
+    const firstFor = useRef(`${chat.id}|${v.me}`);
+    useEffect(() => {
+        const k = `${chat.id}|${v.me}`;
+        if (firstFor.current === k) return;
+        firstFor.current = k;
+        openNo.current++; opening.current = false; setOpen(false); setItems(null); setError('');
+    }, [chat.id, v.me]);
     if (!chat.legacySection) return null;
     const show = () => { setOpen(true); void load(); };
     return (

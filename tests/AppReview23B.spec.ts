@@ -13,7 +13,7 @@ describe('part 23B: removal payment', () => {
     it('a failure after the 0.01 GRAM went out is tagged, and the sheet never says "Nothing changed" for it', () => {
         expect(client).toMatch(/if \(removalPaid\(target\)\) throw Object\.assign\(e instanceof Error \? e : new Error\(String\(e\)\), \{ revokeTxSent: true \}\);/);
         expect(client).toMatch(/const \{ state \} = await paidStep\(\(\) => myCheckedLog\(api, me, device\)\);/);
-        const i = devices.indexOf('export function deviceRemoveErrorText');
+        const i = devices.indexOf('function removeErrorBase');
         const body = devices.slice(i, i + 900);
         expect(body.indexOf('revokeTxSent')).toBeLessThan(body.indexOf('Nothing changed'));
         expect(devices).toMatch(/\(e\) => deviceRemoveErrorText\(e, nameOf\(d\.name\)\)\);/);
@@ -62,9 +62,56 @@ describe('part 23B: older messages', () => {
         expect(older).toMatch(/if \(items \|\| !v\.active \|\| opening\.current\) return;/);
         expect(older).toMatch(/chatErrorText\(e\)/);
         expect(older).toMatch(/useEffect\(\(\) => \{ if \(open && v\.active && !items\) void load\(\); \}, \[open, v\.active\]\)/);
-        expect(older).toMatch(/if \(!v\.active\) \{ setItems\(null\); setError\(''\); \}/);
+        expect(older).toMatch(/if \(!v\.active\) \{ openNo\.current\+\+; opening\.current = false; setItems\(null\); setError\(''\); \}/);
         expect(older).toMatch(/Copied \$\{plain\.length\} message/);
         expect(older).toMatch(/don't carry the sender's own signature/);
         expect(older).toMatch(/navigator\.clipboard \? navigator\.clipboard\.writeText/);
+    });
+});
+
+// Part 23B round 1 (8 AIs): the fixes they asked for.
+import { plainLabel } from '../app/src/labelText';
+const chat = read('app/src/ui/Chat.tsx');
+
+describe('part 23B round 1', () => {
+    it('approving reads the requests again and checks the typed code there, not only on the screen (Meta, Grok, Perplexity)', () => {
+        expect(client).toMatch(/export async function approveJoin\(api: ChatClient, me: string, device: DeviceHandle, rid: string, typed: string\)/);
+        const i = client.indexOf('export async function approveJoin');
+        const body = client.slice(i, i + 2200);
+        expect(body.indexOf('api.keyRequests()')).toBeGreaterThan(-1);
+        expect(body.indexOf('approveCheck(join, typed')).toBeGreaterThan(body.indexOf('api.keyRequests()'));
+        expect(body.indexOf('approveCheck(join, typed')).toBeLessThan(body.indexOf('signRaw'));
+        expect(devices).toMatch(/c\.approveJoin\(api\(\), v\.me, v\.device\(\)!, j\.rid, typed\)/);
+        expect(devices).toMatch(/onApprove\(confirm\.join, typed\)/);
+    });
+    it('Start escrow: a ref lock against double taps, and the proposal, chat and pin stop are checked again after the chain read (ChatGPT, Perplexity)', () => {
+        expect(chat).toMatch(/if \(tapCheck \|\| escrowLock\.current \|\| !pair\) return;/);
+        expect(chat).toMatch(/finally \{ escrowLock\.current = false; setTapCheck\(false\); \}/);
+        const i = chat.indexOf('const info = await nftData(itemAddr)', chat.indexOf('const startEscrow'));
+        const after = chat.slice(i, i + 1200);
+        expect(after).toMatch(/if \(live\.current\.pin\)/);
+        expect(after).toMatch(/live\.current\.key !== tapKey \|\| !live\.current\.ready/);
+        expect(after.indexOf('live.current.key')).toBeLessThan(after.indexOf('onStartEscrow('));
+    });
+    it('the removal\'s wallet step is inside the paid wrapper; the wallet-disconnected sentence shows on removal errors (Perplexity)', () => {
+        expect(client).toMatch(/paidStep\(async \(\) => \{\n\s+if \(!walletProof\) throw/);
+        expect(devices).toMatch(/walletDisconnected\?: boolean \}\)\.walletDisconnected\n\s+\? `\$\{base\} Your trading wallet was disconnected/);
+    });
+    it('Locked: the join ticket is dropped on a chat or wallet change; wallet removal and restore stop queued checks first (Perplexity, Mistral)', () => {
+        expect(locked).toMatch(/ticket\.current = null; \/\/ a join started for the old chat/);
+        const r = locked.indexOf('const removeWithWallet = useCallback');
+        expect(locked.slice(r, r + 300)).toMatch(/removing\.current = true;\n\s+runNo\.current\+\+;/);
+        const s = locked.indexOf('const restore = useCallback');
+        expect(locked.slice(s, s + 120)).toMatch(/runNo\.current\+\+;/);
+    });
+    it('Devices: a gone device shows nothing old; Older: an old open never fills the section later (Gemini, Meta, Perplexity)', () => {
+        expect(devices).toMatch(/if \(!device \|\| !v\.me\) \{ setO\(null\); setConfirm\(null\); return; \}/);
+        expect(older).toMatch(/if \(no === openNo\.current && activeNow\.current\) setItems/);
+        expect(older).toMatch(/openNo\.current\+\+; opening\.current = false; setOpen\(false\); setItems\(null\); setError\(''\);/);
+    });
+    it('plainLabel never crashes on a name that is not text', () => {
+        expect(plainLabel(undefined as unknown as string)).toBe('');
+        expect(plainLabel(5 as unknown as string)).toBe('');
+        expect(plainLabel('Phone')).toBe('Phone');
     });
 });
