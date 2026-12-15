@@ -27,8 +27,8 @@ describe('part 24: the keeper sweep', () => {
 
 describe('part 24 round 1: keeper state, wallet choice, scripts', () => {
     const reg = 'EQreg', now = 1_800_000_000;
-    const good = { registry: reg, doneLt: '123', gaps: [{ lt: '100', hash: 'aGFzaA==', downTo: '50' }], known: [['EQa', 'offer'], ['EQb', 'deal'], ['EQc', 'bogus'], 7], done: ['EQa', 5], startedAt: now - 3600, cursor: 4 };
-    it('reads a good saved state and drops bad entries', () => {
+    const good = { registry: reg, doneLt: '123', gaps: [{ lt: '100', hash: 'aGFzaA==', downTo: '50' }], known: [['EQa', 'offer'], ['EQb', 'deal']], done: ['EQa'], startedAt: now - 3600, cursor: 4 };
+    it('reads a good saved state', () => {
         const st = parseState(JSON.stringify(good), reg, now)!;
         expect(st.doneLt).toBe(123n);
         expect(st.known).toEqual([['EQa', 'offer'], ['EQb', 'deal']]);
@@ -45,6 +45,12 @@ describe('part 24 round 1: keeper state, wallet choice, scripts', () => {
         expect(parseState(JSON.stringify({ ...good, startedAt: undefined }), reg, now)).toBeNull();
         expect(parseState(JSON.stringify({ ...good, doneLt: '12x' }), reg, now)).toBeNull();
         expect(parseState(JSON.stringify({ ...good, gaps: [{ lt: 1 }] }), reg, now)).toBeNull();
+        // one bad entry = fresh start, never a silently shorter list (part 24 debate)
+        expect(parseState(JSON.stringify({ ...good, known: [...good.known, ['EQc', 'bogus']] }), reg, now)).toBeNull();
+        expect(parseState(JSON.stringify({ ...good, known: [...good.known, 7] }), reg, now)).toBeNull();
+        expect(parseState(JSON.stringify({ ...good, done: ['EQa', 5] }), reg, now)).toBeNull();
+        expect(parseState(JSON.stringify({ ...good, known: 'x' }), reg, now)).toBeNull();
+        expect(parseState(JSON.stringify({ ...good, gaps: {} }), reg, now)).toBeNull();
         expect(parseState(JSON.stringify({ ...good, cursor: -2 }), reg, now)!.cursor).toBe(0);
     });
     it('the keeper reads its state only through parseState, sweeps in turns with a time limit, and checks NETWORK', () => {

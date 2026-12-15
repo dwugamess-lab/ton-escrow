@@ -40,11 +40,16 @@ export function parseState(text: string, reg: string, now: number): { doneLt: bi
         const startedAt = Number(st.startedAt);
         if (!Number.isSafeInteger(startedAt) || startedAt > now + 60 || now - startedAt > FRESH_AFTER) return null;
         if (typeof st.doneLt !== 'string' || !/^\d{1,25}$/.test(st.doneLt)) return null;
-        const gaps = Array.isArray(st.gaps) ? st.gaps : [];
+        // Any wrong shape or bad entry = start fresh. Dropping a bad entry and keeping doneLt would leave that
+        // contract unknown until the weekly reset (part 24 debate, ChatGPT).
+        const arr = (x: unknown) => x === undefined ? [] : Array.isArray(x) ? x : null;
+        const gaps = arr(st.gaps), known = arr(st.known), done = arr(st.done);
+        if (!gaps || !known || !done) return null;
         if (!gaps.every((g: any) => g && typeof g.lt === 'string' && /^\d{1,25}$/.test(g.lt) && typeof g.hash === 'string' && typeof g.downTo === 'string' && /^\d{1,25}$/.test(g.downTo))) return null;
-        const known = (Array.isArray(st.known) ? st.known : []).filter((e: any) => Array.isArray(e) && typeof e[0] === 'string' && (e[1] === 'offer' || e[1] === 'deal'));
-        const done = (Array.isArray(st.done) ? st.done : []).filter((a: any) => typeof a === 'string');
+        if (!known.every((e: any) => Array.isArray(e) && e.length === 2 && typeof e[0] === 'string' && (e[1] === 'offer' || e[1] === 'deal'))) return null;
+        if (!done.every((a: any) => typeof a === 'string')) return null;
         const cursor = Number.isSafeInteger(st.cursor) && st.cursor >= 0 ? st.cursor : 0;
+        // Send counts only slow closes down; a bad one is simply dropped (the close is then tried again).
         const sent: Record<string, Sent> = {};
         if (st.sent && typeof st.sent === 'object' && !Array.isArray(st.sent)) {
             for (const [a, v] of Object.entries(st.sent as Record<string, any>)) {
