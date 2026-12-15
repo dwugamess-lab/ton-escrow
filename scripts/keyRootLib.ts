@@ -28,3 +28,12 @@ export async function onChainRoot(net: Net, publisher: string, days = 5): Promis
 }
 
 export { checkPublishedMap };
+
+/** wallet:seq:head, read from the END: a raw wallet address (0:abc...) has a colon of its own. */
+export function parseHead(h: string) {
+    const b = h.lastIndexOf(':'), a = h.lastIndexOf(':', b - 1);
+    if (a <= 0 || b <= a + 1 || b === h.length - 1) throw new Error(`"${h}" is not wallet:seq:head`);
+    const seq = Number(h.slice(a + 1, b));
+    if (!Number.isInteger(seq) || seq < 0) throw new Error(`"${h}": seq must be a whole number`);
+    return { wallet: h.slice(0, a), head: { seq, head: h.slice(b + 1) } };
+}

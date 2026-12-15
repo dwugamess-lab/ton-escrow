@@ -6,7 +6,7 @@
 // root the publisher wallet posted on TON (from toncenter AND tonapi), and prints any difference.
 // Optional wallet:seq:head arguments check that a wallet's newest key log step (as you saw it) is the
 // one in the map. Exit code 1 = a problem was found.
-import { C, DEFAULT_SERVER, Net, checkPublishedMap, fetchRootFile, onChainRoot } from './keyRootLib';
+import { C, DEFAULT_SERVER, Net, checkPublishedMap, fetchRootFile, onChainRoot, parseHead } from './keyRootLib';
 
 async function main() {
     const [publisher, which = 'latest', ...heads] = process.argv.slice(2);
@@ -15,11 +15,13 @@ async function main() {
     const file = await fetchRootFile(server, which === 'latest' ? 'latest' : Number(which));
     if (!file) { console.log('No daily key check published yet.'); process.exit(1); }
     const chain = await onChainRoot(file.net as Net, publisher, 30);
-    const known = heads.map((h) => { const [wallet, seq, head] = h.split(':'); return { wallet, head: { seq: Number(seq), head } }; });
-    // compare with the on-chain record of the same number when the file isn't the newest
-    const sameN = chain && chain.n === file.n ? chain : chain && chain.n > file.n ? null : chain;
+    const known = heads.map(parseHead);
+    // Only the newest posted root can be read from the chain here. Compare only the same number;
+    // any other number is reported as a problem, never as OK (part 24 review).
+    const sameN = chain && chain.n === file.n ? chain : null;
     const problems = await checkPublishedMap(C, file, sameN, known);
     if (!chain) problems.push('no root from this publisher on the blockchain in the last 30 days');
+    else if (chain.n !== file.n) problems.push(`root #${file.n} can't be compared with the blockchain here: the newest posted there is #${chain.n}`);
     console.log(`Root #${file.n} of ${new Date(file.time * 1000).toISOString()}: ${file.count} wallets, root ${file.root}`);
     console.log(chain ? `Newest on the blockchain: #${chain.n} ${chain.root}` : 'Nothing on the blockchain');
     if (problems.length) { console.log('PROBLEMS:'); for (const p of problems) console.log(' - ' + p); process.exit(1); }

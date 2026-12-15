@@ -7,10 +7,13 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { Address, Cell, beginCell, internal, toNano } from '@ton/core';
 import { TonClient } from '@ton/ton';
 import { openBotWallet, rpc } from './wallet';
+import { Gap, parseState } from './keeperState';
 import { Offer, storeCloseOffer } from '../build/Marketplace/Marketplace_Offer';
 import { Deal, storeDealClose } from '../build/Marketplace/Marketplace_Deal';
 
 const NETWORK = process.env.NETWORK ?? 'testnet';
+// Part 24 review: a typo must not silently pick the other network's endpoint.
+if (NETWORK !== 'testnet' && NETWORK !== 'mainnet') throw new Error(`NETWORK must be testnet or mainnet, not "${NETWORK}"`);
 const endpoint = NETWORK === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
 const client = new TonClient({ endpoint, apiKey: process.env.TONCENTER_KEY });
 const registry = Address.parse(process.env.REGISTRY!);
@@ -38,9 +41,15 @@ const known = new Map<string, 'offer' | 'deal'>();
 // Every registry transaction with lt <= doneLt has been scanned, except the
 // ranges listed in `gaps` (left over when a sweep ran out of its page budget).
 // Gap: scan backwards from (lt, hash) down to (exclusive) downTo.
-interface Gap { lt: string; hash: string; downTo: string; }
 let doneLt = 0n;
 let gaps: Gap[] = [];
+// When this state began. After FRESH_AFTER the keeper forgets everything and walks the whole history again, so a
+// damaged or tampered cache (say, open contracts wrongly marked done) can hide a contract for a week at most.
+let startedAt = Math.floor(Date.now() / 1000);
+// Where the next sweep starts in the list of contracts, so a sweep cut short by its time limit doesn't
+// always leave the same contracts unchecked.
+let cursor = 0;
+const SWEEP_MS = Number(process.env.SWEEP_MS ?? 8 * 60 * 1000);
 
 // STATE_FILE keeps this between runs (the GitHub Actions job caches it), so
 // each run only reads new transactions and older trades are never forgotten.
@@ -51,18 +60,20 @@ const PAGE_BUDGET = Number(process.env.PAGE_BUDGET ?? 150); // 50 tx per page
 
 function loadState() {
     if (!STATE_FILE || !existsSync(STATE_FILE)) return;
-    const st = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
-    if (st.registry !== registry.toString()) return; // new registry: start over
-    doneLt = BigInt(st.doneLt);
-    gaps = st.gaps ?? [];
-    for (const [a, k] of st.known ?? []) known.set(a, k);
-    for (const a of st.done ?? []) done.add(a);
+    const st = parseState(readFileSync(STATE_FILE, 'utf8'), registry.toString(), Math.floor(Date.now() / 1000));
+    if (!st) { console.log('keeper state is missing, damaged or a week old: walking the whole history again'); return; }
+    doneLt = st.doneLt;
+    gaps = st.gaps;
+    for (const [a, k] of st.known) known.set(a, k);
+    for (const a of st.done) done.add(a);
+    startedAt = st.startedAt;
+    cursor = st.cursor;
 }
 
 function saveState() {
     if (!STATE_FILE) return;
     writeFileSync(STATE_FILE, JSON.stringify({
-        registry: registry.toString(), doneLt: doneLt.toString(), gaps, known: [...known], done: [...done],
+        registry: registry.toString(), doneLt: doneLt.toString(), gaps, known: [...known], done: [...done], startedAt, cursor,
     }));
 }
 
@@ -155,8 +166,13 @@ async function main() {
             await discover(hashes);
             const now = Math.floor(Date.now() / 1000);
             let skipped = 0;
-            for (const [addrS, kind] of known) {
-                if (done.has(addrS)) continue;
+            const list = [...known].filter(([a]) => !done.has(a));
+            const until = Date.now() + SWEEP_MS;
+            let checked = 0;
+            for (; checked < list.length; checked++) {
+                // Stop in time to save progress before the job's limit; the next run starts where this one stopped.
+                if (Date.now() > until) { console.log(`time is up: ${list.length - checked} contract(s) left for the next run`); break; }
+                const [addrS, kind] = list[(cursor + checked) % list.length];
                 // One contract that can't be read or closed right now (not deployed, an RPC error) must not stop
                 // the sweep for every other offer and deal: skip it and try again next run (part 24 review).
                 try {
@@ -166,9 +182,10 @@ async function main() {
                     skipped++;
                     // Many failures in a row usually means the RPC is down: stop here and save progress
                     // instead of running into the job's time limit.
-                    if (skipped >= 5) { console.log('too many contracts could not be read: stopping this sweep early'); break; }
+                    if (skipped >= 5) { console.log('too many contracts could not be read: stopping this sweep early'); checked++; break; }
                 }
             }
+            cursor = list.length ? (cursor + checked) % list.length : 0;
             if (skipped && process.env.GITHUB_ACTIONS) console.log(`::warning::${skipped} offer(s)/deal(s) could not be checked this run; the next run tries again.`);
         } catch (e) {
             console.error('keeper error (will retry):', (e as Error).message);

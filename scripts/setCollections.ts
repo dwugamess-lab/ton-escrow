@@ -27,8 +27,12 @@ export async function run(provider: NetworkProvider) {
                 royaltyBps = (num * 10000n) / den;
                 royaltyAddr = dest;
             }
-        } catch {
-            ui.write(`  ${e.name}: no royalty_params get-method, using 0%`);
+        } catch (err) {
+            // A failed read is NOT the same as "no royalty": a network error would silently set 0%
+            // and cut the creator's royalty. Ask the owner instead of guessing (part 24 review).
+            ui.write(`  ${e.name}: could not read royalty_params (${(err as Error)?.message ?? err}).`);
+            const ok = await ui.prompt(`  Set ${e.name} with 0% royalty anyway? (only if this collection really has no royalty)`);
+            if (!ok) { ui.write(`  ${e.name}: skipped`); continue; }
         }
         if (royaltyBps > 1000n) {
             ui.write(`  ${e.name}: on-chain royalty ${royaltyBps} bps is above our 10% cap; skipped`);
