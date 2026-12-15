@@ -14,8 +14,10 @@ on:
       - '.github/workflows/deploy-pages.yml'
   workflow_dispatch: {}
 
-# Only the deploy job may publish: the build job (which installs npm packages) gets read-only access,
-# so a bad package could not publish the site or mint a deploy token (part 25 review, zizmor).
+# Only the deploy job holds the publish rights: the build job (which installs npm packages) gets read-only
+# access, so a bad package cannot take the deploy token for itself (part 25 review, zizmor). It does NOT
+# make the built files trustworthy: what the build makes is what gets published, so the libraries in
+# app/package-lock.json are trusted (exact versions + integrity hashes, install scripts off).
 permissions:
   contents: read
 
@@ -43,6 +45,9 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - id: pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      # Install with no secrets in reach and no library install scripts (part 25 review).
+      - name: Install
+        run: npm ci --ignore-scripts
       - name: Build
         env:
           VITE_NETWORK: testnet
@@ -52,11 +57,10 @@ jobs:
           VITE_KNOWN_COLLECTIONS: ${{ vars.KNOWN_COLLECTIONS }}
           BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          npm ci
           export VITE_REGISTRY="$(jq -r .registry ../config/registry.testnet.json)"
           echo "Registry: $VITE_REGISTRY  Bot: @$VITE_BOT_USERNAME  URL: $BASE_URL/"
           npm run build
-          jq --arg u "$BASE_URL" '.url=$u | .iconUrl=($u + "/icon.png")' public/tonconnect-manifest.json > dist/tonconnect-manifest.json
+          jq --arg u "${BASE_URL%/}" '.url=$u | .iconUrl=($u + "/icon.png")' public/tonconnect-manifest.json > dist/tonconnect-manifest.json
           cat dist/tonconnect-manifest.json
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
@@ -64,6 +68,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'   # secrets/publishing only for reviewed code on main, even when run by hand (part 25 review)
     runs-on: ubuntu-latest
     permissions:
       pages: write      # publish the built artifact to GitHub Pages

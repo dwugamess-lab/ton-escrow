@@ -12,12 +12,14 @@ on:
 permissions:
   contents: read
 
+# Same group as the testnet keeper sweep (keeper.yml), so they never use the keeper wallet at the same time.
 concurrency:
-  group: keeper
+  group: keeper-testnet
   cancel-in-progress: false
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'   # secrets/publishing only for reviewed code on main, even when run by hand (part 25 review)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -37,4 +39,4 @@ jobs:
           # A separate deployer wallet if you set DEPLOYER_MNEMONIC; otherwise the keeper's.
           KEEPER_MNEMONIC: ${{ secrets.DEPLOYER_MNEMONIC || secrets.KEEPER_MNEMONIC }}
           TONCENTER_KEY: ${{ secrets.TONCENTER_KEY }}
-        run: npx ts-node scripts/deployTestnet.ts
+        run: ./node_modules/.bin/ts-node scripts/deployTestnet.ts   # never npx: it could fetch a package from npm (part 25 review)

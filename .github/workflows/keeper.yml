@@ -21,6 +21,7 @@ permissions:
 # only a little GRAM for gas).
 jobs:
   sweep:
+    if: github.ref == 'refs/heads/main'   # secrets/publishing only for reviewed code on main, even when run by hand (part 25 review)
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -87,7 +88,7 @@ jobs:
           RUN_ONCE: '1'
           KEEPER_MNEMONIC: ${{ matrix.network == 'mainnet' && secrets.KEEPER_MNEMONIC_MAINNET || matrix.network == 'testnet' && secrets.KEEPER_MNEMONIC || '' }}
           TONCENTER_KEY: ${{ matrix.network == 'mainnet' && secrets.TONCENTER_KEY_MAINNET || matrix.network == 'testnet' && secrets.TONCENTER_KEY || '' }}
-        run: npx ts-node scripts/keeper.ts
+        run: ./node_modules/.bin/ts-node scripts/keeper.ts   # never npx: it could fetch a package from npm (part 25 review)
       - name: Save keeper state
         if: always() && steps.check.outputs.ready == 'true' && hashFiles('keeper-state.json') != ''
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

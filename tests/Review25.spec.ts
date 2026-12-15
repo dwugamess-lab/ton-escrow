@@ -21,3 +21,32 @@ describe('part 25: workflows', () => {
         expect(s).toMatch(/echo '[0-9a-f]{64} {2}\/tmp\/tsa\/tsa-cli\.jar' \| sha256sum -c -/);
     });
 });
+
+describe('part 25: the 8 AIs\' workflow findings', () => {
+    it('jobs that hold wallet secrets or publish the app only run for main, even when started by hand', () => {
+        for (const f of ['keeper.yml', 'keyroot.yml', 'deploy-testnet.yml', 'deploy-app.yml', 'deploy-pages.yml'])
+            expect(wf(f)).toMatch(/\n    if: github\.ref == 'refs\/heads\/main'/);
+    });
+    it('no workflow runs a tool through plain npx (it could fetch a package from npm while secrets are in reach)', () => {
+        for (const f of ['keeper.yml', 'keyroot.yml', 'deploy-testnet.yml', 'security-scan.yml', 'deploy-pages.yml'])
+            expect(wf(f)).not.toMatch(/\bnpx (?!--no-install)/);
+        expect(wf('deploy-app.yml')).not.toMatch(/\bnpx (?!--no-install)/);
+    });
+    it('app builds install without scripts and without the API key in reach', () => {
+        for (const f of ['deploy-app.yml', 'deploy-pages.yml']) {
+            const s = wf(f);
+            expect(s).toMatch(/- name: Install\n\s+(if: [^\n]+\n\s+)?run: npm ci --ignore-scripts\n/);
+            expect(s).not.toMatch(/run: \|\n\s+npm ci\n/);
+        }
+    });
+    it('testnet deploy and testnet keeper share one queue (same wallet)', () => {
+        expect(wf('deploy-testnet.yml')).toMatch(/group: keeper-testnet/);
+        expect(wf('keeper.yml')).toMatch(/group: keeper-\$\{\{ matrix\.network \}\}/);
+    });
+    it('Souffle is one exact file checked against an in-repo SHA-256 before the root install; Misti must produce a report; jobs have time limits', () => {
+        const s = wf('security-scan.yml');
+        expect(s).toMatch(/echo '[0-9a-f]{64} {2}\/tmp\/souffle\/[^']+\.deb' \| sha256sum -c -\n\s+sudo apt-get update/);
+        expect(s).toMatch(/Misti did not run/);
+        expect((s.match(/timeout-minutes:/g) || []).length).toBeGreaterThanOrEqual(2);
+    });
+});

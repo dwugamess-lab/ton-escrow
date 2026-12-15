@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'   # secrets/publishing only for reviewed code on main, even when run by hand (part 25 review)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -46,6 +47,10 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      # Install with no secrets in reach and no library install scripts (part 25 review).
+      - name: Install
+        if: steps.gate.outputs.skip != '1'
+        run: npm ci --ignore-scripts
       - name: Build
         if: steps.gate.outputs.skip != '1'
         env:
@@ -55,7 +60,6 @@ jobs:
           # Vetted collections (JSON {"address": "name"}). Only these can be bought in the app.
           VITE_KNOWN_COLLECTIONS: ${{ vars.KNOWN_COLLECTIONS }}
         run: |
-          npm ci
           export VITE_REGISTRY="$(jq -r .registry ../config/registry.testnet.json)"
           echo "Registry: $VITE_REGISTRY  Bot: @$VITE_BOT_USERNAME"
           npm run build

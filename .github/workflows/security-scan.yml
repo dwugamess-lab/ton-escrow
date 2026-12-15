@@ -21,6 +21,7 @@ permissions:
 jobs:
   misti:
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }   # no git token left on disk for later steps (part 25 review)
@@ -32,18 +33,20 @@ jobs:
       - name: Install Souffle (needed by 3 Misti detectors)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release view 2.4.1 -R souffle-lang/souffle --json assets --jq '.assets[].name'
-          deb=$(gh release view 2.4.1 -R souffle-lang/souffle --json assets --jq '.assets[].name' | grep -iE 'ubuntu-(2204|2004).*\.deb$' | sort -r | head -1)
-          gh release download 2.4.1 -R souffle-lang/souffle -p "$deb" -D /tmp/souffle
+          # One exact file, checked against a SHA-256 kept here before it is installed as root (part 25 review).
+          gh release download 2.4.1 -R souffle-lang/souffle -p 'x86_64-ubuntu-2004-souffle-2.4.1-Linux.deb' -D /tmp/souffle
+          echo 'cbf0c4dbd3f329ad5bae899320dba8cbb32b4a4d6879a5694480347e43b4aa58  /tmp/souffle/x86_64-ubuntu-2004-souffle-2.4.1-Linux.deb' | sha256sum -c -
           sudo apt-get update -qq
           sudo apt-get install -y /tmp/souffle/*.deb
           souffle --version
       - name: Run Misti (all detectors)
         run: |
           mkdir -p reports
-          npx misti --version | tee reports/misti-version.txt
-          npx misti -A -C tact.config.json > reports/misti-all.txt 2>&1 || true
-          npx misti -A -C -m medium tact.config.json > reports/misti-medium-plus.txt 2>&1 || true
+          ./node_modules/.bin/misti --version | tee reports/misti-version.txt
+          # Misti exits non-zero when it reports findings; an empty report means it did not run at all.
+          ./node_modules/.bin/misti -A -C tact.config.json > reports/misti-all.txt 2>&1 || true
+          ./node_modules/.bin/misti -A -C -m medium tact.config.json > reports/misti-medium-plus.txt 2>&1 || true
+          [ -s reports/misti-all.txt ] || { echo "::error::Misti did not run (empty report)"; exit 1; }
           echo '--- Misti findings (excluding gas hints from the test NFT) ---'
           cat reports/misti-all.txt
           {
@@ -58,6 +61,7 @@ jobs:
 
   tsa:
     runs-on: ubuntu-22.04
+    timeout-minutes: 240   # 4 contracts x up to 25 + 20 min each, plus setup
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }   # no git token left on disk for later steps (part 25 review)
@@ -94,7 +98,7 @@ jobs:
           # Second pass: real live state (from the Sandbox), so only the incoming
           # message is symbolic. Findings here matter most.
           mkdir -p reports/state
-          npx ts-node scripts/tsaData.ts reports/state
+          ./node_modules/.bin/ts-node scripts/tsaData.ts reports/state
           for c in Marketplace Sale Offer Deal; do
             echo "::group::TSA $c (live state)"
             set +e
