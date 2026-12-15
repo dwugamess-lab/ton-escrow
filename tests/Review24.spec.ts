@@ -226,3 +226,19 @@ describe('part 24 debate round 2: the saved keeper state lives one week', () => 
         for (const k of keys) expect(k).toMatch(/steps\.week\.outputs\.week/);
     });
 });
+
+describe('part 24 (Meta piece 6): scanner downloads are pinned and checked against hashes kept in the repo', () => {
+    const wf = readFileSync(__dirname + '/../.github/workflows/chat-security-scan.yml', 'utf8');
+    it('every release download names a fixed version and no checksum file from the same release is trusted', () => {
+        const dls = wf.match(/gh release download[^\n]*/g)!;
+        expect(dls.length).toBe(3);
+        for (const d of dls) expect(d).toMatch(/gh release download v\d+\.\d+\.\d+ /);
+        expect(wf).not.toMatch(/checksums\.txt|SHA256SUMS|--ignore-missing/);
+        expect((wf.match(/echo '[0-9a-f]{64} {2}\/tmp\/[^']+' \| sha256sum -c -/g) || []).length).toBe(3);
+    });
+    it('zizmor is installed from one exact wheel hash, no dependencies', () => {
+        expect(wf).not.toMatch(/pipx install zizmor/);
+        expect(wf).toMatch(/zizmor==1\.33\.1 --hash=sha256:[0-9a-f]{64}/);
+        expect(wf).toMatch(/--no-deps --only-binary=:all: --require-hashes/);
+    });
+});

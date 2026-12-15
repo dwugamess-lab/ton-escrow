@@ -118,15 +118,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0, persist-credentials: false }
       # Downloads get the token; the scanners themselves run in later steps without it (part 24 review).
+      # Scanner versions are pinned and checked against SHA-256 values kept HERE in the repo (taken from
+      # GitHub's own asset digests), not against a checksum file from the same release (part 24, Meta).
+      # To update a scanner: change the version and its SHA-256 together in one reviewed PR.
       - name: Download Gitleaks and TruffleHog
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release download -R gitleaks/gitleaks -p 'gitleaks_*_linux_x64.tar.gz' -p 'gitleaks_*_checksums.txt' -D /tmp/gl
-          gh release download -R trufflesecurity/trufflehog -p 'trufflehog_*_linux_amd64.tar.gz' -p 'trufflehog_*_checksums.txt' -D /tmp/th
+          gh release download v8.30.1 -R gitleaks/gitleaks -p 'gitleaks_8.30.1_linux_x64.tar.gz' -D /tmp/gl
+          gh release download v3.100.1 -R trufflesecurity/trufflehog -p 'trufflehog_3.100.1_linux_amd64.tar.gz' -D /tmp/th
       - name: Gitleaks (whole history; secret values hidden)
         run: |
-          (cd /tmp/gl && sha256sum --ignore-missing -c gitleaks_*_checksums.txt)
-          tar -xzf /tmp/gl/gitleaks_*_linux_x64.tar.gz -C /tmp/gl gitleaks
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gl/gitleaks_8.30.1_linux_x64.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/gl/gitleaks_8.30.1_linux_x64.tar.gz -C /tmp/gl gitleaks
           /tmp/gl/gitleaks version
           # exit code 1 = leaks found (reported below); a missing report means the scan itself failed
           /tmp/gl/gitleaks git --config .github/security/gitleaks.toml --redact=100 --no-banner --report-format json --report-path /tmp/gitleaks.json . || true
@@ -135,8 +138,8 @@ jobs:
           jq -r '.[] | "\(.RuleID)\t\(.File):\(.StartLine)\tcommit \(.Commit[0:8])"' /tmp/gitleaks.json
       - name: TruffleHog (whole history; secret values hidden; no live key checks)
         run: |
-          (cd /tmp/th && sha256sum --ignore-missing -c trufflehog_*_checksums.txt)
-          tar -xzf /tmp/th/trufflehog_*_linux_amd64.tar.gz -C /tmp/th trufflehog
+          echo 'b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9fed392c60ad69  /tmp/th/trufflehog_3.100.1_linux_amd64.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/th/trufflehog_3.100.1_linux_amd64.tar.gz -C /tmp/th trufflehog
           /tmp/th/trufflehog --version 2>&1 | head -1
           /tmp/th/trufflehog git "file://$PWD" --no-verification --no-update --json > /tmp/th.json 2> /tmp/th.err \
             || { echo "::error::TruffleHog did not finish:"; tail -5 /tmp/th.err | cut -c1-300; exit 1; }
@@ -168,10 +171,11 @@ jobs:
           done
       - name: Download OSV-Scanner
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release download -R google/osv-scanner -p 'osv-scanner_linux_amd64' -p 'osv-scanner_SHA256SUMS' -D /tmp/osv
+        run: gh release download v2.7.1 -R google/osv-scanner -p 'osv-scanner_linux_amd64' -D /tmp/osv
       - name: OSV-Scanner
         run: |
-          (cd /tmp/osv && sha256sum --ignore-missing -c osv-scanner_SHA256SUMS)
+          # pinned v2.7.1; SHA-256 kept in the repo (see the secrets job note)
+          echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  /tmp/osv/osv-scanner_linux_amd64' | sha256sum -c -
           chmod +x /tmp/osv/osv-scanner_linux_amd64
           /tmp/osv/osv-scanner_linux_amd64 --version
           /tmp/osv/osv-scanner_linux_amd64 scan source --format json \
@@ -193,5 +197,8 @@ jobs:
       - name: zizmor (GitHub Actions checks)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          pipx install zizmor==1.33.1
-          zizmor --format plain .github/workflows || true
+          # zizmor 1.33.1 is one wheel with no dependencies; install only that exact file (hash kept here)
+          echo 'zizmor==1.33.1 --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151' > /tmp/zizmor-req.txt
+          python3 -m venv /tmp/zz
+          /tmp/zz/bin/pip install --quiet --no-deps --only-binary=:all: --require-hashes -r /tmp/zizmor-req.txt
+          /tmp/zz/bin/zizmor --format plain .github/workflows || true
