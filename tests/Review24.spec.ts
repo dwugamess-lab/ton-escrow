@@ -51,6 +51,9 @@ describe('part 24 round 1: keeper state, wallet choice, scripts', () => {
         expect(parseState(JSON.stringify({ ...good, done: ['EQa', 5] }), reg, now)).toBeNull();
         expect(parseState(JSON.stringify({ ...good, known: 'x' }), reg, now)).toBeNull();
         expect(parseState(JSON.stringify({ ...good, gaps: {} }), reg, now)).toBeNull();
+        expect(parseState(JSON.stringify({ ...good, done: ['EQa', 'EQzzz'] }), reg, now)).toBeNull(); // closed mark for an unknown contract
+        expect(parseState(JSON.stringify({ ...good, done: ['EQa', 'EQa'] }), reg, now)).toBeNull();
+        expect(parseState(JSON.stringify({ ...good, known: [...good.known, ['EQa', 'deal']] }), reg, now)).toBeNull();
         expect(parseState(JSON.stringify({ ...good, cursor: -2 }), reg, now)!.cursor).toBe(0);
     });
     it('the keeper reads its state only through parseState, sweeps in turns with a time limit, and checks NETWORK', () => {

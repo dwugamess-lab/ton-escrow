@@ -48,6 +48,9 @@ export function parseState(text: string, reg: string, now: number): { doneLt: bi
         if (!gaps.every((g: any) => g && typeof g.lt === 'string' && /^\d{1,25}$/.test(g.lt) && typeof g.hash === 'string' && typeof g.downTo === 'string' && /^\d{1,25}$/.test(g.downTo))) return null;
         if (!known.every((e: any) => Array.isArray(e) && e.length === 2 && typeof e[0] === 'string' && (e[1] === 'offer' || e[1] === 'deal'))) return null;
         if (!done.every((a: any) => typeof a === 'string')) return null;
+        // A closed mark only makes sense for a contract the state also lists, and no address twice.
+        const knownSet = new Set(known.map((e: any) => e[0]));
+        if (knownSet.size !== known.length || new Set(done).size !== done.length || !done.every((a: string) => knownSet.has(a))) return null;
         const cursor = Number.isSafeInteger(st.cursor) && st.cursor >= 0 ? st.cursor : 0;
         // Send counts only slow closes down; a bad one is simply dropped (the close is then tried again).
         const sent: Record<string, Sent> = {};
