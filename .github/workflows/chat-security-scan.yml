@@ -27,7 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: chat-security-scan-${{ github.ref }}
+  # the weekly run gets its own group, so a push can't cancel it (part 24 review)
+  group: chat-security-scan-${{ github.ref }}-${{ github.event_name == 'schedule' && 'weekly' || 'push' }}
   cancel-in-progress: true
 
 jobs:
