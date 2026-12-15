@@ -8,6 +8,7 @@ import { knownCollectionKind } from '../config';
 import { EXPOSURE_INTRO, EXPOSURE_TIP, EXPOSURE_TITLE, Exposure, exposureKey, exposureLines, walletExposure } from '../privacy';
 
 /** The public "Gifted by … to …" line of an item, if it is a vetted gift that shows one. */
+export const GIFT_RETRY_MS = 20_000;
 export function useGiftOrigin(nft: Address | null | undefined): string | null {
     const key = nft ? nft.toRawString() : '';
     const [state, setState] = useState<{ key: string; line: string | null }>(() => ({ key, line: nft ? cachedGiftOrigin(nft) ?? null : null }));
@@ -17,9 +18,19 @@ export function useGiftOrigin(nft: Address | null | undefined): string | null {
         if (now !== undefined) { setState({ key, line: now }); return; }
         let live = true;
         setState({ key, line: null });
-        giftOrigin(nft).then((l) => { if (live) setState({ key, line: l ?? null }); })
-            .catch(() => { if (live) setState({ key, line: null }); });
-        return () => { live = false; };
+        // A failed lookup is tried again (every 20 s, up to 3 times), so a network hiccup doesn't
+        // hide a gift's public line for the whole chat (8-AI debate, part 19).
+        let tries = 0;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const look = () => {
+            giftOrigin(nft).then((l) => {
+                if (!live) return;
+                if (l === undefined && ++tries <= 3) { timer = setTimeout(look, GIFT_RETRY_MS); return; }
+                setState({ key, line: l ?? null });
+            }).catch(() => { if (live && ++tries <= 3) timer = setTimeout(look, GIFT_RETRY_MS); });
+        };
+        look();
+        return () => { live = false; if (timer) clearTimeout(timer); };
     }, [key]);
     // Another item's line must never show for this one, not even for one render (8-AI review, part 19).
     return state.key === key ? state.line : null;
@@ -83,8 +94,15 @@ export function GiftOriginLine({ line }: { line: string | null }) {
     return <div className="chainstatus small muted">This gift's public page says: “{line}” Anyone can see it.</div>;
 }
 
-// One look per wallet per app session: the indexer is shared with the rest of the app.
-const checked = new Map<string, Exposure | null>();
+// One look per wallet every few minutes: the indexer is shared with the rest of the app, and a
+// wallet can receive a new item while the app is open (8-AI debate, part 19).
+export const EXPOSURE_RECHECK_MS = 10 * 60_000;
+const checkedAt = new Map<string, { e: Exposure | null; at: number }>();
+const checked = {
+    has: (w: string) => { const c = checkedAt.get(w); return !!c && Date.now() - c.at < EXPOSURE_RECHECK_MS; },
+    get: (w: string) => { const c = checkedAt.get(w); return c && Date.now() - c.at < EXPOSURE_RECHECK_MS ? c.e : undefined; },
+    set: (w: string, e: Exposure | null) => { checkedAt.set(w, { e, at: Date.now() }); },
+};
 
 /** Chats screen: what in the chat wallet can point to its owner (item 53). */
 export function WalletPrivacyNote({ wallet }: { wallet: string }) {

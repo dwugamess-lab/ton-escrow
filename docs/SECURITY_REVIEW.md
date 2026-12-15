@@ -17,11 +17,12 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
 ### 15 Dec 2026
 - **Eight-AI cross-check, part 19 (Terms & Privacy, privacy notes, end of the alerts sheet).** The Terms' short
   version and privacy section now name everything the server keeps when you use them: the deal chat and also
-  new-listing alerts and the daily sales recap. They now say that blocking the bot deletes alert settings the next time
-  a list is due, not at once, and the device-storage list now includes the saved copy of the market list. The public
+  new-listing alerts and the daily sales recap. They now say that blocking the bot deletes alert settings only the next
+  time the bot tries to send a list, not at once, and the device-storage list now includes the saved copy of the market list. The public
   "Gifted by" line of one gift can no longer show for a different item in chat, a gift's warning in Sell is checked
-  again when the item's collection arrives late, and the wallet privacy note no longer shows the previous wallet's
-  findings after a wallet switch.
+  again when the item's collection arrives late, a failed lookup of that line in chat is tried again, and the wallet
+  privacy note no longer shows the previous wallet's findings after a wallet switch and checks the wallet again after
+  10 minutes.
 - **Eight-AI cross-check, part 18 (My trades, the on-chain record and new-listing alerts).** The on-chain record's
   "Recent sales" no longer counts a sale as delivered when the item can't be read; it says the delivery couldn't be
   re-checked. A private deal opened from a link by a wallet that is neither the seller nor the buyer is now shown
@@ -640,10 +641,10 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-67 | Low | A private deal opened from a link by a wallet that is neither side showed as "Buying" and, once closed, as "You paid" in that wallet's history and totals | Fixed: a view-only "Not your deal" row, no totals; the expired close button says deposits go back to both sides (DeepSeek, Mistral, Perplexity, Meta AI; part 18) |
 | W-68 | Low | Finish, Accept offer, Lock in a deal and the .ton re-check before paying did nothing if a network read failed; a deal's item check had no stale guard | Fixed: "Nothing was sent" message on the row or deal, late answers dropped, a failed item check keeps paying off (Claude, Gemini, DeepSeek, Perplexity; part 18) |
 | W-69 | Low | The alerts button said "On" when only the daily recap was on; the bot name from the server went into a t.me link unchecked; the alerts sheet could open with settings from an earlier opening | Fixed: "Recap" label, bot name checked against Telegram's username rules, the sheet reloads on every opening and drops late answers (Gemini, DeepSeek, Mistral, Perplexity, Meta AI; part 18) |
-| W-70 | Low | Terms' short version and privacy section said the deal chat was the only thing stored, though new-listing alerts and the sales recap also keep a Telegram ID; "blocking the bot deletes it" happens only when the next list is due; the market copy on the device was not listed | Fixed: wording names alerts and recap, says when a block deletes them, lists the market copy; chat visibility and the trade-count line worded precisely (Claude, ChatGPT, Grok, DeepSeek, Perplexity, Meta AI; part 19) |
-| W-71 | Low | In chat, the "Gifted by" line of the previous item could show for one moment for a new item, and a failed lookup was not caught | Fixed: the line is bound to its item and errors are caught (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity; part 19) |
+| W-70 | Low | Terms' short version and privacy section said the deal chat was the only thing stored, though new-listing alerts and the sales recap also keep a Telegram ID; "blocking the bot deletes it" happens only the next time the bot tries to send a list; the market copy on the device was not listed | Fixed: wording names alerts and recap, says when a block deletes them, lists the market copy; chat visibility and the trade-count line worded precisely (Claude, ChatGPT, Grok, DeepSeek, Perplexity, Meta AI; part 19) |
+| W-71 | Low | In chat, the "Gifted by" line of the previous item could show for one moment for a new item, and a failed lookup was not caught | Fixed: the line is bound to its item, errors are caught and a failed lookup is retried up to 3 times (Claude, ChatGPT, Gemini, DeepSeek, Mistral, Perplexity; part 19) |
 | W-72 | Low | In Sell, a gift's warning check did not run again if the item's collection arrived after the item, so a failed lookup could skip the tick | Fixed: the check reruns when the collection arrives and is bound to item + collection (DeepSeek, Perplexity, Meta AI; part 19) |
-| W-73 | Low | The wallet privacy note could show the previous wallet's findings, or stay closed, after a wallet switch | Fixed: the note is bound to its wallet and resets on a switch (Claude, ChatGPT, Gemini; part 19) |
+| W-73 | Low | The wallet privacy note could show the previous wallet's findings, or stay closed, after a wallet switch | Fixed: the note is bound to its wallet, resets on a switch, and a wallet is checked again after 10 minutes (Claude, ChatGPT, Gemini; part 19) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
