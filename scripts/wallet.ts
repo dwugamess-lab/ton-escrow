@@ -22,15 +22,19 @@ export async function rpc<T>(fn: () => Promise<T>, tries = 7): Promise<T> {
 
 /** Which wallet version to use: WALLET_VERSION if set, else the one the key holder has really used.
  *  s5/s4 = the wallet's seqno, or -1 when it is not deployed. Anyone can deploy the OTHER version's wallet
- *  (a deploy needs no signature) and fund it, but only the key holder can raise its seqno above 0. So: the
- *  higher seqno wins; only on a tie (both unused) does the balance decide (part 24 review). */
-export function pickVersion(env: string | undefined, s5: number, s4: number, b5: bigint, b4: bigint): boolean {
+ *  (a deploy needs no signature) and fund it, but only the key holder can raise its seqno above 0. So the
+ *  higher seqno wins, and on a tie (both unused) W5. The balance never decides (part 24 review). */
+export function pickVersion(env: string | undefined, s5: number, s4: number): boolean {
     if (env) {
         if (env !== 'v5' && env !== 'v4') throw new Error(`WALLET_VERSION must be v5 or v4, not "${env}"`);
         return env === 'v5';
     }
-    if (s5 !== s4) return s5 > s4;
-    return b5 >= b4;
+    // seqno 0 counts as unused: anyone can deploy a wallet, only the key holder can make it send.
+    const u5 = Math.max(s5, 0), u4 = Math.max(s4, 0);
+    if (u5 !== u4) return u5 > u4;
+    // Neither wallet used yet: always W5 (Tonkeeper's default). Never the balance, which anyone can raise by
+    // sending coins to the other address (part 24 debate, Perplexity). Set WALLET_VERSION=v4 for a v4 wallet.
+    return true;
 }
 
 export async function openBotWallet(client: TonClient, mnemonic: string | undefined, testnet: boolean, pace: <T>(f: () => Promise<T>) => Promise<T>) {
@@ -50,7 +54,8 @@ export async function openBotWallet(client: TonClient, mnemonic: string | undefi
     const seq = async (c: { address: any; getSeqno: () => Promise<number> }) =>
         (await pace(() => client.getContractState(c.address))).state === 'active' ? await pace(() => c.getSeqno()) : -1;
     const s5 = await seq(v5), s4 = await seq(v4);
-    const useV5 = pickVersion(process.env.WALLET_VERSION, s5, s4, b5, b4);
+    const useV5 = pickVersion(process.env.WALLET_VERSION, s5, s4);
+    if (s5 === s4 && !process.env.WALLET_VERSION && b4 > b5) console.log('Note: neither wallet has sent anything yet, so W5 is used. If you funded the v4 address on purpose, set WALLET_VERSION=v4.');
     const sendMode = SendMode.PAY_GAS_SEPARATELY | SendMode.IGNORE_ERRORS;
     const send = (seqno: number, messages: MessageRelaxed[]) => useV5
         ? v5.sendTransfer({ seqno, secretKey: key.secretKey, messages, sendMode })

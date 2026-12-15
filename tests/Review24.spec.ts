@@ -60,15 +60,18 @@ describe('part 24 round 1: keeper state, wallet choice, scripts', () => {
         expect(keeper).toMatch(/if \(Date\.now\(\) > until\)/);
         expect(keeper).toMatch(/if \(NETWORK !== .testnet. && NETWORK !== .mainnet.\) throw/);
     });
-    it('the wallet version follows the used wallet, so a gift or a deploy of the other address cannot move the bot', () => {
-        expect(pickVersion(undefined, 12, -1, 1n, 10n ** 12n)).toBe(true); // v5 used, v4 got dust
-        expect(pickVersion(undefined, -1, 9, 10n ** 12n, 1n)).toBe(false); // v4 used, v5 got dust
-        expect(pickVersion(undefined, 12, 0, 1n, 10n ** 12n)).toBe(true); // someone deployed + funded v4: seqno 0 loses
-        expect(pickVersion(undefined, 0, 3, 10n ** 12n, 1n)).toBe(false);
-        expect(pickVersion(undefined, -1, -1, 5n, 3n)).toBe(true); // neither used: balance
-        expect(pickVersion(undefined, 0, 0, 3n, 5n)).toBe(false);
-        expect(pickVersion('v4', 9, -1, 9n, 0n)).toBe(false); // owner's choice wins
-        expect(() => pickVersion('v3', 1, -1, 0n, 0n)).toThrow(/v5 or v4/);
+    it('the wallet version follows the used wallet; coins sent to the other address never move the bot', () => {
+        expect(pickVersion(undefined, 12, -1)).toBe(true); // v5 used
+        expect(pickVersion(undefined, -1, 9)).toBe(false); // v4 used
+        expect(pickVersion(undefined, 12, 0)).toBe(true); // someone deployed + funded v4: seqno 0 loses
+        expect(pickVersion(undefined, 0, 3)).toBe(false);
+        expect(pickVersion(undefined, -1, -1)).toBe(true); // neither used: W5, whatever the balances
+        expect(pickVersion(undefined, 0, 0)).toBe(true);
+        expect(pickVersion(undefined, 0, -1)).toBe(true);
+        expect(pickVersion(undefined, -1, 0)).toBe(true); // someone deployed v4 before the bot's first send: still W5
+        expect(pickVersion('v4', 9, -1)).toBe(false); // owner's choice wins
+        expect(() => pickVersion('v3', 1, -1)).toThrow(/v5 or v4/);
+        expect(pickVersion.length).toBe(3); // no balance argument at all
     });
     it('checkKeyRoot reads wallet:seq:head from the end (raw addresses have a colon)', () => {
         expect(parseHead('0:abcd:7:HEAD')).toEqual({ wallet: '0:abcd', head: { seq: 7, head: 'HEAD' } });
