@@ -43,3 +43,15 @@ describe('whole picture: accepting an offer', () => {
         expect(m).toContain('If the offer was still open when it arrived');
     });
 });
+
+describe('whole picture: app gas amounts meet the contract minimums', () => {
+    it('Create deal attaches at least the commitment + create gas the registry requires', () => {
+        const cfg = readFileSync(__dirname + '/../app/src/config.ts', 'utf8');
+        const tact = readFileSync(__dirname + '/../contracts/common.tact', 'utf8');
+        const ton = (re: RegExp, s: string) => Math.round(Number((s.match(re) || [])[1]) * 1e9);
+        const sent = ton(/createDeal: '([0-9.]+)'/, cfg);
+        const need = ton(/const COMMITMENT: Int = ton\("([0-9.]+)"\)/, tact) + ton(/const DEAL_CREATE_GAS: Int = ton\("([0-9.]+)"\)/, tact);
+        expect(need).toBeGreaterThan(0);
+        expect(sent).toBeGreaterThanOrEqual(need);
+    });
+});
