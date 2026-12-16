@@ -534,6 +534,55 @@
       "test": "Sandbox test from the private notes passes; npm test",
       "done": false,
       "owner": "claude + owner"
+    },
+    {
+      "id": 75,
+      "task": "Item 74, part 1: write the contract change for the next contract version (Sale, Deal and Offer) plus Sandbox tests, following the owner's private plan (stray-fix-plan.md). Bump the contract version. Keep the change off public GitHub until the owner decides how it is published (owner's choice, 16 Dec 2026). Needs TWINSEAL_ALLOW_CONTRACT_EDIT=1.",
+      "test": "The private Sandbox test passes for Sale, Deal and Offer; new tests in the private plan pass; npm test; FUZZ_RUNS=1000 fuzz run passes",
+      "done": false,
+      "owner": "claude"
+    },
+    {
+      "id": 76,
+      "task": "Item 74, part 2: decide with the 8 AIs whether the new version also closes the documented limitation R7-8 (an item sent with no notification to a trade that never became active), as the private plan recommends; build it if all 8 agree and the owner says yes.",
+      "test": "8-AI verdicts recorded privately; if built, its tests pass; npm test",
+      "done": false,
+      "owner": "claude + owner"
+    },
+    {
+      "id": 77,
+      "task": "Item 74, part 3: 8-AI line-by-line review of the full contract change (all 8 take part and agree, per the owner's spar rules). Fix what they find.",
+      "test": "All 8 agree in writing; npm test",
+      "done": false,
+      "owner": "claude"
+    },
+    {
+      "id": 78,
+      "task": "Item 74, part 4: app support for the new contract version: old mainnet registry added to RETIRED_REGISTRIES, open trades on the old registry still shown with Cancel/Retry working and a plain 'older version, please move your listing' note, admin page steps for the switch.",
+      "test": "npm test; cd app && npm run build; screenshots at phone and desktop width checked",
+      "done": false,
+      "owner": "claude"
+    },
+    {
+      "id": 79,
+      "task": "Item 74, part 5 (owner): testnet first. New testnet registry from the new code, then a real test with a username-style item.",
+      "test": "Owner runs the testnet deploy; Claude checks the result on chain and records it here",
+      "done": false,
+      "owner": "owner"
+    },
+    {
+      "id": 80,
+      "task": "Item 74, part 6 (owner): mainnet switch. Deploy the new registry with the 2-of-3 multisig as owner, add collections, 0% fee, beta cap; owner updates config/registry.mainnet.json; pause the old registry by multisig.",
+      "test": "Registry live and checked on chain; app PR merged; old registry paused",
+      "done": false,
+      "owner": "owner"
+    },
+    {
+      "id": 81,
+      "task": "Item 74, part 7: once live, publish the details: security log entry (SECURITY_REVIEW.md + website + app sheet), README, website 'Protects you today / Not done yet', tests made public, X post (facts only). Then the code may go to audit firms.",
+      "test": "Public facts checked against the live chain; npm test; screenshots checked",
+      "done": false,
+      "owner": "claude"
     }
   ]
 }
