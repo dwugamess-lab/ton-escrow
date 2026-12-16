@@ -34,7 +34,7 @@ describe('GitHub workflows (security review 13 Dec 2026)', () => {
 
     it('the keeper closes only contracts its registry really made, whatever the saved state says', () => {
         const k = readFileSync(__dirname + '/../scripts/keeper.ts', 'utf8');
-        const loop = k.slice(k.indexOf('for (const [addrS, kind] of known)'), k.indexOf('bot.send('));
+        const loop = k.slice(k.indexOf('async function sweepOne('), k.indexOf('bot.send('));
         expect(loop).toContain('await genuine(kind, addr, st)');
         expect(k).toMatch(/if \(!st\.registry\.equals\(registry\)\) return false;/);
         expect(k).toMatch(/Offer\.fromInit\(st\.registry, st\.id, st\.cfg\)/);

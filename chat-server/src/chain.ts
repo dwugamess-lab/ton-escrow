@@ -145,7 +145,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * retries count against the same per-minute budget as first tries (security review, 11 Dec 2026).
  * waits is only for tests.
  */
-export interface ReadHooks { beforeRetry?: () => Promise<boolean>; waits?: number[] }
+export interface ReadHooks {
+    beforeRetry?: () => Promise<boolean>; waits?: number[];
+    /** toncenter v3 (base like https://toncenter.com/api/v3, key, fetch): lets removals be read as the wallet's own sends
+     *  to the removal address only, so tiny transfers sent TO the wallet can't push them out of reach (whole-picture W-3). */
+    v3?: { base: string; key?: string; fetch: typeof fetch };
+}
 
 /**
  * One blockchain read, tried up to 3 times. toncenter without an API key allows about 1 request a
@@ -257,6 +262,7 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
         },
         async revocations(wallet, revokeAddress, since = 0) {
             const out = new Map<string, number>();
+            if (hooks.v3) return await ownRemovals(hooks.v3, wallet, revokeAddress, since, read, hooks.beforeRetry);
             const get = client.getTransactions;
             if (!get) return out;
             // Page back until `since` (whole-picture review, round 2, Meta): a busy wallet's removal may be further back
@@ -293,4 +299,41 @@ export function clientReads(client: RunMethodClient, hooks: ReadHooks = {}): Cha
             return out;
         },
     };
+}
+
+/**
+ * Removals as the wallet's OWN messages to the removal address (toncenter v3 /messages?source=&destination=),
+ * whole-picture review W-3. Anyone can send a wallet thousands of tiny transfers; those are not messages FROM the
+ * wallet, so they never count against the page limit. Each answer must really be from this wallet to that address;
+ * anything else, or more than 6 pages (600 removals), is "can't tell" (ChainUnavailable), never "not removed".
+ */
+async function ownRemovals(v3: NonNullable<ReadHooks['v3']>, wallet: Address, revokeAddress: Address, since: number,
+    read: <T>(what: string, f: () => Promise<T>) => Promise<T | null>, beforeRetry?: () => Promise<boolean>): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    const me = wallet.toRawString(), to = revokeAddress.toRawString();
+    const raw = (a: unknown) => { try { return typeof a === 'string' ? Address.parse(a).toRawString() : null; } catch { return null; } };
+    for (let page = 0; ; page++) {
+        if (page >= 6) throw new ChainUnavailable();
+        if (page > 0 && beforeRetry && !(await beforeRetry())) throw new ChainUnavailable();
+        const url = `${v3.base}/messages?source=${encodeURIComponent(me)}&destination=${encodeURIComponent(to)}&start_utime=${Math.max(0, Math.floor(since))}&limit=100&offset=${page * 100}&sort=desc`;
+        const j: any = await read('wallet removals', async () => {
+            const res = await v3.fetch(url, { headers: v3.key ? { 'X-API-Key': v3.key } : {} });
+            if (!res.ok) throw Object.assign(new Error('toncenter ' + res.status), { status: res.status });
+            return res.json();
+        });
+        const msgs: any[] | null = Array.isArray(j?.messages) ? j.messages : null;
+        if (!msgs) throw new ChainUnavailable();
+        for (const m of msgs) {
+            if (raw(m?.source) !== me || raw(m?.destination) !== to) throw new ChainUnavailable();
+            const at = Number(m.created_at);
+            if (!Number.isFinite(at) || at < since) continue;
+            try {
+                const sl = Cell.fromBase64(String(m?.message_content?.body ?? '')).beginParse();
+                if (sl.remainingBits < 32 || sl.loadUint(32) !== 0) continue;
+                const k = /^twinseal-revoke v1 ([A-Za-z0-9_-]{43})$/.exec(sl.loadStringTail())?.[1];
+                if (k && (!out.has(k) || out.get(k)! > at)) out.set(k, at);
+            } catch { /* not a text comment */ }
+        }
+        if (msgs.length < 100) return out;
+    }
 }

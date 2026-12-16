@@ -144,7 +144,7 @@ describe('8-AI review part 13: delivery check, names, top-up, Sell picker', () =
     const f = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
     it('the delivery check matches the exact body that was sent, not just the newest message', () => {
         const s = f('app/src/chain.ts');
-        expect(s).toContain('if (want && !im.body.hash().equals(want)) continue;');
+        expect(s).toContain('if (!want || !im.body.hash().equals(want)) continue;');
         expect(s).toContain('getTransactions(dest, { limit: 40 })');
         expect(f('app/src/ui/common.tsx')).toContain('checkDelivery(dest, from, sentAt, m.payload)');
     });

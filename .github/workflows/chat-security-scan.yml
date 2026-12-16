@@ -12,6 +12,10 @@ name: Security scan (code, secrets, libraries)
 #   workflows - zizmor checks of the GitHub Actions files
 # Findings are printed into each job's log (never secret values) and don't fail the run: a person sorts real
 # problems from false alarms. Results so far: docs/SECURITY_REVIEW.md, "Free scanners on the chat server".
+# So that serious findings are not missed in long logs (part 24 review, Meta AI): every scanner also writes a
+# count line to the run's summary page, and a serious finding (Semgrep ERROR, any leaked-secret hit, a high or
+# critical advisory in shipped packages, any OSV advisory, a high zizmor finding) raises a yellow warning
+# annotation on the run and on the pull request. Warnings still don't fail the run.
 
 on:
   workflow_dispatch:
@@ -27,7 +31,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: chat-security-scan-${{ github.ref }}
+  # the weekly run gets its own group, so a push can't cancel it (part 24 review)
+  group: chat-security-scan-${{ github.ref }}-${{ github.event_name == 'schedule' && 'weekly' || 'push' }}
   cancel-in-progress: true
 
 jobs:
@@ -67,7 +72,7 @@ jobs:
               | ([.tool.driver.rules[]?, .tool.extensions[]?.rules[]?]
                  | map({key: .id, value: (.properties["security-severity"] // "-")}) | from_entries) as $sev
               | .results[]
-              | "\($sev[.ruleId] // "-")\t\(.ruleId)\t\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)\t\(.message.text | gsub("\n"; " ") | .[0:220])"' "$f" | sort -r
+              | "\($sev[.ruleId] // "-")\t\(.ruleId)\t\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)\t\(if (.ruleId | test("credential|secret|password|token"; "i")) then "(message hidden: it can quote the value)" else (.message.text | gsub("\n"; " ") | .[0:220]) end)"' "$f" | sort -r
           done
 
   semgrep:
@@ -95,6 +100,9 @@ jobs:
           jq -r '.results[] | "\(.extra.severity)\t\(.check_id)\t\(.path):\(.start.line)\t\(.extra.message | gsub("\n"; " ") | .[0:220])"' reports/semgrep-*.json 2>/dev/null | sort -u
           echo '--- Scan errors ---'
           jq -r '.errors[]? | "\(.type // "")\t\(.path // "")\t\(.message // "" | gsub("\n"; " ") | .[0:200])"' reports/semgrep-*.json 2>/dev/null | sort -u | head -40
+          n=$(jq -s '[.[].results[]? | select(.extra.severity == "ERROR") | "\(.check_id) \(.path):\(.start.line)"] | unique | length' reports/semgrep-*.json 2>/dev/null || echo '?')
+          echo "Semgrep: ${n} ERROR-level finding(s)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::Semgrep: ${n} ERROR-level finding(s), see the Semgrep job log"
 
   eslint:
     runs-on: ubuntu-24.04
@@ -116,25 +124,37 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0, persist-credentials: false }
-      - name: Gitleaks (whole history; secret values hidden)
+      # Downloads get the token; the scanners themselves run in later steps without it (part 24 review).
+      # Scanner versions are pinned and checked against SHA-256 values kept HERE in the repo (taken from
+      # GitHub's own asset digests), not against a checksum file from the same release (part 24, Meta).
+      # To update a scanner: change the version and its SHA-256 together in one reviewed PR.
+      - name: Download Gitleaks and TruffleHog
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release download -R gitleaks/gitleaks -p 'gitleaks_*_linux_x64.tar.gz' -p 'gitleaks_*_checksums.txt' -D /tmp/gl
-          (cd /tmp/gl && sha256sum --ignore-missing -c gitleaks_*_checksums.txt)
-          tar -xzf /tmp/gl/gitleaks_*_linux_x64.tar.gz -C /tmp/gl gitleaks
+          gh release download v8.30.1 -R gitleaks/gitleaks -p 'gitleaks_8.30.1_linux_x64.tar.gz' -D /tmp/gl
+          gh release download v3.100.1 -R trufflesecurity/trufflehog -p 'trufflehog_3.100.1_linux_amd64.tar.gz' -D /tmp/th
+      - name: Gitleaks (whole history; secret values hidden)
+        run: |
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gl/gitleaks_8.30.1_linux_x64.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/gl/gitleaks_8.30.1_linux_x64.tar.gz -C /tmp/gl gitleaks
           /tmp/gl/gitleaks version
-          /tmp/gl/gitleaks git --redact=100 --no-banner --report-format json --report-path /tmp/gitleaks.json . || true
-          echo "Gitleaks: $(jq length /tmp/gitleaks.json) finding(s) in $(git rev-list --all --count) commits"
+          # exit code 1 = leaks found (reported below); a missing report means the scan itself failed
+          /tmp/gl/gitleaks git --config .github/security/gitleaks.toml --redact=100 --no-banner --report-format json --report-path /tmp/gitleaks.json . || true
+          [ -s /tmp/gitleaks.json ] || { echo "::error::Gitleaks did not finish: no report, so 'no findings' would be wrong"; exit 1; }
+          n=$(jq length /tmp/gitleaks.json)
+          echo "Gitleaks: ${n} finding(s) in $(git rev-list --all --count) commits" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::Gitleaks: ${n} possible secret(s) in git history, see the secrets job log"
           jq -r '.[] | "\(.RuleID)\t\(.File):\(.StartLine)\tcommit \(.Commit[0:8])"' /tmp/gitleaks.json
       - name: TruffleHog (whole history; secret values hidden; no live key checks)
-        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release download -R trufflesecurity/trufflehog -p 'trufflehog_*_linux_amd64.tar.gz' -p 'trufflehog_*_checksums.txt' -D /tmp/th
-          (cd /tmp/th && sha256sum --ignore-missing -c trufflehog_*_checksums.txt)
-          tar -xzf /tmp/th/trufflehog_*_linux_amd64.tar.gz -C /tmp/th trufflehog
+          echo 'b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9fed392c60ad69  /tmp/th/trufflehog_3.100.1_linux_amd64.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/th/trufflehog_3.100.1_linux_amd64.tar.gz -C /tmp/th trufflehog
           /tmp/th/trufflehog --version 2>&1 | head -1
-          /tmp/th/trufflehog git "file://$PWD" --no-verification --no-update --json > /tmp/th.json 2> /tmp/th.err || true
-          echo "TruffleHog: $(jq -s 'map(select(.DetectorName != null)) | length' /tmp/th.json) finding(s)"
+          /tmp/th/trufflehog git "file://$PWD" --no-verification --no-update --json > /tmp/th.json 2> /tmp/th.err \
+            || { echo "::error::TruffleHog did not finish:"; tail -5 /tmp/th.err | cut -c1-300; exit 1; }
+          n=$(jq -s 'map(select(.DetectorName != null)) | length' /tmp/th.json)
+          echo "TruffleHog: ${n} finding(s)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::TruffleHog: ${n} possible secret(s), see the secrets job log"
           jq -r 'select(.DetectorName != null) | "\(.DetectorName)\t\(.SourceMetadata.Data.Git.file // "?"):\(.SourceMetadata.Data.Git.line // "?")\tcommit \((.SourceMetadata.Data.Git.commit // "")[0:8])"' /tmp/th.json | sort -u
           grep -iE '"level":"error"|finished scanning' /tmp/th.err | cut -c1-300 | tail -5 || true
 
@@ -151,22 +171,38 @@ jobs:
           for d in . app chat-server; do
             for mode in all shipped; do
               flags='--package-lock-only --json'; [ "$mode" = shipped ] && flags="$flags --omit=dev"
-              (cd "$d" && npm audit $flags > /tmp/audit.json 2>/dev/null || true)
+              (cd "$d" && npm audit $flags > /tmp/audit.json 2>/tmp/audit.err || true)
+              # npm audit exits 1 when it finds something; no .metadata means the audit itself failed
+              if ! jq -e '.metadata.vulnerabilities' /tmp/audit.json > /dev/null 2>&1; then
+                echo "::error::npm audit failed for $d ($mode):"; head -c 300 /tmp/audit.err; echo; continue
+              fi
               echo "== $d ($mode): $(jq -c '.metadata.vulnerabilities' /tmp/audit.json)"
+              if [ "$mode" = shipped ]; then
+                n=$(jq '.metadata.vulnerabilities | (.high // 0) + (.critical // 0)' /tmp/audit.json)
+                echo "npm audit $d (shipped): ${n} high/critical" >> "$GITHUB_STEP_SUMMARY"
+                [ "$n" = 0 ] || echo "::warning::npm audit: ${n} high/critical advisory(ies) in shipped packages of $d"
+              fi
               jq -r '.vulnerabilities // {} | to_entries[] | "  \(.value.severity)\t\(.key)\t\(.value.range)\t\(if .value.isDirect then "direct" else "inside another package" end)"' /tmp/audit.json
             done
           done
-      - name: OSV-Scanner
+      - name: Download OSV-Scanner
         env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release download v2.7.1 -R google/osv-scanner -p 'osv-scanner_linux_amd64' -D /tmp/osv
+      - name: OSV-Scanner
         run: |
-          gh release download -R google/osv-scanner -p 'osv-scanner_linux_amd64' -p 'osv-scanner_SHA256SUMS' -D /tmp/osv
-          (cd /tmp/osv && sha256sum --ignore-missing -c osv-scanner_SHA256SUMS)
+          # pinned v2.7.1; SHA-256 kept in the repo (see the secrets job note)
+          echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  /tmp/osv/osv-scanner_linux_amd64' | sha256sum -c -
           chmod +x /tmp/osv/osv-scanner_linux_amd64
           /tmp/osv/osv-scanner_linux_amd64 --version
           /tmp/osv/osv-scanner_linux_amd64 scan source --format json \
             -L package-lock.json -L app/package-lock.json -L chat-server/package-lock.json > /tmp/osv.json || true
+          # exit code 1 = advisories found; an answer without "results" means the scan itself failed
+          jq -e 'has("results")' /tmp/osv.json > /dev/null 2>&1 || { echo "::error::OSV-Scanner did not finish"; exit 1; }
           jq -r '.results[]? | (.source.path | sub(".*/ton-escrow/"; "")) as $s | .packages[]?
             | "\($s)\t\(.package.name)@\(.package.version)\t\([.vulnerabilities[]?.id] | join(","))\tmax severity \([.groups[]?.max_severity] | join(","))"' /tmp/osv.json
+          n=$(jq '[.results[]?.packages[]?.vulnerabilities[]?.id] | unique | length' /tmp/osv.json)
+          echo "OSV-Scanner: ${n} advisory(ies)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::OSV-Scanner: ${n} advisory(ies), see the deps job log"
           echo '--- What each advisory is about (and the first fixed version) ---'
           jq -r '[.results[]?.packages[]?.vulnerabilities[]?] | unique_by(.id)[]
             | "\(.id)\t\(.summary // "-" | .[0:150])\tfixed in: \([.affected[]?.ranges[]?.events[]? | .fixed // empty] | unique | join(", ") | if . == "" then "no fix yet" else . end)"' /tmp/osv.json
@@ -180,5 +216,13 @@ jobs:
       - name: zizmor (GitHub Actions checks)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          pipx install zizmor==1.33.1
-          zizmor --format plain .github/workflows || true
+          # zizmor 1.33.1 is one wheel with no dependencies; install only that exact file (hash kept here)
+          echo 'zizmor==1.33.1 --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151' > /tmp/zizmor-req.txt
+          python3 -m venv /tmp/zz
+          /tmp/zz/bin/pip install --quiet --no-deps --only-binary=:all: --require-hashes -r /tmp/zizmor-req.txt
+          /tmp/zz/bin/zizmor --format json .github/workflows > /tmp/zizmor.json || true
+          jq -e 'type == "array"' /tmp/zizmor.json > /dev/null 2>&1 || { echo "::error::zizmor did not finish"; exit 1; }
+          jq -r '.[] | "\(.determinations.severity)\t\(.ident)\t\(.locations[0].symbolic.key.Local.verbatim_path // "?"):\((.locations[0].concrete.location.start_point.row // -1) + 1)\t\(.desc)"' /tmp/zizmor.json | sort -u
+          n=$(jq '[.[] | select(.determinations.severity == "High")] | length' /tmp/zizmor.json)
+          echo "zizmor: $(jq length /tmp/zizmor.json) finding(s), ${n} high" >> "$GITHUB_STEP_SUMMARY"
+          [ "$n" = 0 ] || echo "::warning::zizmor: ${n} high finding(s) in the workflow files, see the workflows job log"

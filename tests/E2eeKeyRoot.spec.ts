@@ -133,12 +133,14 @@ describe('daily key check: what each app checks (item 62)', () => {
 function chain(records: { r: RootRecord; utime: number }[], opts: { tonapi?: { r: RootRecord; utime: number }[] } = {}) {
     const v3 = MAINNET_PROVIDERS.toncenter.replace(/\/api\/v2$/, '/api/v3');
     const pub = Address.parseRaw('0:' + 'ab'.repeat(32));
+    // shaped like the live answers (16 Dec 2026): toncenter /messages?source=, tonapi /events?initiator=true
     const tx = (x: { r: RootRecord; utime: number }, i: number, api: 'c' | 'a') => api === 'c'
-        ? { lt: String(100 + i), now: x.utime, description: { aborted: false, compute_ph: { success: true } }, out_msgs: [{ destination: pub.toRawString(), message_content: { decoded: { type: 'text_comment', comment: rootComment(x.r) } } }] }
-        : { lt: 100 + i, utime: x.utime, success: true, out_msgs: [{ destination: { address: pub.toRawString() }, decoded_op_name: 'text_comment', decoded_body: { text: rootComment(x.r) } }] };
+        ? { source: pub.toRawString(), destination: pub.toRawString(), created_lt: String(100 + i), created_at: String(x.utime), message_content: { decoded: { '@type': 'text_comment', comment: rootComment(x.r) } } }
+        : { event_id: 'e' + i, lt: 100 + i, timestamp: x.utime, in_progress: false, account: { address: pub.toRawString() },
+            actions: [{ type: 'TonTransfer', status: 'ok', TonTransfer: { sender: { address: pub.toRawString() }, recipient: { address: pub.toRawString() }, amount: 1, comment: rootComment(x.r) } }] };
     const f = async (url: string) => url.startsWith(v3)
-        ? Response.json({ transactions: new URL(url).searchParams.get('offset') === '0' ? records.map((x, i) => tx(x, i, 'c')).reverse() : [] })
-        : Response.json({ transactions: new URL(url).searchParams.get('before_lt') ? [] : (opts.tonapi ?? records).map((x, i) => tx(x, i, 'a')).reverse() });
+        ? Response.json({ messages: new URL(url).searchParams.get('offset') === '0' ? records.map((x, i) => tx(x, i, 'c')).reverse() : [] })
+        : Response.json({ events: new URL(url).searchParams.get('before_lt') ? [] : (opts.tonapi ?? records).map((x, i) => tx(x, i, 'a')).reverse(), next_from: 0 });
     return { fetch: f as any, publisher: pub.toString() };
 }
 function memStore() { const m = new Map<string, string>(); return { m, get: async (k: string) => m.get(k) ?? null, set: async (k: string, v: string) => { m.set(k, v); } }; }

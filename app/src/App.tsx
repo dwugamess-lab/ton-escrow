@@ -288,8 +288,9 @@ function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => 
                     <div className="trow stackrow"><span>Who holds your item</span><span>Its own escrow contract, never Twinseal</span></div>
                 </div>
                 <b>What we have done</b>
-                <div className="small muted2">Escrow contracts: automated security scanners; hundreds of random test trades, including mistakes and attacks, checked by computer (fuzz testing); and five AI-assisted code reviews (Claude, ChatGPT, Gemini, Grok, DeepSeek).</div>
-                {CHAT_API && <div className="small muted2">Deal chat: a line-by-line review of the chat server, argued over by the same five AIs until all of them agreed (30 problems found and fixed, each with a test), then nine free security scanners, which found no new problems in the chat code. Chat can never move GRAM or items.</div>}
+                <div className="small muted2">Escrow contracts: automated security scanners; hundreds of random test trades, including mistakes and attacks, checked by computer (fuzz testing); and AI-assisted code reviews.</div>
+                <div className="small muted2">Whole app (Dec 2026): eight AIs (Claude, ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral, Meta AI) read every line of the contracts, this app, the chat server, the website, the helper bot and the GitHub jobs, then checked how the parts work together, and argued until all eight agreed. Fixes come with tests.</div>
+                {CHAT_API && <div className="small muted2">Deal chat: a line-by-line review of the chat server, argued over by five AIs until all of them agreed (30 problems found and fixed, each with a test), then nine free security scanners, which found no new problems in the chat code. Chat can never move GRAM or items.</div>}
                 <div className="small muted2">These reduce risk, but they are not a professional audit. A professional audit is planned before the beta limits go up.</div>
                 <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md" target="_blank" rel="noreferrer">Read the security summary</a>
                 <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md#security-updates" target="_blank" rel="noreferrer">See what we improved, day by day</a>

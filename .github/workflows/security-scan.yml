@@ -21,8 +21,10 @@ permissions:
 jobs:
   misti:
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }   # no git token left on disk for later steps (part 25 review)
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
       # --ignore-scripts: no library install script runs here (this job shares the repo's caches with
@@ -31,20 +33,23 @@ jobs:
       - name: Install Souffle (needed by 3 Misti detectors)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release view 2.4.1 -R souffle-lang/souffle --json assets --jq '.assets[].name'
-          deb=$(gh release view 2.4.1 -R souffle-lang/souffle --json assets --jq '.assets[].name' | grep -iE 'ubuntu-(2204|2004).*\.deb$' | sort -r | head -1)
-          gh release download 2.4.1 -R souffle-lang/souffle -p "$deb" -D /tmp/souffle
+          # One exact file, checked against a SHA-256 kept here before it is installed as root (part 25 review).
+          gh release download 2.4.1 -R souffle-lang/souffle -p 'x86_64-ubuntu-2004-souffle-2.4.1-Linux.deb' -D /tmp/souffle
+          echo 'cbf0c4dbd3f329ad5bae899320dba8cbb32b4a4d6879a5694480347e43b4aa58  /tmp/souffle/x86_64-ubuntu-2004-souffle-2.4.1-Linux.deb' | sha256sum -c -
           sudo apt-get update -qq
           sudo apt-get install -y /tmp/souffle/*.deb
           souffle --version
       - name: Run Misti (all detectors)
         run: |
           mkdir -p reports
-          npx misti --version | tee reports/misti-version.txt
-          npx misti -A -C tact.config.json > reports/misti-all.txt 2>&1 || true
-          npx misti -A -C -m medium tact.config.json > reports/misti-medium-plus.txt 2>&1 || true
+          ./node_modules/.bin/misti --version | tee reports/misti-version.txt
+          # Misti exits non-zero when it reports findings; an empty report means it did not run at all.
+          ./node_modules/.bin/misti -A -C tact.config.json > reports/misti-all.txt 2>&1 || true
+          ./node_modules/.bin/misti -A -C -m medium tact.config.json > reports/misti-medium-plus.txt 2>&1 || true
+          [ -s reports/misti-all.txt ] || { echo "::error::Misti did not run (empty report)"; exit 1; }
           echo '--- Misti findings (excluding gas hints from the test NFT) ---'
-          cat reports/misti-all.txt
+          # Tool output is printed with '::' broken up, so it can't act as a workflow command (part 25 review).
+          sed 's/::/: :/g' reports/misti-all.txt
           {
             echo '## Misti'
             echo '```'
@@ -57,8 +62,10 @@ jobs:
 
   tsa:
     runs-on: ubuntu-22.04
+    timeout-minutes: 240   # 4 contracts x up to 25 + 20 min each, plus setup
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }   # no git token left on disk for later steps (part 25 review)
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts && npm run build
@@ -67,13 +74,16 @@ jobs:
       - name: Download TSA
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release view -R espritoxyz/tsa --json tagName,assets --jq '.tagName, .assets[].name'
-          gh release download -R espritoxyz/tsa -p 'tsa-cli.jar' -D /tmp/tsa
+          # Pinned to v0.5.3 and checked against a SHA-256 kept here (GitHub's asset digest), so a changed
+          # release can't swap the jar (part 25 review). To update: change the tag and the hash together.
+          gh release download v0.5.3 -R espritoxyz/tsa -p 'tsa-cli.jar' -D /tmp/tsa
+          echo 'f8f564b036b32df42b0aba1e2b5d56c0c9ffaa30841fa9fe0dad0480f76588f6  /tmp/tsa/tsa-cli.jar' | sha256sum -c -
           java -jar /tmp/tsa/tsa-cli.jar --help || true
           java -jar /tmp/tsa/tsa-cli.jar tact --help || true
       - name: Run TSA on each contract
         run: |
           mkdir -p reports
+          FAILED=""
           # TSA calls the Tact compiler itself; make the project's copy reachable.
           export PATH="$PWD/node_modules/.bin:$PATH"
           for c in Marketplace Sale Offer Deal; do
@@ -81,16 +91,19 @@ jobs:
             set +e
             timeout 25m java -Xmx6g -jar /tmp/tsa/tsa-cli.jar tact -c tact.config.json -p Marketplace -i "$c" \
               --no-user-errors --timeout 900 -o "reports/tsa-$c.sarif" > "reports/tsa-$c.log" 2>&1
-            echo "exit $?"
+            code=$?
+            echo "exit $code"
             set -e
-            tail -40 "reports/tsa-$c.log" | cut -c1-400
-            ls -la "reports/tsa-$c.sarif" 2>/dev/null && head -c 1500 "reports/tsa-$c.sarif"; echo
+            # A crash, time-out or missing report must not look like a clean run (part 25 review, round 1).
+            if [ $code -ne 0 ] || ! jq -e '.runs' "reports/tsa-$c.sarif" >/dev/null 2>&1; then FAILED="$FAILED $c(exit $code)"; fi
+            tail -40 "reports/tsa-$c.log" | cut -c1-400 | sed 's/::/: :/g'
+            ls -la "reports/tsa-$c.sarif" 2>/dev/null && head -c 1500 "reports/tsa-$c.sarif" | sed 's/::/: :/g'; echo
             echo "::endgroup::"
           done
           # Second pass: real live state (from the Sandbox), so only the incoming
           # message is symbolic. Findings here matter most.
           mkdir -p reports/state
-          npx ts-node scripts/tsaData.ts reports/state
+          ./node_modules/.bin/ts-node scripts/tsaData.ts reports/state
           for c in Marketplace Sale Offer Deal; do
             echo "::group::TSA $c (live state)"
             set +e
@@ -100,9 +113,10 @@ jobs:
               code=$?
               echo "format $fmt exit $code"
               [ $code -eq 0 ] && break
-              tail -15 "reports/tsa-state-$c.log" | cut -c1-400
+              tail -15 "reports/tsa-state-$c.log" | cut -c1-400 | sed 's/::/: :/g'
             done
             set -e
+            if [ $code -ne 0 ] || ! jq -e '.runs' "reports/tsa-state-$c.sarif" >/dev/null 2>&1; then FAILED="$FAILED $c-live-state(exit $code)"; fi
             echo "::endgroup::"
           done
           echo '--- TSA results per contract (exit code, instruction, count) ---'
@@ -123,6 +137,12 @@ jobs:
               jq -r '.runs[].results[] | "  - " + (.ruleId // "?") + ": " + (.message.text // "")' "$f" 2>/dev/null | head -20 || true
             done
           } >> "$GITHUB_STEP_SUMMARY"
+          # Reports are saved by the next step (always), then the run goes red.
+          if [ -n "$FAILED" ]; then
+            echo "- **TSA did not finish for:**$FAILED" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::TSA did not finish for:$FAILED"
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: tsa-report, path: reports/ }

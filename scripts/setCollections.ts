@@ -13,6 +13,15 @@ export async function run(provider: NetworkProvider) {
     const registry = await ui.inputAddress('Registry address:');
     const net = provider.network() === 'mainnet' ? 'mainnet' : 'testnet';
     const entries: Entry[] = JSON.parse(readFileSync(`config/collections.${net}.json`, 'utf8'));
+    // Part 24 review: check the whole file before sending anything, show it, and ask.
+    for (const e of entries) {
+        Address.parse(e.address);
+        if (!Number.isInteger(e.feeBps) || e.feeBps < 0 || e.feeBps > 300) throw new Error(`${e.name}: feeBps must be a whole number from 0 to 300 (3%), not ${e.feeBps}`);
+    }
+    if (new Set(entries.map((e) => Address.parse(e.address).toRawString())).size !== entries.length) throw new Error('config lists a collection twice');
+    ui.write(`Network: ${net}. Registry: ${registry.toString()}`);
+    for (const e of entries) ui.write(`  ${e.name}: fee ${e.feeBps / 100}%  ${e.address}`);
+    if (!(await ui.prompt(`Send these ${entries.length} collection settings? (royalties are read from each collection next)`))) { ui.write('Nothing was sent.'); return; }
     const market = provider.open(Marketplace.fromAddress(registry));
     for (const e of entries) {
         const collection = Address.parse(e.address);
@@ -27,8 +36,12 @@ export async function run(provider: NetworkProvider) {
                 royaltyBps = (num * 10000n) / den;
                 royaltyAddr = dest;
             }
-        } catch {
-            ui.write(`  ${e.name}: no royalty_params get-method, using 0%`);
+        } catch (err) {
+            // A failed read is NOT the same as "no royalty": a network error would silently set 0%
+            // and cut the creator's royalty. Ask the owner instead of guessing (part 24 review).
+            ui.write(`  ${e.name}: could not read royalty_params (${(err as Error)?.message ?? err}).`);
+            const ok = await ui.prompt(`  Set ${e.name} with 0% royalty anyway? (only if this collection really has no royalty)`);
+            if (!ok) { ui.write(`  ${e.name}: skipped`); continue; }
         }
         if (royaltyBps > 1000n) {
             ui.write(`  ${e.name}: on-chain royalty ${royaltyBps} bps is above our 10% cap; skipped`);

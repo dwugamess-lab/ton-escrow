@@ -14,10 +14,12 @@ on:
       - '.github/workflows/deploy-pages.yml'
   workflow_dispatch: {}
 
+# Only the deploy job holds the publish rights: the build job (which installs npm packages) gets read-only
+# access, so a bad package cannot take the deploy token for itself (part 25 review, zizmor). It does NOT
+# make the built files trustworthy: what the build makes is what gets published, so the libraries in
+# app/package-lock.json are trusted (exact versions + integrity hashes, install scripts off).
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -27,11 +29,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read       # configure-pages only reads the Pages settings (site URL)
     defaults:
       run:
         working-directory: app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }   # no git token left on disk for later steps (part 25 review)
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -39,6 +45,9 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - id: pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      # Install with no secrets in reach and no library install scripts (part 25 review).
+      - name: Install
+        run: npm ci --ignore-scripts
       - name: Build
         env:
           VITE_NETWORK: testnet
@@ -48,11 +57,10 @@ jobs:
           VITE_KNOWN_COLLECTIONS: ${{ vars.KNOWN_COLLECTIONS }}
           BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          npm ci
           export VITE_REGISTRY="$(jq -r .registry ../config/registry.testnet.json)"
           echo "Registry: $VITE_REGISTRY  Bot: @$VITE_BOT_USERNAME  URL: $BASE_URL/"
           npm run build
-          jq --arg u "$BASE_URL" '.url=$u | .iconUrl=($u + "/icon.png")' public/tonconnect-manifest.json > dist/tonconnect-manifest.json
+          jq --arg u "${BASE_URL%/}" '.url=$u | .iconUrl=($u + "/icon.png")' public/tonconnect-manifest.json > dist/tonconnect-manifest.json
           cat dist/tonconnect-manifest.json
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
@@ -60,11 +68,16 @@ jobs:
 
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'   # secrets/publishing only for reviewed code on main, even when run by hand (part 25 review)
     runs-on: ubuntu-latest
+    permissions:
+      pages: write      # publish the built artifact to GitHub Pages
+      id-token: write   # Pages deploy proves where it runs with an OIDC token
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
-      - run: echo "::notice title=Mini App URL::${{ steps.deployment.outputs.page_url }}"
+      - env: { PAGE_URL: '${{ steps.deployment.outputs.page_url }}' }
+        run: echo "::notice title=Mini App URL::$PAGE_URL"

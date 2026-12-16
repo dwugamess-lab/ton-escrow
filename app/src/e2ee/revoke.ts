@@ -52,52 +52,83 @@ function rawOrNull(a: unknown): string | null {
     try { return Address.parse(a).toRawString(); } catch { return null; }
 }
 
-/** toncenter v3: /transactions?account=&end_utime... newest first, pages by offset. */
-export async function toncenterTxs(fetchFn: FetchLike, base: string, wallet: string, since: number): Promise<Tx[]> {
+/** Is this decoded body a plain text comment? toncenter writes the kind as "@type" (and sometimes also "type"). */
+function textOf(decoded: any): string | null {
+    if (!decoded || (decoded['@type'] !== 'text_comment' && decoded.type !== 'text_comment')) return null;
+    return typeof decoded.comment === 'string' ? decoded.comment : null;
+}
+
+/**
+ * The wallet's OWN outgoing messages since `since`, newest first (whole-picture review W-3). Only messages the
+ * wallet itself sent are read, so anyone sending the wallet thousands of tiny transfers can't push its removals
+ * past the page limit and stop the check. The limit (MAX_PAGES x 100) now counts only the wallet's own sends;
+ * past it the check still fails visibly ("too many"), never silently.
+ *
+ * toncenter v3: /messages?source=<wallet>. Every answer is checked to really come from that wallet.
+ */
+export async function toncenterTxs(fetchFn: FetchLike, base: string, wallet: string, since: number, to?: string): Promise<Tx[]> {
     const v3 = base.replace(/\/api\/v2$/, '/api/v3');
+    const me = rawOrNull(wallet);
+    if (!me) throw new RevocationError('bad wallet address');
+    // Only sends to `to` (the removal address, or the publisher itself for the daily root): a bounce the wallet
+    // sends back to someone who flooded it is not counted either (whole-picture review round 2, Mistral).
+    const dest = to === undefined ? null : rawOrNull(to);
+    if (to !== undefined && !dest) throw new RevocationError('bad address');
     const out: Tx[] = [];
     for (let page = 0; page < MAX_PAGES; page++) {
-        const url = `${v3}/transactions?account=${encodeURIComponent(wallet)}&start_utime=${since}&limit=${PAGE}&offset=${page * PAGE}&sort=desc`;
+        const url = `${v3}/messages?source=${encodeURIComponent(wallet)}${dest ? `&destination=${encodeURIComponent(dest)}` : ''}&start_utime=${since}&limit=${PAGE}&offset=${page * PAGE}&sort=desc`;
         const res = await fetchFn(url, { method: 'GET' });
         if (!res.ok) throw new RevocationError('toncenter ' + res.status);
         const j: any = await res.json();
-        const txs: any[] = Array.isArray(j?.transactions) ? j.transactions : null as any;
-        if (!txs) throw new RevocationError('toncenter answer not understood');
-        for (const t of txs) {
-            const ok = !(t?.description?.aborted) && t?.description?.compute_ph?.success !== false;
-            for (const m of t.out_msgs ?? []) {
-                out.push({ lt: String(t.lt), utime: Number(t.now), to: rawOrNull(m.destination), comment: m?.message_content?.decoded?.type === 'text_comment' ? String(m.message_content.decoded.comment ?? '') : null, ok });
-            }
-            if (!(t.out_msgs ?? []).length) out.push({ lt: String(t.lt), utime: Number(t.now), to: null, comment: null, ok });
+        const msgs: any[] = Array.isArray(j?.messages) ? j.messages : null as any;
+        if (!msgs) throw new RevocationError('toncenter answer not understood');
+        for (const m of msgs) {
+            if (rawOrNull(m?.source) !== me || (dest && rawOrNull(m?.destination) !== dest)) throw new RevocationError('toncenter answer not understood');
+            const utime = Number(m.created_at);
+            if (!(utime >= since)) continue;
+            out.push({ lt: String(m.created_lt), utime, to: rawOrNull(m.destination), comment: textOf(m?.message_content?.decoded), ok: true });
         }
-        if (txs.length < PAGE) return out;
+        if (msgs.length < PAGE) return out;
     }
     throw new RevocationError('too many transactions to check');
 }
 
-/** tonapi v2: /blockchain/accounts/{id}/transactions?before_lt=, newest first. */
+/**
+ * tonapi v2: /accounts/<wallet>/events?initiator=true, i.e. only what the wallet itself started (whole-picture
+ * review W-3), newest first, paged with before_lt. Each action must be sent by this wallet; an action that is
+ * not a plain GRAM transfer can't be a removal and is kept without a comment.
+ */
 export async function tonapiTxs(fetchFn: FetchLike, base: string, wallet: string, since: number): Promise<Tx[]> {
+    const me = rawOrNull(wallet);
+    if (!me) throw new RevocationError('bad wallet address');
     const out: Tx[] = [];
+    const seen = new Set<string>();
     let before = '';
     for (let page = 0; page < MAX_PAGES; page++) {
-        const url = `${base}/blockchain/accounts/${encodeURIComponent(wallet)}/transactions?limit=${PAGE}${before ? `&before_lt=${before}` : ''}`;
+        const url = `${base}/accounts/${encodeURIComponent(wallet)}/events?initiator=true&limit=${PAGE}&start_date=${since}${before ? `&before_lt=${before}` : ''}`;
         const res = await fetchFn(url, { method: 'GET' });
         if (!res.ok) throw new RevocationError('tonapi ' + res.status);
         const j: any = await res.json();
-        const txs: any[] = Array.isArray(j?.transactions) ? j.transactions : null as any;
-        if (!txs) throw new RevocationError('tonapi answer not understood');
-        let reachedStart = false;
-        for (const t of txs) {
-            if (Number(t.utime) < since) { reachedStart = true; break; }
-            const ok = t.success !== false && !t.aborted;
-            for (const m of t.out_msgs ?? []) {
-                const comment = m.decoded_op_name === 'text_comment' ? String(m.decoded_body?.text ?? '') : null;
-                out.push({ lt: String(t.lt), utime: Number(t.utime), to: rawOrNull(m.destination?.address), comment, ok });
+        const evs: any[] = Array.isArray(j?.events) ? j.events : null as any;
+        if (!evs) throw new RevocationError('tonapi answer not understood');
+        for (const e of evs) {
+            const id = String(e?.event_id ?? e?.lt);
+            if (seen.has(id)) continue;
+            seen.add(id);
+            if (rawOrNull(e?.account?.address) !== me) throw new RevocationError('tonapi answer not understood');
+            const utime = Number(e.timestamp);
+            if (!(utime >= since)) continue;
+            for (const a of Array.isArray(e.actions) ? e.actions : []) {
+                const t = a?.type === 'TonTransfer' ? a.TonTransfer : null;
+                if (!t || rawOrNull(t?.sender?.address) !== me) { out.push({ lt: String(e.lt), utime, to: null, comment: null, ok: false }); continue; }
+                // An action still in progress isn't final yet: treat it as not done (the two sources may then
+                // disagree for a few seconds, which the retries in scanRevocations allow for).
+                out.push({ lt: String(e.lt), utime, to: rawOrNull(t.recipient?.address), comment: typeof t.comment === 'string' ? t.comment : null, ok: a.status === 'ok' && !e.in_progress });
             }
-            if (!(t.out_msgs ?? []).length) out.push({ lt: String(t.lt), utime: Number(t.utime), to: null, comment: null, ok });
         }
-        if (reachedStart || txs.length < PAGE) return out;
-        before = String(txs[txs.length - 1].lt);
+        const next = j?.next_from;
+        if (evs.length < PAGE || !next || String(next) === '0') return out;
+        before = String(next);
     }
     throw new RevocationError('too many transactions to check');
 }
@@ -141,7 +172,7 @@ export async function scanRevocations(fetchFn: FetchLike, p: Providers, wallet: 
 async function scanOnce(fetchFn: FetchLike, p: Providers, wallet: string, revokeAddress: string, since: number): Promise<Map<string, number>> {
     let a: Tx[], b: Tx[];
     try {
-        [a, b] = await Promise.all([toncenterTxs(fetchFn, p.toncenter, wallet, since), tonapiTxs(fetchFn, p.tonapi, wallet, since)]);
+        [a, b] = await Promise.all([toncenterTxs(fetchFn, p.toncenter, wallet, since, revokeAddress), tonapiTxs(fetchFn, p.tonapi, wallet, since)]);
     } catch (e) {
         throw new RevocationError(e instanceof RevocationError ? `Can't check removed devices right now (${e.message}).` : "Can't check removed devices right now.");
     }

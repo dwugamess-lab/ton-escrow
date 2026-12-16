@@ -37,7 +37,11 @@ if (branch && branch !== 'main') {
     console.log(`Preview build of ${branch}: locked chat test copy (VITE_E2EE=1, trades off)`);
 } else {
     env.VITE_TEST_COPY = ''; // the live app: never a test copy, whatever the host sets
-    if (env.VITE_E2EE === '1') console.log('Live build with VITE_E2EE=1');
+    if (env.VITE_E2EE === '1') {
+        // Whole-picture review W-6: the live app never runs locked chat with a safety check silently skipped.
+        if (!env.VITE_E2EE_REVOKE || !env.VITE_E2EE_ROOT) throw new Error('VITE_E2EE=1 on the live app needs both VITE_E2EE_REVOKE (device removals) and VITE_E2EE_ROOT (daily key check publisher).');
+        console.log('Live build with VITE_E2EE=1');
+    }
 }
 // Fail closed (Meta AI, part 12 debate): the chat server must be reached over https.
 if (env.VITE_CHAT_API && !/^https:\/\/[^/\s]+/.test(env.VITE_CHAT_API)) throw new Error('VITE_CHAT_API must be an https:// address.');

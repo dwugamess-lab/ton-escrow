@@ -20,10 +20,12 @@ concurrency:
 
 jobs:
   post:
+    if: github.ref == 'refs/heads/main'   # secrets/publishing only for reviewed code on main, even when run by hand (part 25 review)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }   # no git token left on disk for later steps (part 25 review)
       - name: Check setup
         id: check
         env:
@@ -48,6 +50,9 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         env:
           NETWORK: mainnet
+          NODE_OPTIONS: ''   # ignore anything an earlier step wrote into the job's settings (part 25 review)
           KEYROOT_MNEMONIC: ${{ secrets.KEYROOT_MNEMONIC_MAINNET }}
           TONCENTER_KEY: ${{ secrets.TONCENTER_KEY_MAINNET }}
-        run: npx tsx scripts/publishKeyRoot.ts
+          # The publisher address the app checks (the app's VITE_E2EE_ROOT). The job refuses to post from any other wallet.
+          EXPECTED_PUBLISHER: ${{ vars.E2EE_ROOT }}
+        run: ./node_modules/.bin/tsx scripts/publishKeyRoot.ts   # never npx: it could fetch a package from npm (part 25 review)

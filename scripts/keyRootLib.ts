@@ -3,6 +3,7 @@ import { webCryptoFns } from '../app/src/e2ee/keylog';
 import { RootRecord, checkPublishedMap, newestRoot } from '../app/src/e2ee/keyroot';
 import { MAINNET_PROVIDERS, TESTNET_PROVIDERS } from '../app/src/e2ee/peer';
 import { tonapiTxs, toncenterTxs } from '../app/src/e2ee/revoke';
+import { toSelf } from '../app/src/e2ee/rootcheck';
 
 export const C = webCryptoFns();
 export type Net = 'mainnet' | 'testnet';
@@ -21,10 +22,19 @@ export async function onChainRoot(net: Net, publisher: string, days = 5): Promis
     const p = net === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS;
     const since = Math.floor(Date.now() / 1000) - days * 86400;
     const f = (u: string, i?: RequestInit) => fetch(u, i);
-    const [a, b] = await Promise.all([toncenterTxs(f, p.toncenter, publisher, since), tonapiTxs(f, p.tonapi, publisher, since)]);
-    const ra = newestRoot(a, net), rb = newestRoot(b, net);
+    const [a, b] = await Promise.all([toncenterTxs(f, p.toncenter, publisher, since, publisher), tonapiTxs(f, p.tonapi, publisher, since)]);
+    const ra = newestRoot(toSelf(a, publisher), net), rb = newestRoot(toSelf(b, publisher), net);
     if (JSON.stringify(ra) !== JSON.stringify(rb)) throw new Error(`providers disagree: toncenter ${JSON.stringify(ra)}, tonapi ${JSON.stringify(rb)}`);
     return ra;
 }
 
 export { checkPublishedMap };
+
+/** wallet:seq:head, read from the END: a raw wallet address (0:abc...) has a colon of its own. */
+export function parseHead(h: string) {
+    const b = h.lastIndexOf(':'), a = h.lastIndexOf(':', b - 1);
+    if (a <= 0 || b <= a + 1 || b === h.length - 1) throw new Error(`"${h}" is not wallet:seq:head`);
+    const seq = Number(h.slice(a + 1, b));
+    if (!Number.isInteger(seq) || seq < 0) throw new Error(`"${h}": seq must be a whole number`);
+    return { wallet: h.slice(0, a), head: { seq, head: h.slice(b + 1) } };
+}
