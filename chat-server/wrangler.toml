@@ -21,9 +21,12 @@ database_id = "8ee796d3-74b5-47b2-be7b-82ea30b19d41"
 
 [vars]
 TON_NETWORK = "mainnet"
-FRONTEND_DOMAIN = "twinseal.pages.dev"
-# Only the live app. The locked-chat test copy (a Cloudflare preview build) was removed on switch-on day (item 73).
-FRONTEND_ORIGINS = "https://twinseal.pages.dev"
+# The app's own address (item 8, 17 Dec 2026): wallets sign chat sign-in proofs for it. Must equal LIVE_APP_URL in
+# app/scripts/build-mainnet.mjs (a test checks).
+FRONTEND_DOMAIN = "app.twinseal.app"
+# The live app, plus the old address for apps opened before the move (its page now forwards to the new one).
+# The locked-chat test copy (a Cloudflare preview build) was removed on switch-on day (item 73).
+FRONTEND_ORIGINS = "https://app.twinseal.app,https://twinseal.pages.dev"
 # From config/registry.mainnet.json and config/collections.mainnet.json, plus the Telegram gift
 # collections in app/src/giftCollections.ts (docs/GIFT_COLLECTIONS.md; tests check they match),
 # plus the official TON DNS collection for .ton domains (docs/TON_DOMAINS.md):

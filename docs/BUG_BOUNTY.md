@@ -34,7 +34,7 @@ Non-security bugs (wording, layout, a broken button) go to ordinary
 |---|---|
 | Smart contracts: registry, Sale (listing), Offer, Deal (private deal) | `contracts/*.tact` |
 | Live mainnet registry and the trades it creates | `EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3` |
-| The Mini App, where it can make a user sign something they did not mean to (wrong item, wrong amount, wrong address, a fake trade shown as genuine) | `app/`, https://twinseal.pages.dev |
+| The Mini App, where it can make a user sign something they did not mean to (wrong item, wrong amount, wrong address, a fake trade shown as genuine) | `app/`, https://app.twinseal.app (and the old address https://twinseal.pages.dev) |
 
 ## What counts
 

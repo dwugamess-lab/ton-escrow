@@ -27,7 +27,7 @@ describe('locked chat switch files', () => {
         for (const other of [registry.registry, registry.owner, registry.feeWallet, locked.revoke]) expect(p).not.toBe(raw(other));
     });
     it('only the live app may call the chat server (the test copy is gone, item 73)', () => {
-        expect(tomlVar('FRONTEND_ORIGINS')).toBe('https://twinseal.pages.dev');
+        expect(tomlVar('FRONTEND_ORIGINS')).toBe('https://app.twinseal.app,https://twinseal.pages.dev');
         expect(toml).not.toMatch(/^FRONTEND_ORIGINS = "[^"]*claude-/m);
     });
     it('the older-messages date is real, and the website and security log name the same day', () => {

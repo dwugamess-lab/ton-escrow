@@ -34,7 +34,7 @@ fix this file in the same pull request.
 | Thing | Value | Checked |
 |---|---|---|
 | Telegram bot | **@TwinsealBot** (name "Twinseal") | Menu button "Open Twinseal" and main Mini App both point to the app; avatar, description, about text and 6 preview images set |
-| App | **https://twinseal.pages.dev** | Serves commit `bc0ab5f` (PR #24); title "Twinseal"; no "Pactly" in the bundle; mainnet registry built in; toncenter key built in |
+| App | **https://app.twinseal.app** (old https://twinseal.pages.dev forwards) | Serves commit `bc0ab5f` (PR #24); title "Twinseal"; no "Pactly" in the bundle; mainnet registry built in; toncenter key built in |
 | TON Connect name | "Twinseal", icon `https://twinseal.pages.dev/icon.png` | `/tonconnect-manifest.json` |
 | Mainnet registry | `EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3` (deployed 5 Dec 2026) | `config/registry.mainnet.json` |
 | Owner of the registry | 2-of-3 multisig `EQBDG1V9-vl19kRoapjwidMqgxMt7Bqm18tEMpjDVzjdfqhr`, made on multisig.ton.org. Signers: owner's daily phone, home PC, and a backup phone kept apart | |
@@ -79,10 +79,12 @@ which must return nothing.
    Cloudflare account; US$8.20 the first year, auto-renews at US$14.20/year, expires 16 Dec 2027). `twinseal.com` is
    owned by a domain reseller since 2017 and listed at US$6,995, so it was not bought. The **website** project
    `twinseal-home` serves `twinseal.app` and `www.twinseal.app`; `site/_worker.js` forwards `www` and the old
-   `twinseal-home.pages.dev` address to `https://twinseal.app` (preview copies are not forwarded). The **app** stays
-   on `twinseal.pages.dev` for now: wallet sign-in proofs (`FRONTEND_DOMAIN`), locked-chat device keys and saved
-   data in the browser are tied to the app's address, so moving it needs its own plan and test (item 8 stays open
-   for that). Email at the domain (e.g. forwarding to Gmail with Cloudflare Email Routing) is not set up yet.
+   `twinseal-home.pages.dev` address to `https://twinseal.app` (preview copies are not forwarded). The **app** moved to
+   `app.twinseal.app` (owner's choice 17 Dec 2026: before locked chat goes on, because locked-chat device keys,
+   wallet sign-in proofs (`FRONTEND_DOMAIN`) and saved browser data are tied to the app's address). It is a custom
+   domain of the Pages project `twinseal`; `app/public/_worker.js` forwards the old `twinseal.pages.dev` page there,
+   and the TON Connect manifest stays on `twinseal.pages.dev` (outside the zone's Bot Fight Mode). The address is
+   fixed in `app/scripts/build-mainnet.mjs` (LIVE_APP_URL) and `chat-server/wrangler.toml` (FRONTEND_DOMAIN). Email at the domain (e.g. forwarding to Gmail with Cloudflare Email Routing) is not set up yet.
 2. **X account (item 9, done 9 Dec 2026):** https://x.com/TwinsealApp, made by the owner with Google sign-in.
    It has the logo, a header (files in `app/public/brand/`), the bio with @TwinsealBot and the link
    twinseal.pages.dev. No posts yet. Passkey setup was skipped; the owner can add one under X security settings.
