@@ -57,7 +57,8 @@
       "task": "Domain: guide the owner to buy twinseal.app (and optionally twinseal.io) at Cloudflare Registrar and attach it to the twinseal Pages project; then update APP_URL, the TON Connect manifest and the bot's Mini App URL to the new domain. On hold until the owner says go. Claude never pays",
       "test": "https://twinseal.app opens the app; /tonconnect-manifest.json shows the new url; @TwinsealBot opens the new domain",
       "owner": true,
-      "done": false
+      "done": false,
+      "note": "2026-12-16: owner bought twinseal.app (not .com: reseller wants US$6,995). Website twinseal-home now on twinseal.app + www (old address forwards). The app move to the new domain is held: wallet proof domain, locked-chat keys and browser data are tied to twinseal.pages.dev, so it needs its own plan. Still open."
     },
     {
       "id": 9,

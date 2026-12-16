@@ -41,7 +41,7 @@ const env = {
     },
 };
 const get = async (path: string) => {
-    const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev' + path), env, { waitUntil() {} });
+    const res: Response = await worker.fetch(new Request('https://twinseal.app' + path), env, { waitUntil() {} });
     return { res, text: await res.text() };
 };
 
@@ -128,5 +128,36 @@ describe('website trade counter (item 45)', () => {
         expect(readStats({ completed: 11, gram: '1', updated: 5 })).toEqual({ completed: 11, gram: '1' });
         expect(readStats({ completed: 11, gram: '1', updated: 0 })).toBeNull();
         expect(withCounter('x<!--trade-counter-->', { completed: 10, gram: '1' })).toBe('x<!--trade-counter-->');
+    });
+});
+
+describe('own domain twinseal.app (item 8)', () => {
+    const at = (u: string) => worker.fetch(new Request(u), env, { waitUntil() {} }) as Promise<Response>;
+
+    it('sends the old address and www to https://twinseal.app, keeping the path and the query', async () => {
+        for (const u of ['https://twinseal-home.pages.dev/', 'https://www.twinseal.app/', 'https://TWINSEAL-HOME.pages.dev/']) {
+            const res = await at(u);
+            expect(res.status).toBe(301);
+            expect(res.headers.get('Location')).toBe('https://twinseal.app/');
+            expect(res.headers.get('Content-Security-Policy')).toBe(SECURITY_HEADERS['Content-Security-Policy']);
+        }
+        const res = await at('https://twinseal-home.pages.dev/check?d=foundation.ton');
+        expect(res.status).toBe(301);
+        expect(res.headers.get('Location')).toBe('https://twinseal.app/check?d=foundation.ton');
+    });
+
+    it('a redirected /check never reaches toncenter or the counter (so the per-IP limit on twinseal.app cannot be dodged)', async () => {
+        statsCalls = 0;
+        await at('https://twinseal-home.pages.dev/check?d=foundation.ton');
+        await at('https://twinseal-home.pages.dev/');
+        expect(statsCalls).toBe(0);
+    });
+
+    it('serves the site normally on twinseal.app and on preview copies', async () => {
+        for (const u of ['https://twinseal.app/', 'https://claude-test.twinseal-home.pages.dev/']) {
+            const res = await at(u);
+            expect(res.status).toBe(200);
+            expect(await res.text()).toContain('Twinseal');
+        }
     });
 });

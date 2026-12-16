@@ -16,6 +16,16 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 16 Dec 2026
+- **Website on its own address.** The website moved to https://twinseal.app, a domain Twinseal owns (the app itself
+  stays at twinseal.pages.dev for now). The old website address and www.twinseal.app forward there. On top of the
+  existing overall limit, each visitor (by IP address) can now run at most 5 .ton checks per 10 seconds; faster
+  requests are blocked for 10 seconds, so one visitor can't use up the check's blockchain lookups for everyone.
+  Cloudflare's Bot Fight Mode is switched on for twinseal.app, which challenges known bad bots. The website's .ton
+  check also has its own blockchain-service (toncenter) key now, separate from the one the app and deal chat use,
+  so heavy use of the check can't use up the app's lookups. Tests: `tests/SiteCounter.spec.ts` ("own domain").
+- **Helper bot's wallet words locked to the main branch.** The secret words of the mainnet helper bot's wallet now
+  live only in a protected GitHub environment that only jobs from the main branch can use; the old copy that any
+  job in the repository could read was deleted. The first run after the move opened the right wallet.
 - **Code repository settings.** The main branch (the code the live app and helper bot run) is now protected: it
   can't be deleted or have its history rewritten, and every change must go through a pull request. GitHub's secret
   scanning with push protection (blocks a key or password from being pushed into the public code by mistake) and
