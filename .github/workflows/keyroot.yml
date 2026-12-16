@@ -53,4 +53,6 @@ jobs:
           NODE_OPTIONS: ''   # ignore anything an earlier step wrote into the job's settings (part 25 review)
           KEYROOT_MNEMONIC: ${{ secrets.KEYROOT_MNEMONIC_MAINNET }}
           TONCENTER_KEY: ${{ secrets.TONCENTER_KEY_MAINNET }}
+          # The publisher address the app checks (the app's VITE_E2EE_ROOT). The job refuses to post from any other wallet.
+          EXPECTED_PUBLISHER: ${{ vars.E2EE_ROOT }}
         run: ./node_modules/.bin/tsx scripts/publishKeyRoot.ts   # never npx: it could fetch a package from npm (part 25 review)

@@ -55,3 +55,41 @@ describe('whole picture: app gas amounts meet the contract minimums', () => {
         expect(sent).toBeGreaterThanOrEqual(need);
     });
 });
+
+describe('whole picture W-6 + key-root publisher (item M)', () => {
+    const { decide, networkOf, samePublisher } = require('../scripts/publishKeyRoot');
+    const r = (n: number, root = 'a'.repeat(64), time = 1000 + n, count = 3) => ({ n, root, time, count });
+    it('posts only the next root; a server behind the blockchain or a different root at the same number stops red', () => {
+        expect(decide(r(1), null)).toBe('post');
+        expect(decide(r(5), r(4))).toBe('post');
+        expect(decide(r(5), r(5))).toBe('nothing');
+        expect(() => decide(r(5), r(5, 'b'.repeat(64)))).toThrow(/differs/);
+        expect(() => decide(r(5), r(6))).toThrow(/lost data or was rolled back/);
+    });
+    it('NETWORK must be exactly mainnet or testnet', () => {
+        expect(networkOf('mainnet')).toBe('mainnet');
+        expect(networkOf('testnet')).toBe('testnet');
+        for (const v of [undefined, '', 'Mainnet', 'main']) expect(() => networkOf(v)).toThrow(/exactly/);
+    });
+    it('posts only from the publisher wallet the app checks', () => {
+        const a = '0:' + 'ab'.repeat(32), b = '0:' + 'cd'.repeat(32);
+        expect(() => samePublisher(a, undefined)).toThrow(/EXPECTED_PUBLISHER is not set/);
+        expect(() => samePublisher(a, b)).toThrow(/not the publisher/);
+        expect(() => samePublisher(a, a)).not.toThrow();
+        const wf = readFileSync(__dirname + '/../.github/workflows/keyroot.yml', 'utf8');
+        expect(wf).toContain('EXPECTED_PUBLISHER: ${{ vars.E2EE_ROOT }}');
+    });
+    it('refuses with too little GRAM and confirms the post landed', () => {
+        const s = readFileSync(__dirname + '/../scripts/publishKeyRoot.ts', 'utf8');
+        expect(s).toMatch(/if \(w\.balance < MIN_BALANCE\) throw/);
+        expect(s).toContain('Posted and confirmed');
+        expect(s.indexOf('samePublisher(w.address')).toBeLessThan(s.indexOf('w.send('));
+    });
+    it('the live app never runs locked chat with a safety address missing', () => {
+        const c = readFileSync(__dirname + '/../app/src/config.ts', 'utf8');
+        expect(c).toContain('export const E2EE_SETUP_MISSING = !TEST_COPY && (!E2EE_REVOKE || !E2EE_ROOT);');
+        expect(c).toMatch(/export const E2EE_ON = [^\n]*=== '1' && !E2EE_SETUP_MISSING;/);
+        const b = readFileSync(__dirname + '/../app/scripts/build-mainnet.mjs', 'utf8');
+        expect(b).toMatch(/if \(!env\.VITE_E2EE_REVOKE \|\| !env\.VITE_E2EE_ROOT\) throw/);
+    });
+});

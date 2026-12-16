@@ -17,11 +17,14 @@ export const BETA_CAP_TEXT = '500 GRAM';
 // (8-AI review, part 12). Locked chat's own small device-removal payment still works there.
 export const TEST_COPY = (import.meta.env.VITE_TEST_COPY as string | undefined) === '1';
 export const TEST_COPY_TEXT = 'Nothing was sent. This is a test copy of Twinseal, and trades are switched off here. Use the real app from @TwinsealBot to trade.';
-export const E2EE_ON = (import.meta.env.VITE_E2EE as string | undefined) === '1';
 // Where "remove a device" transactions go (item 61). Empty = removing devices is off. Owner decides.
 export const E2EE_REVOKE = (import.meta.env.VITE_E2EE_REVOKE as string | undefined) || '';
 // The wallet that posts the daily key check on TON (item 62). Empty = that check is off. Owner decides.
 export const E2EE_ROOT = (import.meta.env.VITE_E2EE_ROOT as string | undefined) || '';
+/** Live app with locked chat switched on but a safety address missing (whole-picture review W-6): then locked
+ *  chat stays OFF rather than run with a check silently skipped. Only the test copy may run without them. */
+export const E2EE_SETUP_MISSING = !TEST_COPY && (!E2EE_REVOKE || !E2EE_ROOT);
+export const E2EE_ON = (import.meta.env.VITE_E2EE as string | undefined) === '1' && !E2EE_SETUP_MISSING;
 // Telegram bot username (without @). Used for deal links that open inside Telegram.
 export const BOT_USERNAME = (import.meta.env.VITE_BOT_USERNAME as string | undefined) || '';
 // TON Connect chain id: wallets on the other network are refused, so nobody
