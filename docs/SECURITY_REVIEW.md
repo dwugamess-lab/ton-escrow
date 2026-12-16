@@ -16,6 +16,10 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 16 Dec 2026
+- **Code repository settings.** The main branch (the code the live app and helper bot run) is now protected: it
+  can't be deleted or have its history rewritten, and every change must go through a pull request. GitHub's secret
+  scanning with push protection (blocks a key or password from being pushed into the public code by mistake) and
+  Dependabot alerts and security fixes for the libraries we use are switched on.
 - **Whole-system review finished.** Eight AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
   and Meta AI) read every line of the contracts, the Mini App, the chat server, the website, the helper bot and its
   scripts, and the GitHub jobs, in 25 parts, then checked how the parts work together (buying, selling, offers,
@@ -570,7 +574,7 @@ The same workflow now also scans the keeper bot and admin scripts (`scripts/`, 8
 | Mini App page | Read by hand | Scripts may only come from the app itself and telegram.org (`script-src 'self' https://telegram.org` in `app/index.html`), so outside scripts cannot run. Extra headers would add little; framing must stay allowed because Telegram shows the app in a frame |
 | Tact contracts | Misti 0.9 (all detectors) and TSA v0.5.3, on every contract change and every Monday | Last run 7 Dec on main: only gas and style hints from Misti, and only intended rejections from TSA (as in "Automated scanners (free)" above). No other free scanner reads Tact: CodeQL and Semgrep don't, TONScanner (research paper arXiv 2501.06459) reads only FunC and is an anonymous research download, so it was not run, and Trail of Bits' "TON vulnerability scanner" is a review checklist, not a program. Both defect lists were checked by hand instead: no randomness is used; fees multiply before dividing (`amount * bps / 10000`); payouts use `bounce: false`, so they cannot strand GRAM in a closed contract, and NFT transfers that bounce are handled (`bounced()` in Sale, Offer and Deal); an NFT's "you now own it" message is only trusted from the expected NFT (`ctx.sender == self.cfg.nft`); the FunC-only defects (true written as a positive number, a missing `impure`, a reused global name, a missing `end_parse`) cannot be written in Tact |
 
-Result for the whole repository: **no new security problems** (chat server, app, keeper bot, scripts, website; contracts unchanged since their last scans). The scanners do not replace the line-by-line review above or a professional audit. Owner step (optional, free): in the repository's Settings, Advanced Security, switch on Secret Protection (secret scanning with push protection, which stops a key from being pushed by mistake) and Dependabot alerts; both are off or unknown today.
+Result for the whole repository: **no new security problems** (chat server, app, keeper bot, scripts, website; contracts unchanged since their last scans). The scanners do not replace the line-by-line review above or a professional audit. Since 16 Dec 2026 GitHub's own Secret Protection (secret scanning with push protection, which stops a key from being pushed by mistake) and Dependabot alerts and security updates are switched on for the repository.
 
 ## New-listing alerts (item 39, 11 Dec 2026)
 
