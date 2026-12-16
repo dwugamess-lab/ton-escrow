@@ -49,5 +49,21 @@ describe('GitHub workflows (security review 13 Dec 2026)', () => {
         const scan = readFileSync(__dirname + '/../.github/workflows/security-scan.yml', 'utf8');
         expect(scan.match(/npm ci(?! --ignore-scripts)/g)).toBeNull();
     });
-});
 
+    // Owner settings 5 and 7 (16 Dec 2026): wallet secrets come from the "wallets" environment, which the
+    // owner limits to the main branch, and the mainnet keeper pings an outside check after every sweep.
+    it.each(files)('%s: a job with wallet secret words uses the main-only "wallets" environment', (f) => {
+        const s = readFileSync(dir + f, 'utf8');
+        if (!/MNEMONIC/.test(s)) return;
+        expect(s).toMatch(/environment:\s*\n\s+name: wallets\s*\n\s+deployment: false/);
+    });
+
+    it('the mainnet keeper tells the outside check after every sweep, and only a healthchecks.io address', () => {
+        const s = readFileSync(dir + 'keeper.yml', 'utf8');
+        const step = s.slice(s.indexOf('- name: Tell the outside check'));
+        expect(step).toMatch(/if: always\(\) && matrix\.network == 'mainnet'/);
+        expect(step).toContain('secrets.KEEPER_HEARTBEAT_URL');
+        expect(step).toContain('https://hc-ping.com/*)');
+        expect(step).toMatch(/\$HEARTBEAT\/fail/);
+    });
+});

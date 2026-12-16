@@ -31,6 +31,11 @@ jobs:
     concurrency:
       group: keeper-${{ matrix.network }}
       cancel-in-progress: false
+    # The wallet secrets live in the GitHub Environment "wallets", which only the main branch may use
+    # (owner setting 5, 16 Dec 2026). deployment: false = no deployment record every 15 minutes.
+    environment:
+      name: wallets
+      deployment: false
     env:
       NETWORK: ${{ matrix.network }}
       # Testnet may override the committed registry with the repo variable REGISTRY;
@@ -108,3 +113,17 @@ jobs:
         with:
           path: keeper-state.json
           key: keeper-state-${{ env.NETWORK }}-${{ steps.week.outputs.week }}-${{ github.run_id }}
+      # Outside "still alive" check (owner setting 7, 16 Dec 2026). After each mainnet sweep the job pings the
+      # owner's private healthchecks.io address (secret KEEPER_HEARTBEAT_URL): "ok" when the sweep worked,
+      # "/fail" when it did not. If no ping arrives for too long (for example GitHub stopped the schedule after
+      # 60 days without activity), healthchecks.io emails the owner. Does nothing until the secret is set.
+      - name: Tell the outside check
+        if: always() && matrix.network == 'mainnet'
+        env:
+          HEARTBEAT: ${{ secrets.KEEPER_HEARTBEAT_URL }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          if [ -z "$HEARTBEAT" ]; then echo "No KEEPER_HEARTBEAT_URL set: no outside check."; exit 0; fi
+          case "$HEARTBEAT" in https://hc-ping.com/*) ;; *) echo "::warning::KEEPER_HEARTBEAT_URL must start with https://hc-ping.com/"; exit 0;; esac
+          url="$HEARTBEAT"; [ "$OUTCOME" = success ] || url="$HEARTBEAT/fail"
+          curl -fsS -m 10 --retry 3 -o /dev/null "$url" || echo "::warning::Could not reach the outside check."

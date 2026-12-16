@@ -22,6 +22,10 @@ jobs:
     if: github.ref == 'refs/heads/main'   # secrets/publishing only for reviewed code on main, even when run by hand (part 25 review)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Wallet secrets live in the GitHub Environment "wallets" (main branch only; owner setting 5, 16 Dec 2026).
+    environment:
+      name: wallets
+      deployment: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }   # no git token left on disk for later steps (part 25 review)
