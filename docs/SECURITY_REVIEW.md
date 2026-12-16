@@ -20,6 +20,8 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   can't be deleted or have its history rewritten, and every change must go through a pull request. GitHub's secret
   scanning with push protection (blocks a key or password from being pushed into the public code by mistake) and
   Dependabot alerts and security fixes for the libraries we use are switched on.
+- **Helper bot watch.** After every run, the helper bot (which refunds expired offers and deals) now reports to an
+  outside service. If its reports stop or a run fails, the owner gets an alert, so a stopped bot can't go unnoticed.
 - **Whole-system review finished.** Eight AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
   and Meta AI) read every line of the contracts, the Mini App, the chat server, the website, the helper bot and its
   scripts, and the GitHub jobs, in 25 parts, then checked how the parts work together (buying, selling, offers,
