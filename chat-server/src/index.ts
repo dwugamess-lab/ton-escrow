@@ -16,7 +16,8 @@ function reads(env: Env, hooks?: ReadHooks) {
         });
         cached = { key, client };
     }
-    return clientReads(cached.client as any, hooks); // cheap: the hooks belong to this request
+    const v3 = { base: env.TON_NETWORK === 'mainnet' ? 'https://toncenter.com/api/v3' : 'https://testnet.toncenter.com/api/v3', key: env.TONCENTER_API_KEY || undefined, fetch: fetch.bind(globalThis) };
+    return clientReads(cached.client as any, { ...hooks, v3 }); // cheap: the hooks belong to this request
 }
 
 export default createServer(reads);

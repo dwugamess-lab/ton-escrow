@@ -629,9 +629,9 @@ describe('more devices: join requests and older messages (item 61)', () => {
         let scans = 0;
         const REVOKE = Address.parseRaw('0:' + 'ee'.repeat(32)).toString();
         const fetchFn = async (url: string, init?: RequestInit) => {
-            if (url.includes('/transactions')) {
+            if (url.includes('/messages?source=') || url.includes('/events?initiator=true')) {
                 scans++;
-                return Response.json({ transactions: [] });
+                return Response.json(url.includes('/messages') ? { messages: [] } : { events: [], next_from: 0 });
             }
             return rpcFetch(url, init);
         };

@@ -1,6 +1,6 @@
 // Item 61 (12 Dec 2026): removing a device on-chain. The app reads the wallet's own transactions from
 // two public providers and both must agree. The provider answers here are FAKES shaped like
-// toncenter v3 and tonapi v2 (not yet checked against the live services: part of item 66).
+// toncenter v3 and tonapi v2 (answer shapes checked against the live services on 16 Dec 2026).
 import { Address, Cell } from '@ton/core';
 import { MAINNET_PROVIDERS } from '../app/src/e2ee/peer';
 import { fetchWithRetries, MAX_ATTEMPTS } from '../app/src/e2ee/retryFetch';
@@ -15,6 +15,9 @@ const K2 = 'B'.repeat(42) + 'g';
 type T = { lt: number; utime: number; to: Address | null; comment?: string; ok?: boolean };
 const v3 = MAINNET_PROVIDERS.toncenter.replace(/\/api\/v2$/, '/api/v3');
 
+// Fakes shaped like the live answers checked on 16 Dec 2026 (toncenter v3 /messages?source=, tonapi v2
+// /accounts/{id}/events?initiator=true). Each honours its filter: incoming transfers (to: null) and failed
+// sends never show up there, and are only returned when a request forgets the filter.
 function fakeChain(txs: T[], opts: { tonapiTxs?: T[]; down?: 'toncenter' | 'tonapi'; junk?: 'toncenter' | 'tonapi' } = {}) {
     const calls: string[] = [];
     const fetchFn = async (url: string) => {
@@ -23,24 +26,30 @@ function fakeChain(txs: T[], opts: { tonapiTxs?: T[]; down?: 'toncenter' | 'tona
         if (url.startsWith(v3)) {
             if (opts.down === 'toncenter') return new Response('busy', { status: 503 });
             if (opts.junk === 'toncenter') return Response.json({ nope: 1 });
+            const own = u.pathname.endsWith('/messages') && Address.parse(u.searchParams.get('source')!).toRawString() === WALLET;
             const since = Number(u.searchParams.get('start_utime'));
             const off = Number(u.searchParams.get('offset')), lim = Number(u.searchParams.get('limit'));
-            const list = [...txs].sort((a, b) => b.lt - a.lt).filter((t) => t.utime >= since).slice(off, off + lim);
-            return Response.json({ transactions: list.map((t) => ({
-                lt: String(t.lt), now: t.utime, description: { aborted: t.ok === false, compute_ph: { success: t.ok !== false } },
-                out_msgs: t.to ? [{ destination: t.to.toRawString().toUpperCase(), message_content: { decoded: t.comment !== undefined ? { type: 'text_comment', comment: t.comment } : null } }] : [],
+            const list = [...txs].filter((t) => (own ? t.to && t.ok !== false : true)).sort((a, b) => b.lt - a.lt).filter((t) => t.utime >= since).slice(off, off + lim);
+            return Response.json({ messages: list.map((t) => ({
+                source: t.to ? WALLET.toUpperCase() : OTHER.toRawString(), destination: (t.to ?? Address.parseRaw(WALLET)).toRawString().toUpperCase(),
+                created_lt: String(t.lt), created_at: String(t.utime),
+                message_content: { decoded: t.comment !== undefined ? { '@type': 'text_comment', comment: t.comment } : { '@type': 'empty_cell' } },
             })) });
         }
         if (url.startsWith(MAINNET_PROVIDERS.tonapi)) {
             if (opts.down === 'tonapi') return new Response('busy', { status: 503 });
             if (opts.junk === 'tonapi') return Response.json({ nope: 1 });
+            const own = u.searchParams.get('initiator') === 'true';
             const before = u.searchParams.get('before_lt');
             const lim = Number(u.searchParams.get('limit'));
-            const list = [...(opts.tonapiTxs ?? txs)].sort((a, b) => b.lt - a.lt).filter((t) => !before || t.lt < Number(before)).slice(0, lim);
-            return Response.json({ transactions: list.map((t) => ({
-                lt: t.lt, utime: t.utime, success: t.ok !== false, aborted: false,
-                out_msgs: t.to ? [{ destination: { address: t.to.toRawString() }, decoded_op_name: t.comment !== undefined ? 'text_comment' : undefined, decoded_body: t.comment !== undefined ? { text: t.comment } : undefined }] : [],
-            })) });
+            const since = Number(u.searchParams.get('start_date'));
+            const list = [...(opts.tonapiTxs ?? txs)].filter((t) => (own ? !!t.to : true)).sort((a, b) => b.lt - a.lt).filter((t) => t.utime >= since).filter((t) => !before || t.lt < Number(before)).slice(0, lim);
+            return Response.json({ events: list.map((t) => ({
+                event_id: 'e' + t.lt, lt: t.lt, timestamp: t.utime, in_progress: false, account: { address: WALLET },
+                actions: [{ type: 'TonTransfer', status: t.ok === false ? 'failed' : 'ok', TonTransfer: {
+                    sender: { address: t.to ? WALLET : OTHER.toRawString() }, recipient: { address: (t.to ?? Address.parseRaw(WALLET)).toRawString() }, amount: 10_000_000,
+                    ...(t.comment !== undefined ? { comment: t.comment } : {}) } }],
+            })), next_from: list.length ? list[list.length - 1].lt : 0 });
         }
         throw new Error('unexpected url ' + url);
     };
@@ -107,6 +116,28 @@ describe('on-chain device removal (item 61)', () => {
         for (const opts of [{ down: 'toncenter' }, { down: 'tonapi' }, { junk: 'toncenter' }, { junk: 'tonapi' }] as const) {
             await expect(scan(fakeChain([], opts))).rejects.toThrow(/Can't check removed devices/);
         }
+    });
+
+    it('5,000 tiny transfers sent TO the wallet do not stop the check (whole-picture review W-3)', async () => {
+        const txs: T[] = [];
+        for (let i = 0; i < 5000; i++) txs.push({ lt: 10 + i, utime: 2000, to: null });
+        txs.push({ lt: 6000, utime: 2100, to: REVOKE, comment: revokeComment(K1) });
+        const f = fakeChain(txs);
+        expect([...(await scan(f))]).toEqual([[K1, 2100]]);
+        expect(f.calls.every((u) => u.includes('/messages?source=') || u.includes('/events?initiator=true'))).toBe(true);
+        expect(f.calls.length).toBe(2);
+    });
+
+    it('an answer that is not from this wallet is refused, not counted', async () => {
+        const f = fakeChain([{ lt: 11, utime: 2000, to: REVOKE, comment: revokeComment(K1) }]);
+        const bad = async (u: string, i?: any) => {
+            const r = await f.fetchFn(u, i);
+            if (!u.includes('toncenter')) return r;
+            const j: any = await r.json();
+            j.messages.forEach((m: any) => { m.source = OTHER.toRawString(); });
+            return Response.json(j);
+        };
+        await expect(scanRevocations(bad as any, MAINNET_PROVIDERS, WALLET, REVOKE.toString(), 1000, async () => {})).rejects.toThrow(/Can't check removed devices/);
     });
 
     it('stops instead of reading forever on a wallet with a huge history', async () => {
