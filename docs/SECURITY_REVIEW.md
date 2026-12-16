@@ -1,10 +1,11 @@
 # Internal security review (pre-audit)
 
-Date: 2026-12-03, last updated 2026-12-15 (whole-system review) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
+Date: 2026-12-03, last updated 2026-12-16 (whole-system review finished) · Scope: `contracts/*.tact` (about 600 lines, 4 contracts + shared code) · Compiler: Tact 1.6.13
 
 **This is an internal review by the developer, not an independent audit.** It combines free scanner
 results, a TON audit checklist pass, seven rounds of review (the last by five AI systems: Claude, ChatGPT,
-Gemini, Grok and DeepSeek) and a mainnet smoke test. It is meant to cut the cost and time of a professional
+Gemini, Grok and DeepSeek), a mainnet smoke test and, in December 2026, a whole-system review of all code by eight
+AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral and Meta AI). It is meant to cut the cost and time of a professional
 audit, and to support a capped beta until one is done. A professional audit is planned before the beta limits go up.
 
 ## Security updates
@@ -13,6 +14,29 @@ Every change that makes Twinseal safer, by day, newest first. Dates are Singapor
 change went live. Days with no security change are left out. Each entry is short; the full details are in the
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
+
+### 16 Dec 2026
+- **Whole-system review finished.** Eight AI systems (Claude, ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral
+  and Meta AI) read every line of the contracts, the Mini App, the chat server, the website, the helper bot and its
+  scripts, and the GitHub jobs, in 25 parts, then checked how the parts work together (buying, selling, offers,
+  private deals, chat, locked chat, the helper bot and the website end to end). Every part, and the final
+  "whole picture" pass, was argued over until all eight agreed. This is an AI review, not a professional audit.
+- **Helper bot (refunds after a deadline).** One unreadable offer or deal no longer stops the whole sweep; the bot's
+  saved progress is checked and rebuilt from scratch every week; it waits for each transaction before the next; and
+  it stops with a red error if the contract code it was built with is not exactly the code that is live.
+- **GitHub jobs.** No job leaves a GitHub token on disk; jobs that hold a wallet's secret words or publish the app
+  run only on the main branch, without install scripts; the app is built in one job and published from a fresh one
+  that alone holds the hosting key, and only after its files are checked; security scanners are pinned to exact
+  versions and checked against fingerprints kept in the code; a scanner that crashes or finishes without a report
+  now turns the run red instead of passing quietly.
+- **Accepting an offer.** The app reads the offer again just before you sign and stops if it was withdrawn or ran
+  out, and no longer says "Sold" before the offer contract has paid. A sent message is only counted as delivered
+  when the app can read it and it matches exactly what you signed.
+- **Locked chat (still switched off except for testers).** Checks for removed devices and the daily key check now
+  read only the wallet's own sends to the removal address (or the key publisher's posts to itself), so a flood of
+  tiny transfers to someone's wallet can no longer stop their locked chats. The live app keeps locked chat off if
+  either of its two safety addresses is missing, and the daily key job checks its network, its wallet and the last
+  posted key list, and confirms each post landed.
 
 ### 15 Dec 2026
 - **Eight-AI cross-check, part 22 (the locked-chat panel; locked chat is still switched off except for testers).**
@@ -589,7 +613,8 @@ review of 11 Dec: Telegram gifts, .ton domains, new-listing alerts and the sales
 touches the rest of the app and the chat server. The contracts have not changed since review round 7; they were
 checked again against the new item types. Locked chat's own cryptography has its own review (item 67).
 Reviewed by Claude at commit `0325bed`; the eight-AI cross-check (Claude, ChatGPT, Gemini, Grok, DeepSeek,
-Perplexity, Mistral, Meta AI) follows and its result will be added here. This is an AI review, not a professional audit.
+Perplexity, Mistral, Meta AI) followed: all code in 25 parts, then a "whole picture" pass over how the parts work
+together, each argued over until all eight agreed (finished 16 Dec 2026). This is an AI review, not a professional audit.
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
@@ -677,6 +702,12 @@ Perplexity, Mistral, Meta AI) follows and its result will be added here. This is
 | W-83 | Medium | Removing a lost device: if the second (free) wallet approval was cancelled after the 0.01 GRAM went out, the app said "Nothing changed" and a retry paid again | Fixed: the message says the payment went out, and a retry only asks for the free approval, also after a reload (the phone remembers the payment for 7 days) (DeepSeek, ChatGPT; part 22) |
 | W-84 | Low | Locked chat: restore/reset buttons and the "approve from my other device" wait could fail without a message; a damaged locked row stayed on "Opening…"; small wording (join time, role) | Fixed: errors shown, damaged rows labelled, wording corrected (several AIs; part 22) |
 | W-56 | Low | Refreshes asked for while one was running (for example right after a trade) were dropped; coming back to the app refreshed even while selling; "Finish (step 2)" failed silently on a network error; the owner and deploy pages could be opened from a link with no warning | Fixed: one queued refresh runs after, the return refresh respects selling, step 2 shows an error, and both pages say they are team-only (Gemini, Perplexity, Grok, DeepSeek, Mistral, Meta; part 15) |
+| W-85 | Low | Helper bot: one unreadable offer or deal stopped the whole refund sweep, and a damaged saved-progress file could make it skip contracts | Fixed: each contract is handled on its own with retries; bad saved progress means a fresh start, and every week starts fresh anyway; closed marks are re-checked; the bot waits for each transaction. Tests: `tests/Review24.spec.ts` |
+| W-86 | Low | GitHub jobs: checkouts left a git token on disk; some jobs with secrets could run on other branches or run install scripts; the app's hosting key sat in the same job as the build; scanners were not pinned, and a crashed scanner passed quietly | Fixed: no stored token; secret and publish jobs only on main, without install scripts; build and publish split, the key only in a fresh publish job that checks the built files; scanners pinned and checked against SHA-256 values in the repo; a crashed or report-less scan turns the run red. Test: `tests/WorkflowSafety.spec.ts` |
+| W-87 | Low | Helper bot was built from the repo's contract source, so a source change that differed from the live contracts would go unnoticed | Fixed: the bot stops red unless the built Offer and Deal code match the pinned live code. Test: `tests/WholePicture.spec.ts` |
+| W-88 | Low | Accept offer: the app could send the item to an offer that had just been withdrawn or ran out (the contract sends it back), and said "Sold" too early; an unreadable sent message could match the delivery check | Fixed: the offer is read again before signing, the wording waits for the payment, and the delivery check never matches a message it can't read. Tests: `tests/AppReview18.spec.ts`, `tests/AppReview12.spec.ts` |
+| W-89 | Medium | Locked chat (testers only): the removal and daily key checks read every transaction of a wallet, so anyone could send thousands of tiny transfers to stop someone's locked chats or delay a removal | Fixed: only the wallet's own sends to the removal address (or the publisher's posts to itself) are read, from both providers, and the server does the same. Checked live against both providers on 16 Dec. Tests: `tests/E2eeRevoke.spec.ts`, `tests/ChatServerRevocations.spec.ts` |
+| W-90 | Low | Locked chat (testers only): the live app could switch locked chat on with a safety address left empty, and the daily key job didn't compare its network, wallet and the last posted list | Fixed: locked chat stays off and the live build fails if either address is missing; the job checks network, wallet, balance and the last post, and confirms its own post landed. Test: `tests/WholePicture.spec.ts` |
 
 Some findings are about account settings rather than code. They are with the owner and will be listed here once done.
 

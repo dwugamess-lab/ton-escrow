@@ -125,12 +125,12 @@
         <div class="st"><b>Admins can't touch a trade.</b><p>2 of 3 signatures for any change; fee never above 3%. <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md">How ↗</a></p></div>
         <div class="st"><b>Only checked items.</b><p>Usernames, +888 numbers, 95 Telegram gift collections and .ton domains. Each collection is checked on-chain, and items that can be edited after you buy them are never allowed.</p></div>
         <div class="st"><b>Chat can't move money.</b><p>Deal chat only carries words. You still check and sign every trade in your own wallet.</p></div>
-        <div class="st"><b>Public code, 600+ tests.</b><p>Anyone can read and check it (source-available license), fuzz tests, free scanners. <a href="https://github.com/dwugamess-lab/ton-escrow">Code ↗</a></p></div>
+        <div class="st"><b>Public code, 700+ tests.</b><p>Anyone can read and check it (source-available license), fuzz tests, free scanners, and every line read by eight AIs. <a href="https://github.com/dwugamess-lab/ton-escrow">Code ↗</a></p></div>
         <div class="addr"><div><small>Registry contract</small><code>EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3</code></div><a class="btn b2 sm" href="https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3">Verify ↗</a></div>
       </div>
       <div class="col no">
         <span class="kick">Not done yet</span>
-        <div class="st"><b>No professional audit yet.</b><p>Tests are not an audit. One comes before limits rise.</p></div>
+        <div class="st"><b>No professional audit yet.</b><p>Tests and AI reviews are not an audit. One comes before limits rise.</p></div>
         <!--track-record--><div class="st"><b>A short track record.</b><p>On mainnet so far: 4 completed sales, 2 cancelled listings and 1 refund, each ending as it should. All were our own test trades. A start, not proof.</p></div><!--/track-record-->
         <div class="st"><b>Refunds after a deadline need a tap.</b><p>Tap the button in My trades, or our helper bot does it, which can take a few hours.</p></div>
         <div class="st"><b>Bug bounty: rewards not set yet.</b><p>Report flaws privately; valid reports are credited. <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/BUG_BOUNTY.md">Report ↗</a></p></div>
@@ -144,6 +144,12 @@
   <div class="w">
     <div class="shead"><span class="kick">Security updates</span><h2 class="mt22">Safer, day by day.</h2><p class="lede">Every change that makes Twinseal safer, newest first. Facts only: Twinseal is not professionally audited yet.</p></div>
     <ol class="days" tabindex="0" aria-label="Security updates, newest first. Scroll for older days.">
+      <li><time datetime="2026-12-16">16 Dec 2026</time><ul>
+        <li><b>Whole-system review finished.</b> Eight AIs (Claude, ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral and Meta AI) read every line of the contracts, the app, the chat server, this website, the helper bot and the GitHub jobs in 25 parts, then checked how the parts work together, and argued until all eight agreed. It is an AI review, not a professional audit.</li>
+        <li><b>Helper bot and GitHub jobs.</b> One unreadable trade no longer stops the helper bot's refund sweep, and it stops with an error if its contract code isn't exactly the live code. Jobs that hold wallet keys or publish the app run only from the main branch, the hosting key sits only in a separate publish step, and security scanners are pinned to exact, fingerprinted versions; a scanner that crashes now fails the run.</li>
+        <li><b>Accepting an offer.</b> The app checks the offer is still open just before you sign, and no longer says "Sold" before the payment arrives.</li>
+        <li><b>Locked chat (testers only).</b> A flood of tiny transfers to someone's wallet can no longer stop their locked chats, and the live app keeps locked chat off if a safety setting is missing.</li>
+      </ul></li>
       <li><time datetime="2026-12-15">15 Dec 2026</time><ul>
         <li><b>Eight-AI cross-check, locked chat panel.</b> Locked chat (still switched off except for testers) now opens a message again after a short outage instead of leaving it on "Opening…", labels a damaged message, and only names the other person's new device when it is one of the app's own names. Removing a lost device with your wallet tells you if the 0.01 GRAM already went out, and a retry doesn't charge you again.</li>
         <li><b>Eight-AI cross-check, chat screen.</b> A chat with an unreadable item now shows a warning and turns Start escrow off instead of breaking the screen. Your own message no longer hides one the other person sent at the same moment. Start escrow checks again at your tap that the proposal is still the newest and not expired, and the "listed" price chip shows the exact price. Reports, blocks and sends can't be doubled or undone by a slow answer.</li>
