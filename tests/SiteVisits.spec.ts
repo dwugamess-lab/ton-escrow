@@ -47,7 +47,7 @@ const TG_ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 
 const req = (ua: string | null, ip = '203.0.113.7', extra: Record<string, string> = {}) => {
     const h: Record<string, string> = { 'CF-Connecting-IP': ip, ...extra };
     if (ua !== null) h['User-Agent'] = ua;
-    return new Request('https://twinseal-home.pages.dev/', { headers: h });
+    return new Request('https://twinseal.app/', { headers: h });
 };
 // 11 Dec 2026, 15:30 UTC = 23:30 Singapore; 16:30 UTC = 00:30 on 12 Dec in Singapore.
 const T = Date.parse('2026-12-11T15:30:00Z');
@@ -133,8 +133,8 @@ describe('website visit counter (site/_worker.js)', () => {
         };
         (global as any).fetch = async () => new Response('{}', { status: 503 });
         const ctx = { waitUntil: () => { n++; } };
-        await w.fetch(new Request('https://twinseal-home.pages.dev/style.css', { headers: { 'User-Agent': PHONE } }), env, ctx);
-        await w.fetch(new Request('https://twinseal-home.pages.dev/', { method: 'HEAD', headers: { 'User-Agent': PHONE } }), env, ctx);
+        await w.fetch(new Request('https://twinseal.app/style.css', { headers: { 'User-Agent': PHONE } }), env, ctx);
+        await w.fetch(new Request('https://twinseal.app/', { method: 'HEAD', headers: { 'User-Agent': PHONE } }), env, ctx);
         expect(n).toBe(0);
     });
 });

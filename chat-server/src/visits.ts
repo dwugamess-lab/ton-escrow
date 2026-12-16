@@ -79,7 +79,7 @@ export async function visitsReport(db: D1, t: number): Promise<string | null> {
     const week = await rows(db, addDays(yesterday, -6), yesterday);
     const all = await rows(db, first.d, yesterday);
     const lines = [
-        'Website visits (twinseal-home.pages.dev), private to you:',
+        'Website visits (twinseal.app), private to you:',
         '',
         `${dayLabel(yesterday)} (Singapore time): ${plural(y?.views ?? 0, 'page view', 'page views')} by about ${plural(y?.visitors ?? 0, 'person', 'people')}.`,
         `Last 7 days: ${plural(sum(week, 'views'), 'view', 'views')}, about ${n(sum(week, 'visitors'))} daily visitors added up.`,

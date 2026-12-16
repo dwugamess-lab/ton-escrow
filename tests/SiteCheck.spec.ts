@@ -74,7 +74,7 @@ const page = async (q: string) => {
     const realFetch = global.fetch;
     (global as any).fetch = fakeFetch;
     try {
-        const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check' + q), env, { waitUntil() {} });
+        const res: Response = await worker.fetch(new Request('https://twinseal.app/check' + q), env, { waitUntil() {} });
         return { res, text: await res.text() };
     } finally { global.fetch = realFetch; }
 };
@@ -120,7 +120,7 @@ describe('free .ton lookup (/check)', () => {
         const share = text.match(/href="(https:\/\/x\.com\/intent\/post\?[^"]+)"/)![1].replace(/&amp;/g, '&');
         const sp = new URL(share).searchParams;
         expect(sp.get('text')).toBe('I checked sexcontact.ton on the blockchain with the free @TwinsealApp lookup: official .ton domain, renewal due 26 Jun 2027.');
-        expect(sp.get('url')).toBe('https://twinseal-home.pages.dev/check?d=sexcontact.ton');
+        expect(sp.get('url')).toBe('https://twinseal.app/check?d=sexcontact.ton');
         expect(text).not.toMatch(/\bsafe to buy\b|\bworth\b|\bestimated? price\b|\bverdict\b/i);
         expect(text).not.toMatch(/<script/i);
         expect(text).toContain('og:title" content="sexcontact.ton: facts from the blockchain');
@@ -238,7 +238,7 @@ describe('free .ton lookup (/check)', () => {
         const realFetch = global.fetch;
         (global as any).fetch = fakeFetch;
         const go = async (q: string, ua = 'Mozilla/5.0 (iPhone)') => {
-            const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check' + q, { headers: { 'User-Agent': ua } }), envDb, { waitUntil: (p: Promise<unknown>) => waits.push(p) });
+            const res: Response = await worker.fetch(new Request('https://twinseal.app/check' + q, { headers: { 'User-Agent': ua } }), envDb, { waitUntil: (p: Promise<unknown>) => waits.push(p) });
             const text = await res.text();
             await Promise.all(waits.splice(0));
             return text;
@@ -315,7 +315,7 @@ describe('free .ton lookup (/check)', () => {
             // The page uses the real clock, so cap the real Singapore day too (the test failed after midnight SGT).
             const realDay = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
             db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run('lookups:' + realDay, String(LOOKUPS_PER_DAY));
-            const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check?d=madeup123.ton', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone)' } }), envDb, { waitUntil: () => {} });
+            const res: Response = await worker.fetch(new Request('https://twinseal.app/check?d=madeup123.ton', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone)' } }), envDb, { waitUntil: () => {} });
             expect(res.status).toBe(429);
             expect(res.headers.get('Cache-Control')).toBe('no-store');
             expect(await res.text()).toContain('Lots of checks right now.');
@@ -390,7 +390,7 @@ describe('/check after the eight-AI debate on parts 10-11 (14 Dec 2026)', () => 
         const realFetch = global.fetch;
         (global as any).fetch = async (url: string, init: any) => (new URL(url).searchParams.get('address') === 'a'.repeat(48) ? Response.json({ nft_items: [], address_book: {} }) : fakeFetch(url, init));
         try {
-            const res: Response = await worker.fetch(new Request('https://twinseal-home.pages.dev/check?d=' + 'a'.repeat(48)), env, { waitUntil() {} });
+            const res: Response = await worker.fetch(new Request('https://twinseal.app/check?d=' + 'a'.repeat(48)), env, { waitUntil() {} });
             const text = await res.text();
             expect(text).toContain('No NFT has the address you typed, so this is the .ton name spelled the same way.');
         } finally { global.fetch = realFetch; }

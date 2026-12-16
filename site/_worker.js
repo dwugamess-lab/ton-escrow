@@ -16,6 +16,14 @@
 // project as VISITS; without it, or if anything fails, nothing is counted and the page is the same.
 // It runs after the page is sent (waitUntil), so it never slows the page down.
 
+// Own domain (item 8, 16 Dec 2026): the website's one address is https://twinseal.app. Requests for the home
+// page or /check that arrive at www.twinseal.app or at the old twinseal-home.pages.dev address are sent there
+// with a permanent redirect. This also means the per-IP limit on /check (a Cloudflare rule on the twinseal.app
+// zone) can't be dodged by using the old address. Preview copies (<branch>.twinseal-home.pages.dev) are not
+// redirected, so they can still be tested before a merge.
+const SITE_HOST = 'twinseal.app';
+const OLD_HOSTS = new Set(['www.twinseal.app', 'twinseal-home.pages.dev']);
+
 const STATS_URL = 'https://twinseal-chat.dwu-gamess.workers.dev/api/stats';
 const RECORD_URL = 'https://t.me/TwinsealBot?startapp=record';
 const SHOW_ABOVE = 10;
@@ -703,7 +711,11 @@ async function handleCheck(request, env, ctx, fetchImpl = fetch) {
 
 export default {
     async fetch(request, env, ctx) {
-        const { pathname } = new URL(request.url);
+        const url = new URL(request.url);
+        const { pathname } = url;
+        if (OLD_HOSTS.has(url.hostname.toLowerCase())) {
+            return secure(new Response(null, { status: 301, headers: { Location: 'https://' + SITE_HOST + pathname + url.search, 'Cache-Control': 'public, max-age=86400' } }));
+        }
         if ((pathname === '/check' || pathname === '/check/') && (request.method === 'GET' || request.method === 'HEAD')) return handleCheck(request, env, ctx);
         const res = await env.ASSETS.fetch(request);
         const isHome = pathname === '/' || pathname === '/index.html';
