@@ -1,3 +1,4 @@
+import { Address } from '@ton/core';
 // The daily key check as the app runs it (item 62): newest root from the blockchain (two providers
 // must agree), highest root number kept on this device, then my own log and the other person's log
 // checked against it with proofs from the chat server. See keyroot.ts for the why.
@@ -20,14 +21,20 @@ export type RootEnv = {
 };
 
 /** Newest root posted by the publisher wallet. Both providers must agree, else it throws (visible). */
+/** Roots are posted by the publisher to itself; both providers count only those (whole-picture round 2). */
+export function toSelf<T extends { to: string | null }>(txs: T[], publisher: string): T[] {
+    const me = Address.parse(publisher).toRawString();
+    return txs.filter((t) => t.to === me);
+}
+
 export async function chainRoot(env: RootEnv): Promise<RootRecord | null> {
     const now = (env.now ?? (() => Math.floor(Date.now() / 1000)))();
     const since = now - ROOT_SCAN_SECONDS;
     let a: RootRecord | null, b: RootRecord | null;
     try {
         const [ta, tb] = await Promise.all([toncenterTxs(env.fetch, env.providers.toncenter, env.publisher, since, env.publisher), tonapiTxs(env.fetch, env.providers.tonapi, env.publisher, since)]);
-        a = newestRoot(ta, env.net);
-        b = newestRoot(tb, env.net);
+        a = newestRoot(toSelf(ta, env.publisher), env.net);
+        b = newestRoot(toSelf(tb, env.publisher), env.net);
     } catch (e) {
         throw new KeyRootError(`Can't read the daily security check from the blockchain right now${e instanceof RevocationError ? ` (${e.message})` : ''}.`, 'unavailable');
     }

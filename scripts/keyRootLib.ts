@@ -3,6 +3,7 @@ import { webCryptoFns } from '../app/src/e2ee/keylog';
 import { RootRecord, checkPublishedMap, newestRoot } from '../app/src/e2ee/keyroot';
 import { MAINNET_PROVIDERS, TESTNET_PROVIDERS } from '../app/src/e2ee/peer';
 import { tonapiTxs, toncenterTxs } from '../app/src/e2ee/revoke';
+import { toSelf } from '../app/src/e2ee/rootcheck';
 
 export const C = webCryptoFns();
 export type Net = 'mainnet' | 'testnet';
@@ -22,7 +23,7 @@ export async function onChainRoot(net: Net, publisher: string, days = 5): Promis
     const since = Math.floor(Date.now() / 1000) - days * 86400;
     const f = (u: string, i?: RequestInit) => fetch(u, i);
     const [a, b] = await Promise.all([toncenterTxs(f, p.toncenter, publisher, since, publisher), tonapiTxs(f, p.tonapi, publisher, since)]);
-    const ra = newestRoot(a, net), rb = newestRoot(b, net);
+    const ra = newestRoot(toSelf(a, publisher), net), rb = newestRoot(toSelf(b, publisher), net);
     if (JSON.stringify(ra) !== JSON.stringify(rb)) throw new Error(`providers disagree: toncenter ${JSON.stringify(ra)}, tonapi ${JSON.stringify(rb)}`);
     return ra;
 }

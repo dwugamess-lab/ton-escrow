@@ -93,3 +93,14 @@ describe('whole picture W-6 + key-root publisher (item M)', () => {
         expect(b).toMatch(/if \(!env\.VITE_E2EE_REVOKE \|\| !env\.VITE_E2EE_ROOT\) throw/);
     });
 });
+
+describe('whole-picture round 2: key-root reads count only the publisher\'s posts to itself', () => {
+    it('toSelf keeps only sends to the publisher', () => {
+        const { toSelf } = require('../app/src/e2ee/rootcheck');
+        const { Address } = require('@ton/core');
+        const pub = Address.parseRaw('0:' + 'ab'.repeat(32));
+        const other = Address.parseRaw('0:' + 'cd'.repeat(32)).toRawString();
+        const txs = [{ to: pub.toRawString(), n: 1 }, { to: other, n: 2 }, { to: null, n: 3 }];
+        expect(toSelf(txs, pub.toString()).map((t: any) => t.n)).toEqual([1]);
+    });
+});
