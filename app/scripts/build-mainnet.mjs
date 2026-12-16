@@ -6,6 +6,8 @@ import { readFileSync, writeFileSync } from 'fs';
 import { execSync } from 'child_process';
 
 const cfg = JSON.parse(readFileSync(new URL('../../config/registry.mainnet.json', import.meta.url), 'utf8'));
+// Locked chat on the live app is switched by this reviewed file, not by dashboard variables (switch-on PR).
+const locked = JSON.parse(readFileSync(new URL('../../config/locked-chat.json', import.meta.url), 'utf8'));
 const appUrl = (process.env.APP_URL || '').replace(/\/$/, '');
 if (!/^https:\/\//.test(appUrl)) throw new Error("Set APP_URL to the app's https address (e.g. https://twinseal.pages.dev).");
 const env = {
@@ -37,9 +39,13 @@ if (branch && branch !== 'main') {
     console.log(`Preview build of ${branch}: locked chat test copy (VITE_E2EE=1, trades off)`);
 } else {
     env.VITE_TEST_COPY = ''; // the live app: never a test copy, whatever the host sets
+    // config/locked-chat.json decides, so a dashboard variable can neither switch it on nor point it elsewhere.
+    env.VITE_E2EE = locked.on === true ? '1' : '';
+    env.VITE_E2EE_REVOKE = locked.on === true ? String(locked.revoke || '') : '';
+    env.VITE_E2EE_ROOT = locked.on === true ? String(locked.publisher || '') : '';
     if (env.VITE_E2EE === '1') {
         // Whole-picture review W-6: the live app never runs locked chat with a safety check silently skipped.
-        if (!env.VITE_E2EE_REVOKE || !env.VITE_E2EE_ROOT) throw new Error('VITE_E2EE=1 on the live app needs both VITE_E2EE_REVOKE (device removals) and VITE_E2EE_ROOT (daily key check publisher).');
+        if (!env.VITE_E2EE_REVOKE || !env.VITE_E2EE_ROOT) throw new Error('Locked chat is on in config/locked-chat.json but its revoke or publisher address is empty: the live app is not built (the last good version stays live).');
         console.log('Live build with VITE_E2EE=1');
     }
 }

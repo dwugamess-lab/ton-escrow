@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Address, toNano } from '@ton/core';
 import { useTonConnectUI } from '@tonconnect/ui-react';
-import { BOT_USERNAME, CHAT_API, CHAIN_ID, E2EE_REVOKE, EXPLORER } from '../config';
+import { BOT_USERNAME, CHAT_API, CHAIN_ID, E2EE_ON, E2EE_REVOKE, EXPLORER } from '../config';
 import { LockedPanel, useLocked } from './Locked';
 import { DevicesSheet } from './Devices';
 import { LegacyNotice, OlderMessages } from './Older';
@@ -197,7 +197,9 @@ export function BeforeYouChat({ onClose, onTerms }: { onClose: () => void; onTer
                 <div className="small muted">Five things to know. You'll see this once. Tap (i) to read it again.</div>
                 {point(1, 'good', "Chat can't move money.", 'Only your wallet can, after you check and sign.')}
                 {point(2, 'good', 'Staff never appear here.', 'We never ask you to send GRAM or sign anything outside the app. Anyone who does is a scammer.')}
-                {point(3, 'warn', 'Not end-to-end encrypted.', 'Only you and the other person see this chat in the app. They see your wallet address, never your Telegram name. Our server can technically access messages.')}
+                {E2EE_ON
+                    ? point(3, 'good', 'End-to-end encrypted (locked chat).', 'Once you and the other person turn on locked chat with your wallets, only your devices can read new messages, not our server. Older messages from before stay readable to our server until they are locked or deleted. Not independently audited yet. They see your wallet address, never your Telegram name.')
+                    : point(3, 'warn', 'Not end-to-end encrypted.', 'Only you and the other person see this chat in the app. They see your wallet address, never your Telegram name. Our server can technically access messages.')}
                 {point(4, 'warn', 'Kept up to one year.', 'A chat with no new message for 30 days moves to Archived (still readable). It is deleted one year after its last message.')}
                 {point(5, 'warn', 'Your wallet is public.', 'Anyone can look up what it holds. A Telegram username, a +888 number, a .ton name or a gift marked "Gifted by" in it can point to you. For more privacy, chat from a separate wallet.')}
                 <button className="btn" onClick={onClose}>I understand</button>

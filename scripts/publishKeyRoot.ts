@@ -5,6 +5,7 @@
 // network fee (about 0.003-0.01 GRAM a day). This wallet holds a little GRAM for fees, nothing else.
 //
 //   KEYROOT_MNEMONIC="..." NETWORK=mainnet TONCENTER_KEY=... npx tsx scripts/publishKeyRoot.ts
+import { readFileSync } from 'fs';
 import { Address, comment, internal, toNano } from '@ton/core';
 import { TonClient } from '@ton/ton';
 import { rootComment } from '../app/src/e2ee/keyroot';
@@ -35,6 +36,27 @@ export function samePublisher(walletAddress: string, expected: string | undefine
     if (a !== b) throw new Error(`REFUSING: this job's wallet ${walletAddress} is not the publisher the app checks (${expected}).`);
 }
 
+/**
+ * The publisher the app checks. On mainnet it comes from the reviewed file config/locked-chat.json (the same
+ * file the live app build reads), so the two can't drift apart; the repo variable E2EE_ROOT, if also set,
+ * must name the same wallet.
+ */
+export function expectedPublisher(net: Net, fromVar: string | undefined, file: { publisher?: unknown } | null): string | undefined {
+    const fromFile = net === 'mainnet' ? String(file?.publisher ?? '').trim() : '';
+    const v = String(fromVar ?? '').trim();
+    if (fromFile && v) {
+        let same = false;
+        try { same = Address.parse(fromFile).toRawString() === Address.parse(v).toRawString(); } catch { same = false; }
+        if (!same) throw new Error('REFUSING: repo variable E2EE_ROOT and config/locked-chat.json name different publishers.');
+    }
+    return fromFile || v || undefined;
+}
+
+/** Read from the repo root, where the keyroot job runs. */
+export function readLockedChatFile(): { publisher?: unknown } | null {
+    try { return JSON.parse(readFileSync('config/locked-chat.json', 'utf8')); } catch { return null; }
+}
+
 export const MIN_BALANCE = toNano('0.01');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -51,7 +73,7 @@ async function main() {
     const endpoint = net === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
     const client = new TonClient({ endpoint, apiKey: process.env.TONCENTER_KEY || undefined });
     const w = await openBotWallet(client, process.env.KEYROOT_MNEMONIC!, net === 'testnet', rpc);
-    samePublisher(w.address, process.env.EXPECTED_PUBLISHER);
+    samePublisher(w.address, expectedPublisher(net, process.env.EXPECTED_PUBLISHER, readLockedChatFile()));
     // 30 days back: after a long outage the job must still find the last posted root (a gap is refused below).
     const posted = await onChainRoot(net, Address.parse(w.address).toRawString(), 30);
     if (decide(file, posted) === 'nothing') { console.log(`Root #${file.n} is already on the blockchain. Nothing to do.`); return; }

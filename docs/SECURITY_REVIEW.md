@@ -15,6 +15,20 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 17 Dec 2026
+- **Locked chat for everyone.** End-to-end encrypted deal chat ("locked chat", design in
+  `docs/E2EE_CHAT_DESIGN.md`) is switched on for all users (server `E2EE = "1"`, app switch in
+  `config/locked-chat.json`). Once both people in a chat turn it on with their wallets, new messages are sealed on
+  their own devices and the server cannot read them. Device removals are 0.01 GRAM transactions from the person's
+  own wallet to the fee wallet, and a daily fingerprint (Merkle root) of every wallet's key list is posted on the
+  blockchain from a separate publisher wallet, so a swapped key can be caught. Tested on real devices (two Android
+  phones, an iPhone, Telegram Web and Telegram Desktop, Tonkeeper and My Wallet; item 66) and read line by line by
+  eight AIs until all agreed (item 67). **Not independently audited yet.** Older messages: from 4 Jan 2027 the
+  server seals each chat's older messages to the people in it and deletes the readable copies; after that the
+  owner deletes the server key (`MSG_KEY`). Until then, and in chats where someone has not turned locked chat on,
+  the server can technically read messages. No forward secrecy, on purpose: chat history is dispute evidence.
+  The locked-chat test copy of the app no longer has access to the chat server.
+
 ### 16 Dec 2026
 - **Website on its own address.** The website moved to https://twinseal.app, a domain Twinseal owns (the app itself
   stays at twinseal.pages.dev for now). The old website address and www.twinseal.app forward there. On top of the
@@ -553,7 +567,7 @@ Owner steps before (b): a separate toncenter API key used only by the chat serve
 
 Accepted risks (written down, not fixed):
 - **Look-alike sites (TON Connect proof relay).** A fake site can still get a wallet to sign our sign-in code. Since C2 it needs two such signatures 24 hours apart, and the wallet's current account is warned in between. Chat can never move GRAM or items.
-- **Not end-to-end encrypted.** Whoever runs the server (or has the database plus the `MSG_KEY` secret) can read messages. The app says so.
+- **Not end-to-end encrypted** (until 17 Dec 2026; see locked chat in the security updates). Whoever runs the server (or has the database plus the `MSG_KEY` secret) can read messages that are not locked. The app says so.
 - **24-hour Telegram login.** Telegram's signed login data stays valid 24 h (`INIT_DATA_MAX_AGE`). With logs off, the remaining places to steal it are the person's own device or Telegram itself.
 - **Shared toncenter key.** The chat server uses the app's toncenter key, which is built into the public app, so anyone can use up its rate limit without our server. A separate key for the chat server is an owner step.
 - **Free plan capacity.** Cloudflare's free plan (100,000 requests a day, 10 ms CPU per request, D1 limits) can be used up by someone with many Telegram accounts. Then chat stops until 00:00 UTC; trades are not affected. The $5 Workers Paid plan is recommended before opening chat to everyone.
