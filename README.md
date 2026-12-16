@@ -5,7 +5,7 @@ Telegram Mini App. Every trade is its own smart contract that swaps the item and
 transaction, or refunds both sides. Twinseal never holds anyone's item or coins.
 
 - **Bot:** [@TwinsealBot](https://t.me/TwinsealBot)
-- **App:** https://twinseal.pages.dev
+- **App:** https://app.twinseal.app (the old address twinseal.pages.dev forwards there)
 - **Website:** https://twinseal.app (with a free .ton domain check at [/check](https://twinseal.app/check)). The old address twinseal-home.pages.dev forwards there.
 - **X:** [@TwinsealApp](https://x.com/TwinsealApp)
 - **Mainnet registry:** `EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3` ([Tonviewer](https://tonviewer.com/EQB6U6IYcHaIbNFuFxgKVf2DTDhl-bEpk9akSyo69K0ni9W3))
@@ -22,9 +22,9 @@ These are the only official ones. Anything else using the name is not ours.
 | Smart contracts (registry, sale, offer, private deal) | `contracts/` (Tact 1.6.13) | Live on mainnet since Dec 5, 2026 |
 | Owner of the registry | 2-of-3 multisig `EQBDG1V9-vl19kRoapjwidMqgxMt7Bqm18tEMpjDVzjdfqhr` | Done |
 | Fee wallet | Separate wallet `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` | Done |
-| Tests | `tests/` | **781 tests pass** (`npm test`) |
+| Tests | `tests/` | **786 tests pass** (`npm test`) |
 | Security review | `docs/SECURITY_REVIEW.md` | 7 review rounds and a mainnet smoke test. Internal, **not a professional audit** |
-| Mini App | `app/` | Live at https://twinseal.pages.dev (Cloudflare Pages) |
+| Mini App | `app/` | Live at https://app.twinseal.app (Cloudflare Pages) |
 | Keeper bot (auto-refunds expired deals and offers) | `scripts/keeper.ts` | Built; running it on mainnet is an open owner task |
 
 ### Beta limits
@@ -61,7 +61,7 @@ can never change; buying one is turned off when its yearly renewal is less than 
 
 ## How the security was checked
 
-- **713 automated tests**: for the contracts, unit, attack, recovery, exploit-history and race-ordering tests, plus a
+- **786 automated tests**: for the contracts, unit, attack, recovery, exploit-history and race-ordering tests, plus a
   test that runs Telegram's real username contract (copied from mainnet) against the listing contract; the rest
   cover the deal chat server, alerts and app logic.
 - **3 invariant fuzzers** (sale, offer, private deal) throw random honest, mistaken and hostile actions at each
@@ -85,7 +85,7 @@ Found a security bug? Report it privately: see [docs/BUG_BOUNTY.md](docs/BUG_BOU
 ```bash
 npm install
 npm run build      # compiles the contracts into build/
-npm test           # 781 tests, including 120 fuzz sequences per trade type
+npm test           # 786 tests, including 120 fuzz sequences per trade type
 npm run fuzz       # longer fuzzing: 1,000 sequences per trade type
 ```
 
@@ -133,8 +133,8 @@ Anyone can close an expired trade themselves too, so the keeper is a convenience
 ## Hosting
 
 - **Mainnet:** Cloudflare Pages project `twinseal`, built from `main` with `cd app && npm ci && npm run build:mainnet`
-  into `app/dist`. Every merge to `main` redeploys https://twinseal.pages.dev. Build settings in Cloudflare:
-  `APP_URL`, `NODE_VERSION` and `VITE_TONCENTER_KEY` (a throwaway, rate-limited key: it ends up in the public
+  into `app/dist`. Every merge to `main` redeploys https://app.twinseal.app (custom domain of the
+  project; the address is fixed in `app/scripts/build-mainnet.mjs`). Build settings in Cloudflare: `NODE_VERSION` and `VITE_TONCENTER_KEY` (a throwaway, rate-limited key: it ends up in the public
   page, so never reuse the keeper's key).
 - **Testnet:** GitHub Pages, published by `.github/workflows/deploy-pages.yml` whenever `app/` or the testnet
   config changes on `main`: https://dwugamess-lab.github.io/ton-escrow/

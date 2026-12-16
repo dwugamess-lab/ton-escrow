@@ -15,6 +15,12 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 17 Dec 2026
+- **App on its own address.** The app moved to https://app.twinseal.app, on the twinseal.app domain Twinseal owns;
+  opening the old address https://twinseal.pages.dev forwards there. Wallets now sign chat sign-in proofs for
+  app.twinseal.app, and the chat server accepts only that domain. The TON Connect file that wallets read stays on
+  the old address so the domain's bot protection can never block a wallet from reading it.
+
 ### 16 Dec 2026
 - **Website on its own address.** The website moved to https://twinseal.app, a domain Twinseal owns (the app itself
   stays at twinseal.pages.dev for now). The old website address and www.twinseal.app forward there. On top of the
@@ -295,7 +301,7 @@ same rules as above.
 | Fee wallet | Separate wallet `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` |
 | Limits | 500 GRAM per trade; 0% fees during the beta (set by multisig order #2) |
 | Earlier registry | `EQDgx_VvK8KsGBJ3w3safD1H8DPZp-uwK7gHbEanMwoW2_mR` paused by multisig order #3. It never held a trade |
-| App | `https://twinseal.pages.dev`, its own origin with nothing else published on it |
+| App | `https://app.twinseal.app` (since 17 Dec 2026; `https://twinseal.pages.dev` forwards there), its own origin with nothing else published on it |
 
 ## Mainnet smoke test (Dec 5, 2026)
 
