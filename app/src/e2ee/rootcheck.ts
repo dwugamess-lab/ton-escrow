@@ -25,7 +25,7 @@ export async function chainRoot(env: RootEnv): Promise<RootRecord | null> {
     const since = now - ROOT_SCAN_SECONDS;
     let a: RootRecord | null, b: RootRecord | null;
     try {
-        const [ta, tb] = await Promise.all([toncenterTxs(env.fetch, env.providers.toncenter, env.publisher, since), tonapiTxs(env.fetch, env.providers.tonapi, env.publisher, since)]);
+        const [ta, tb] = await Promise.all([toncenterTxs(env.fetch, env.providers.toncenter, env.publisher, since, env.publisher), tonapiTxs(env.fetch, env.providers.tonapi, env.publisher, since)]);
         a = newestRoot(ta, env.net);
         b = newestRoot(tb, env.net);
     } catch (e) {

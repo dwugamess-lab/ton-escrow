@@ -29,7 +29,9 @@ function fakeChain(txs: T[], opts: { tonapiTxs?: T[]; down?: 'toncenter' | 'tona
             const own = u.pathname.endsWith('/messages') && Address.parse(u.searchParams.get('source')!).toRawString() === WALLET;
             const since = Number(u.searchParams.get('start_utime'));
             const off = Number(u.searchParams.get('offset')), lim = Number(u.searchParams.get('limit'));
-            const list = [...txs].filter((t) => (own ? t.to && t.ok !== false : true)).sort((a, b) => b.lt - a.lt).filter((t) => t.utime >= since).slice(off, off + lim);
+            const dq = u.searchParams.get('destination');
+            const dest = dq ? Address.parse(dq).toRawString() : null;
+            const list = [...txs].filter((t) => (own ? t.to && t.ok !== false : true)).filter((t) => !dest || (t.to && t.to.toRawString() === dest)).sort((a, b) => b.lt - a.lt).filter((t) => t.utime >= since).slice(off, off + lim);
             return Response.json({ messages: list.map((t) => ({
                 source: t.to ? WALLET.toUpperCase() : OTHER.toRawString(), destination: (t.to ?? Address.parseRaw(WALLET)).toRawString().toUpperCase(),
                 created_lt: String(t.lt), created_at: String(t.utime),
@@ -83,7 +85,7 @@ describe('on-chain device removal (item 61)', () => {
 
     it('reads every page back to the start time', async () => {
         const txs: T[] = [];
-        for (let i = 0; i < 250; i++) txs.push({ lt: 100 + i, utime: 1000 + i, to: OTHER, comment: 'hi' });
+        for (let i = 0; i < 250; i++) txs.push({ lt: 100 + i, utime: 1000 + i, to: REVOKE, comment: 'hi' });
         txs.push({ lt: 99, utime: 1000, to: REVOKE, comment: revokeComment(K2) }); // oldest, on the last page
         const f = fakeChain(txs);
         expect([...(await scan(f))]).toEqual([[K2, 1000]]);
@@ -128,6 +130,20 @@ describe('on-chain device removal (item 61)', () => {
         expect(f.calls.length).toBe(2);
     });
 
+    it('toncenter asks only for sends TO the removal address, and an answer to anywhere else is refused (whole-picture round 2)', async () => {
+        const f = fakeChain([{ lt: 11, utime: 2000, to: REVOKE, comment: revokeComment(K1) }]);
+        await scan(f);
+        expect(f.calls.filter((u) => u.startsWith(v3)).every((u) => new URL(u).searchParams.get('destination') === REVOKE.toRawString())).toBe(true);
+        const bad = async (u: string, i?: any) => {
+            const r = await f.fetchFn(u, i);
+            if (!u.includes('toncenter')) return r;
+            const j: any = await r.json();
+            j.messages.forEach((m: any) => { m.destination = OTHER.toRawString().toUpperCase(); });
+            return Response.json(j);
+        };
+        await expect(scanRevocations(bad as any, MAINNET_PROVIDERS, WALLET, REVOKE.toString(), 1000, async () => {})).rejects.toThrow(/Can't check removed devices/);
+    });
+
     it('an answer that is not from this wallet is refused, not counted', async () => {
         const f = fakeChain([{ lt: 11, utime: 2000, to: REVOKE, comment: revokeComment(K1) }]);
         const bad = async (u: string, i?: any) => {
@@ -142,7 +158,7 @@ describe('on-chain device removal (item 61)', () => {
 
     it('stops instead of reading forever on a wallet with a huge history', async () => {
         const txs: T[] = [];
-        for (let i = 0; i < (MAX_PAGES + 1) * 100; i++) txs.push({ lt: 10 + i, utime: 2000, to: OTHER });
+        for (let i = 0; i < (MAX_PAGES + 1) * 100; i++) txs.push({ lt: 10 + i, utime: 2000, to: REVOKE });
         await expect(scan(fakeChain(txs))).rejects.toThrow(/too many transactions/);
     });
 

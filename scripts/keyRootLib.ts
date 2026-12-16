@@ -21,7 +21,7 @@ export async function onChainRoot(net: Net, publisher: string, days = 5): Promis
     const p = net === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS;
     const since = Math.floor(Date.now() / 1000) - days * 86400;
     const f = (u: string, i?: RequestInit) => fetch(u, i);
-    const [a, b] = await Promise.all([toncenterTxs(f, p.toncenter, publisher, since), tonapiTxs(f, p.tonapi, publisher, since)]);
+    const [a, b] = await Promise.all([toncenterTxs(f, p.toncenter, publisher, since, publisher), tonapiTxs(f, p.tonapi, publisher, since)]);
     const ra = newestRoot(a, net), rb = newestRoot(b, net);
     if (JSON.stringify(ra) !== JSON.stringify(rb)) throw new Error(`providers disagree: toncenter ${JSON.stringify(ra)}, tonapi ${JSON.stringify(rb)}`);
     return ra;

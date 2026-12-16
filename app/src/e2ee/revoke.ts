@@ -66,20 +66,24 @@ function textOf(decoded: any): string | null {
  *
  * toncenter v3: /messages?source=<wallet>. Every answer is checked to really come from that wallet.
  */
-export async function toncenterTxs(fetchFn: FetchLike, base: string, wallet: string, since: number): Promise<Tx[]> {
+export async function toncenterTxs(fetchFn: FetchLike, base: string, wallet: string, since: number, to?: string): Promise<Tx[]> {
     const v3 = base.replace(/\/api\/v2$/, '/api/v3');
     const me = rawOrNull(wallet);
     if (!me) throw new RevocationError('bad wallet address');
+    // Only sends to `to` (the removal address, or the publisher itself for the daily root): a bounce the wallet
+    // sends back to someone who flooded it is not counted either (whole-picture review round 2, Mistral).
+    const dest = to === undefined ? null : rawOrNull(to);
+    if (to !== undefined && !dest) throw new RevocationError('bad address');
     const out: Tx[] = [];
     for (let page = 0; page < MAX_PAGES; page++) {
-        const url = `${v3}/messages?source=${encodeURIComponent(wallet)}&start_utime=${since}&limit=${PAGE}&offset=${page * PAGE}&sort=desc`;
+        const url = `${v3}/messages?source=${encodeURIComponent(wallet)}${dest ? `&destination=${encodeURIComponent(dest)}` : ''}&start_utime=${since}&limit=${PAGE}&offset=${page * PAGE}&sort=desc`;
         const res = await fetchFn(url, { method: 'GET' });
         if (!res.ok) throw new RevocationError('toncenter ' + res.status);
         const j: any = await res.json();
         const msgs: any[] = Array.isArray(j?.messages) ? j.messages : null as any;
         if (!msgs) throw new RevocationError('toncenter answer not understood');
         for (const m of msgs) {
-            if (rawOrNull(m?.source) !== me) throw new RevocationError('toncenter answer not understood');
+            if (rawOrNull(m?.source) !== me || (dest && rawOrNull(m?.destination) !== dest)) throw new RevocationError('toncenter answer not understood');
             const utime = Number(m.created_at);
             if (!(utime >= since)) continue;
             out.push({ lt: String(m.created_lt), utime, to: rawOrNull(m.destination), comment: textOf(m?.message_content?.decoded), ok: true });
@@ -168,7 +172,7 @@ export async function scanRevocations(fetchFn: FetchLike, p: Providers, wallet: 
 async function scanOnce(fetchFn: FetchLike, p: Providers, wallet: string, revokeAddress: string, since: number): Promise<Map<string, number>> {
     let a: Tx[], b: Tx[];
     try {
-        [a, b] = await Promise.all([toncenterTxs(fetchFn, p.toncenter, wallet, since), tonapiTxs(fetchFn, p.tonapi, wallet, since)]);
+        [a, b] = await Promise.all([toncenterTxs(fetchFn, p.toncenter, wallet, since, revokeAddress), tonapiTxs(fetchFn, p.tonapi, wallet, since)]);
     } catch (e) {
         throw new RevocationError(e instanceof RevocationError ? `Can't check removed devices right now (${e.message}).` : "Can't check removed devices right now.");
     }
