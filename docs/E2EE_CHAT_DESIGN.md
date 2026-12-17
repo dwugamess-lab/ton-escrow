@@ -4,7 +4,11 @@ Agreed 12 Dec 2026 (SGT) by six AIs (Claude, ChatGPT, Gemini, Grok, DeepSeek, Pe
 scores 9 to 9.8 out of 10. Owner chose "build in phases now" (12 Dec). Plain-English version with diagram and
 decisions: https://claude.ai/artifact/2dYEtX9GnA6oqC5MxCKUmM. Build items: 56-67 in `claude-tasks.json`.
 
-**Switch rule:** everything ships behind a switch that is OFF for everyone (chat server var `E2EE`, app build var
+**Status (17 Dec 2026): ON for everyone** (PR 113; app at https://app.twinseal.app; switch files
+`chat-server/wrangler.toml` `E2EE` and `config/locked-chat.json`). Older messages are moved on 4 Jan 2027
+(`LEGACY_CONVERT_AFTER`). Not independently audited yet.
+
+**Switch rule (history):** everything ships behind a switch that is OFF for everyone (chat server var `E2EE`, app build var
 `VITE_E2EE`) until the owner's real-phone test (item 66) passes. Existing chats keep working unchanged while it is
 off. Nothing public says "end-to-end encrypted" until then (item 67).
 
