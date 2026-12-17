@@ -58,7 +58,7 @@
       "test": "https://twinseal.app opens the app; /tonconnect-manifest.json shows the new url; @TwinsealBot opens the new domain",
       "owner": true,
       "done": false,
-      "note": "2026-12-16: owner bought twinseal.app (not .com: reseller wants US$6,995). Website twinseal-home now on twinseal.app + www (old address forwards). The app move to the new domain is held: wallet proof domain, locked-chat keys and browser data are tied to twinseal.pages.dev, so it needs its own plan. Still open."
+      "note": "2026-12-16: owner bought twinseal.app (not .com: reseller wants US$6,995). Website twinseal-home now on twinseal.app + www (old address forwards). The app move to the new domain is held: wallet proof domain, locked-chat keys and browser data are tied to twinseal.pages.dev, so it needs its own plan. Still open. 17 Dec 2026 (SGT): owner chose to move the APP before locked chat goes on. PR: app at https://app.twinseal.app (custom domain of Pages project twinseal), app/public/_worker.js 301s the old twinseal.pages.dev page there (preview copies not), TON Connect manifest stays on twinseal.pages.dev (outside the zone's Bot Fight Mode), chat server FRONTEND_DOMAIN app.twinseal.app + origin added; tests/AppDomain.spec.ts. Owner steps: add the custom domain BEFORE merging, then BotFather Main Mini App / menu button URL."
     },
     {
       "id": 9,

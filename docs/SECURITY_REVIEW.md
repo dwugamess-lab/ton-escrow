@@ -16,6 +16,10 @@ sections further down. Rules for this log: only facts, nothing called "audited" 
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
 ### 17 Dec 2026
+- **App on its own address.** The app moved to https://app.twinseal.app, on the twinseal.app domain Twinseal owns;
+  opening the old address https://twinseal.pages.dev forwards there. Wallets now sign chat sign-in proofs for
+  app.twinseal.app, and the chat server accepts only that domain. The TON Connect file that wallets read stays on
+  the old address so the domain's bot protection can never block a wallet from reading it.
 - **App build tool updated.** Vite, the tool that builds the Mini App, moved to version 6.4, which fixes published
   problems in its developer server (they affected developers' computers, not the live app). GitHub's library
   warnings switched on yesterday were all checked; the remaining ones are in developer-only tools or wait for a fix
@@ -301,7 +305,7 @@ same rules as above.
 | Fee wallet | Separate wallet `UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW` |
 | Limits | 500 GRAM per trade; 0% fees during the beta (set by multisig order #2) |
 | Earlier registry | `EQDgx_VvK8KsGBJ3w3safD1H8DPZp-uwK7gHbEanMwoW2_mR` paused by multisig order #3. It never held a trade |
-| App | `https://twinseal.pages.dev`, its own origin with nothing else published on it |
+| App | `https://app.twinseal.app` (since 17 Dec 2026; `https://twinseal.pages.dev` forwards there), its own origin with nothing else published on it |
 
 ## Mainnet smoke test (Dec 5, 2026)
 

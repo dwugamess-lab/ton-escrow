@@ -21,10 +21,13 @@ database_id = "8ee796d3-74b5-47b2-be7b-82ea30b19d41"
 
 [vars]
 TON_NETWORK = "mainnet"
-FRONTEND_DOMAIN = "twinseal.pages.dev"
-# Second origin = the test copy of the app (Cloudflare preview of Claude's branch) used for the owner's
+# The app's own address (item 8, 17 Dec 2026): wallets sign chat sign-in proofs for it. Must equal LIVE_APP_URL in
+# app/scripts/build-mainnet.mjs (a test checks).
+FRONTEND_DOMAIN = "app.twinseal.app"
+# Last origin = the test copy of the app (Cloudflare preview of Claude's branch) used for the owner's
 # locked-chat phone test, item 66. Locked chat there works only for E2EE_TESTERS. Remove after item 66.
-FRONTEND_ORIGINS = "https://twinseal.pages.dev,https://claude-project-thread-ezhh6a.twinseal.pages.dev"
+# The old address stays for a while for apps opened before the move (the page itself now redirects to the new one).
+FRONTEND_ORIGINS = "https://app.twinseal.app,https://twinseal.pages.dev,https://claude-project-thread-ezhh6a.twinseal.pages.dev"
 # From config/registry.mainnet.json and config/collections.mainnet.json, plus the Telegram gift
 # collections in app/src/giftCollections.ts (docs/GIFT_COLLECTIONS.md; tests check they match),
 # plus the official TON DNS collection for .ton domains (docs/TON_DOMAINS.md):
