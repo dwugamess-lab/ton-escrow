@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Address, fromNano } from '@ton/core';
 import { TonConnectButton, useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
-import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID, CHAT_API, TEST_COPY, TEST_COPY_TEXT } from './config';
+import { DEPLOY_OWNER, DEPLOY_FEE_WALLET, BETA_CAP_TEXT, RETIRED_REGISTRIES, REGISTRY, NETWORK, APP_NAME, BOT_USERNAME, CHAIN_ID, CHAT_API, E2EE_ON, TEST_COPY, TEST_COPY_TEXT } from './config';
 import {
     scanRegistry, readState, type Child, type ScanGap, knownLabels, seedLabels, readVerified, expectedAddress, TxMessage,
     txPauseRegistry, txSetMaxPrice, registryConfig, parseGram, setLiveCap, txSetFees, txSetPausedCurrent, txSetCollection, POST_BETA_FEES, TG_USERNAMES, TG_NUMBERS, collectionTerms, deployRegistryMessage, isDeployed,
@@ -291,6 +291,7 @@ function TrustSheet({ onClose, onTerms }: { onClose: () => void; onTerms: () => 
                 <div className="small muted2">Escrow contracts: automated security scanners; hundreds of random test trades, including mistakes and attacks, checked by computer (fuzz testing); and AI-assisted code reviews.</div>
                 <div className="small muted2">Whole app (Dec 2026): eight AIs (Claude, ChatGPT, Gemini, Grok, DeepSeek, Perplexity, Mistral, Meta AI) read every line of the contracts, this app, the chat server, the website, the helper bot and the GitHub jobs, then checked how the parts work together, and argued until all eight agreed. Fixes come with tests.</div>
                 {CHAT_API && <div className="small muted2">Deal chat: a line-by-line review of the chat server, argued over by five AIs until all of them agreed (30 problems found and fixed, each with a test), then nine free security scanners, which found no new problems in the chat code. Chat can never move GRAM or items.</div>}
+                {CHAT_API && E2EE_ON && <div className="small muted2">Locked chat (end-to-end encrypted): tested on Android phones, an iPhone, Telegram Web and Telegram Desktop with two wallet apps, then read line by line by eight AIs until all agreed. Not independently audited yet. Your devices keep the keys to your whole chat history on purpose, so a chat can serve as evidence in a dispute: anyone who gets into one of your devices can read past locked messages too.</div>}
                 <div className="small muted2">These reduce risk, but they are not a professional audit. A professional audit is planned before the beta limits go up.</div>
                 <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md" target="_blank" rel="noreferrer">Read the security summary</a>
                 <a href="https://github.com/dwugamess-lab/ton-escrow/blob/main/docs/SECURITY_REVIEW.md#security-updates" target="_blank" rel="noreferrer">See what we improved, day by day</a>

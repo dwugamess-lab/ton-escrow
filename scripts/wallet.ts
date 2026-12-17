@@ -1,9 +1,9 @@
-// Opens the bot wallet from its 24 words. Tonkeeper now makes W5 (v5r1)
+// Opens the bot wallet from its 24 (classic TON) or 12 (multichain, BIP-39) recovery words. Tonkeeper now makes W5 (v5r1)
 // wallets by default while older apps make v4, and the same words give a
 // different address for each, so use whichever version actually holds TON.
 import { MessageRelaxed, SendMode } from '@ton/core';
 import { TonClient, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
-import { mnemonicToPrivateKey } from '@ton/crypto';
+import { KeyPair, deriveEd25519Path, keyPairFromSeed, mnemonicToPrivateKey, mnemonicWordList, pbkdf2_sha512, sha256 } from '@ton/crypto';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -37,11 +37,45 @@ export function pickVersion(env: string | undefined, s5: number, s4: number): bo
     return true;
 }
 
+/** True when 12 words pass the BIP-39 checksum (132 bits = 128 bits of entropy + 4 checksum bits). */
+export async function bip39Valid(words: string[]): Promise<boolean> {
+    if (words.length !== 12) return false;
+    let bits = '';
+    for (const w of words) {
+        const i = mnemonicWordList.indexOf(w);
+        if (i < 0) return false;
+        bits += i.toString(2).padStart(11, '0');
+    }
+    const entropy = Buffer.alloc(16);
+    for (let i = 0; i < 16; i++) entropy[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+    const check = (await sha256(entropy))[0] >> 4;
+    return parseInt(bits.slice(128), 2) === check;
+}
+
+/**
+ * The wallet key from its recovery words (docs.ton.org, "TON wallet mnemonics"):
+ * - 24 words: the classic TON mnemonic (as before);
+ * - 12 words: the "multichain" phrase that Tonkeeper and My Wallet now create: a BIP-39 seed (PBKDF2-HMAC-SHA512,
+ *   2048 rounds, salt "mnemonic"), then SLIP-0010 Ed25519 at path m/44'/607'/0'.
+ * The jobs also compare the resulting address with the one the owner gave (the key-root job refuses on a mismatch),
+ * so a wrong derivation can never post from an unexpected wallet.
+ */
+export async function walletKeyFromWords(words: string[]): Promise<KeyPair> {
+    if (words.length === 24) return mnemonicToPrivateKey(words);
+    if (words.length === 12) {
+        const norm = words.map((w) => w.normalize('NFKD').toLowerCase());
+        if (!(await bip39Valid(norm))) throw new Error("the wallet's 12 secret words are not a valid recovery phrase (check the spelling and order)");
+        const seed = await pbkdf2_sha512(norm.join(' '), 'mnemonic', 2048, 64);
+        return keyPairFromSeed(await deriveEd25519Path(seed, [44, 607, 0]));
+    }
+    throw new Error(`the wallet's secret words must be 12 or 24 words, not ${words.length}`);
+}
+
 export async function openBotWallet(client: TonClient, mnemonic: string | undefined, testnet: boolean, pace: <T>(f: () => Promise<T>) => Promise<T>) {
     // A clear message instead of a TypeError when the secret is missing (the words are never printed).
     const words = (mnemonic ?? '').trim().split(/\s+/).filter(Boolean);
     if (!words.length) throw new Error(`the bot wallet's secret words are missing`);
-    const key = await mnemonicToPrivateKey(words);
+    const key = await walletKeyFromWords(words);
     const v5 = client.open(WalletContractV5R1.create({ workchain: 0, publicKey: key.publicKey, walletId: { networkGlobalId: testnet ? -3 : -239 } }));
     const v4 = client.open(WalletContractV4.create({ workchain: 0, publicKey: key.publicKey }));
     const b5 = await pace(() => v5.getBalance());

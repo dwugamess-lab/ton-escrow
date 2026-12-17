@@ -24,9 +24,9 @@ TON_NETWORK = "mainnet"
 # The app's own address (item 8, 17 Dec 2026): wallets sign chat sign-in proofs for it. Must equal LIVE_APP_URL in
 # app/scripts/build-mainnet.mjs (a test checks).
 FRONTEND_DOMAIN = "app.twinseal.app"
-# Last origin = the test copy of the app (Cloudflare preview of Claude's branch) used for the owner's
-# locked-chat phone test, item 66. Locked chat there works only for E2EE_TESTERS. Remove after item 66.
-# The old address stays for a while for apps opened before the move (the page itself now redirects to the new one).
+# The live app, plus the old address for apps opened before the move (its page now forwards to the new one).
+# Last = the locked-chat test copy (item 66). It stays until the owner's test devices have paired the new
+# devices on app.twinseal.app (pair code), so the test-era locked messages carry over; then it is removed (item 73).
 FRONTEND_ORIGINS = "https://app.twinseal.app,https://twinseal.pages.dev,https://claude-project-thread-ezhh6a.twinseal.pages.dev"
 # From config/registry.mainnet.json and config/collections.mainnet.json, plus the Telegram gift
 # collections in app/src/giftCollections.ts (docs/GIFT_COLLECTIONS.md; tests check they match),
@@ -38,13 +38,18 @@ CHAT_PAUSED = "0"
 # New chats only start from a genuine open Twinseal listing (like the app's "Message seller" button).
 # "1" would let anyone message the owner of ANY Telegram username or number who uses chat.
 CHAT_ANY_ITEM = "0"
-# Locked (end-to-end encrypted) chat, items 56-67: stays "0" until the owner's real-phone test passes (item 66).
-# Switching it on is a reviewed change to this file, never a dashboard edit.
-E2EE = "0"
-# Item 66 test: secret E2EE_TESTERS (comma list of Telegram user ids, set in the dashboard) turns locked chat
-# on for those accounts only. Delete it after the test.
-# Switch-on day (item 67 review, N7): add E2EE_REVOKE = the same removal address as the app's VITE_E2EE_REVOKE,
-# so the server also refuses a waiting device whose key the wallet removed on the blockchain.
+# Locked (end-to-end encrypted) chat, items 56-67. Switching it on or off is a reviewed change to this file
+# (and to config/locked-chat.json for the app), never a dashboard edit. With it on, the daily job (03:17 UTC)
+# also makes the key root that .github/workflows/keyroot.yml posts on the blockchain.
+E2EE = "1"
+# The on-chain removal address: the same as "revoke" in config/locked-chat.json (the fee wallet; tests check),
+# so the server also refuses a waiting device whose key the wallet removed on the blockchain (item 67, N7).
+E2EE_REVOKE = "UQA9glRQICLj3BXhg82VIPIs2GoKqXbPTeyNIu3C_DQi84MW"
+# Older messages (item 64): from this time (unix seconds) plain sending closes and the 15-minute job seals
+# each chat's older messages to the people in it, then deletes the readable copies. Until then every chat
+# shows the date. 1798992000 = 4 Jan 2027, 00:00 Singapore time (owner may move it; keep it 7+ days after
+# switch-on). After /health shows legacyChatsLeft 0 the owner deletes secret MSG_KEY, then sets LEGACY_DONE = "1".
+LEGACY_CONVERT_AFTER = "1798992000"
 MAX_NEW_CHATS_PER_DAY = "20"
 MAX_MESSAGES_PER_MINUTE = "15"
 MAX_MESSAGES_PER_DAY = "500"
