@@ -26,9 +26,8 @@ describe('locked chat switch files', () => {
         // A wallet of its own: never the registry, the owner multisig, the fee wallet or the removal address.
         for (const other of [registry.registry, registry.owner, registry.feeWallet, locked.revoke]) expect(p).not.toBe(raw(other));
     });
-    it('only the live app may call the chat server (the test copy is gone, item 73)', () => {
-        expect(tomlVar('FRONTEND_ORIGINS')).toBe('https://app.twinseal.app,https://twinseal.pages.dev');
-        expect(toml).not.toMatch(/^FRONTEND_ORIGINS = "[^"]*claude-/m);
+    it('the live app may call the chat server; the test copy only until its devices have paired the new ones (item 73)', () => {
+        expect(tomlVar('FRONTEND_ORIGINS')).toBe('https://app.twinseal.app,https://twinseal.pages.dev,https://claude-project-thread-ezhh6a.twinseal.pages.dev');
     });
     it('the older-messages date is real, and the website and security log name the same day', () => {
         const after = Number(tomlVar('LEGACY_CONVERT_AFTER'));

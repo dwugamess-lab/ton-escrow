@@ -25,8 +25,9 @@ TON_NETWORK = "mainnet"
 # app/scripts/build-mainnet.mjs (a test checks).
 FRONTEND_DOMAIN = "app.twinseal.app"
 # The live app, plus the old address for apps opened before the move (its page now forwards to the new one).
-# The locked-chat test copy (a Cloudflare preview build) was removed on switch-on day (item 73).
-FRONTEND_ORIGINS = "https://app.twinseal.app,https://twinseal.pages.dev"
+# Last = the locked-chat test copy (item 66). It stays until the owner's test devices have paired the new
+# devices on app.twinseal.app (pair code), so the test-era locked messages carry over; then it is removed (item 73).
+FRONTEND_ORIGINS = "https://app.twinseal.app,https://twinseal.pages.dev,https://claude-project-thread-ezhh6a.twinseal.pages.dev"
 # From config/registry.mainnet.json and config/collections.mainnet.json, plus the Telegram gift
 # collections in app/src/giftCollections.ts (docs/GIFT_COLLECTIONS.md; tests check they match),
 # plus the official TON DNS collection for .ton domains (docs/TON_DOMAINS.md):

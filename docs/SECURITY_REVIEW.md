@@ -27,7 +27,6 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   server seals each chat's older messages to the people in it and deletes the readable copies; after that the
   owner deletes the server key (`MSG_KEY`). Until then, and in chats where someone has not turned locked chat on,
   the server can technically read messages. No forward secrecy, on purpose: chat history is dispute evidence.
-  The locked-chat test copy of the app no longer has access to the chat server.
 - **App on its own address.** The app moved to https://app.twinseal.app, on the twinseal.app domain Twinseal owns;
   opening the old address https://twinseal.pages.dev forwards there. Wallets now sign chat sign-in proofs for
   app.twinseal.app, and the chat server accepts only that domain. The TON Connect file that wallets read stays on
