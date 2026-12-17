@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer, webhookSecret, Env, D1, D1Stmt } from '../chat-server/src/server';
-import { visitsRollup, visitsReport, visitsDaily, visitsNow, sgDay, ownerId } from '../chat-server/src/visits';
+import { visitsRollup, visitsReport, visitsDaily, visitsNow, visitsMove, sgDay, ownerId } from '../chat-server/src/visits';
 
 const SITE = __dirname + '/../site/';
 const src = readFileSync(SITE + '_worker.js', 'utf8');
@@ -245,5 +245,66 @@ describe('chat server: daily sum-up and the owner\'s line', () => {
         expect(unset.text).toContain('save 555 (your Telegram user ID) as the secret REPORTS_TO');
         expect(unset.text).not.toMatch(/page view/);
         expect(await visitsNow(d1(new DatabaseSync(':memory:')), 0).catch(() => 'failed')).toBe('failed'); // the server answers 200 anyway (tested above)
+    });
+});
+
+// Owner setting 3 (16 Dec 2026): the website gets its own database, so /check floods can't use up the chat's.
+describe('website database moved apart from the chat database', () => {
+    const siteDb = () => { const s = new DatabaseSync(':memory:'); s.exec(readFileSync(__dirname + '/../chat-server/site-schema.sql', 'utf8')); return s; };
+    const rowsOf = (d: DatabaseSync, sql: string) => d.prepare(sql).all().map((r) => ({ ...r }));
+
+    it('site-schema.sql has exactly the tables the website writes, and the same columns as schema.sql', () => {
+        const s = siteDb();
+        const names = rowsOf(s, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((r: any) => r.name);
+        expect(names).toEqual(['meta', 'visit_days', 'visit_salt', 'visit_seen']);
+        for (const t of names) expect(rowsOf(s, `PRAGMA table_info(${t})`)).toEqual(rowsOf(db, `PRAGMA table_info(${t})`));
+        for (const t of names) expect(src).toContain(t === 'meta' ? 'INTO meta' : t); // the website really uses them
+    });
+
+    it('does nothing until the website writes to its own database, so the public /check total never drops', async () => {
+        await seed();
+        db.exec("INSERT INTO meta (key, value) VALUES ('checks:total', '120'), ('checks:2026-12-10', '7')");
+        const site = siteDb();
+        expect(await visitsMove(d1(db), d1(site), S('2026-12-11T05:00:00Z'))).toBe(0);
+        expect(rowsOf(site, 'SELECT * FROM visit_days')).toEqual([]);
+        expect(all("SELECT value FROM meta WHERE key = 'checks:total'")).toEqual([{ value: '120' }]);
+        expect(await visitsMove(d1(db), undefined, S('2026-12-11T05:00:00Z'))).toBe(0);  // no SITE_DB: nothing
+    });
+
+    it('once switched, moves finished days and the /check counts over, adding them up, and leaves today alone', async () => {
+        await seed();
+        db.exec("INSERT INTO meta (key, value) VALUES ('checks:total', '120'), ('checks:2026-12-10', '7'), ('checks:2026-12-11', '3'), ('visits_sent', '2026-12-09')");
+        const site = siteDb();
+        const { __t } = loadWorker();
+        await __t.countVisit(req(PHONE, '10.9.9.9'), { VISITS: d1(site) }, T);   // the website now counts into its own database (11 Dec)
+        site.exec("INSERT INTO meta (key, value) VALUES ('checks:total', '2'), ('checks:2026-12-11', '2')");
+        site.exec("INSERT INTO visit_days (day, views, bots, visitors) VALUES ('2026-12-10', 1, 0, 1)");
+        const t = S('2026-12-11T05:00:00Z');
+        expect(await visitsMove(d1(db), d1(site), t)).toBe(3);   // 10 Dec + checks:2026-12-10 + checks:total
+        expect(rowsOf(site, 'SELECT day, views, bots, visitors FROM visit_days ORDER BY day')).toEqual([
+            { day: '2026-12-10', views: 4, bots: 1, visitors: 3 },
+            { day: '2026-12-11', views: 1, bots: 0, visitors: null },
+        ]);
+        expect(rowsOf(site, "SELECT key, value FROM meta ORDER BY key")).toEqual([
+            { key: 'checks:2026-12-10', value: '7' }, { key: 'checks:2026-12-11', value: '2' }, { key: 'checks:total', value: '122' },
+        ]);
+        // the chat database keeps only today's rows (moved tomorrow) and its own keys
+        expect(all('SELECT day FROM visit_days')).toEqual([{ day: '2026-12-11' }]);
+        expect(all("SELECT key FROM meta WHERE key LIKE 'checks:%' OR key = 'visits_sent' ORDER BY key")).toEqual([{ key: 'checks:2026-12-11' }, { key: 'visits_sent' }]);
+        expect(await visitsMove(d1(db), d1(site), t)).toBe(0);   // running again counts nothing twice
+        expect(rowsOf(site, "SELECT value FROM meta WHERE key = 'checks:total'")).toEqual([{ value: '122' }]);
+        // next day: the rest arrives
+        __t.countVisit(req(PHONE, '10.9.9.9'), { VISITS: d1(site) }, Date.parse('2026-12-12T03:00:00Z'));
+        await new Promise((r) => setTimeout(r, 0));
+        expect(await visitsMove(d1(db), d1(site), S('2026-12-12T05:00:00Z'))).toBe(2);
+        expect(rowsOf(site, "SELECT views FROM visit_days WHERE day = '2026-12-11'")).toEqual([{ views: 3 }]);
+        expect(rowsOf(site, "SELECT value FROM meta WHERE key = 'checks:2026-12-11'")).toEqual([{ value: '5' }]);
+    });
+
+    it('the chat server reads the owner\'s numbers from SITE_DB when it is bound', () => {
+        const s = readFileSync(__dirname + '/../chat-server/src/server.ts', 'utf8');
+        expect(s).toContain('visitsNow(env.SITE_DB ?? env.DB, now())');
+        expect(s).toContain('visitsMove(env.DB, env.SITE_DB, now()).then(() => visitsDaily(env.SITE_DB ?? env.DB,');
+        expect(readFileSync(__dirname + '/../chat-server/scripts/deploy.mjs', 'utf8')).toContain("'--file=site-schema.sql'");
     });
 });

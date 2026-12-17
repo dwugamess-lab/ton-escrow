@@ -15,6 +15,12 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 17 Dec 2026
+- **App build tool updated.** Vite, the tool that builds the Mini App, moved to version 6.4, which fixes published
+  problems in its developer server (they affected developers' computers, not the live app). GitHub's library
+  warnings switched on yesterday were all checked; the remaining ones are in developer-only tools or wait for a fix
+  from the library's makers, and are watched.
+
 ### 16 Dec 2026
 - **Website on its own address.** The website moved to https://twinseal.app, a domain Twinseal owns (the app itself
   stays at twinseal.pages.dev for now). The old website address and www.twinseal.app forward there. On top of the
