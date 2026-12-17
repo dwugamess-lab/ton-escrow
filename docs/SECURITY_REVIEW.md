@@ -20,6 +20,10 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   opening the old address https://twinseal.pages.dev forwards there. Wallets now sign chat sign-in proofs for
   app.twinseal.app, and the chat server accepts only that domain. The TON Connect file that wallets read stays on
   the old address so the domain's bot protection can never block a wallet from reading it.
+- **App build tool updated.** Vite, the tool that builds the Mini App, moved to version 6.4, which fixes published
+  problems in its developer server (they affected developers' computers, not the live app). GitHub's library
+  warnings switched on yesterday were all checked; the remaining ones are in developer-only tools or wait for a fix
+  from the library's makers, and are watched.
 
 ### 16 Dec 2026
 - **Website on its own address.** The website moved to https://twinseal.app, a domain Twinseal owns (the app itself
