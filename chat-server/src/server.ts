@@ -14,7 +14,7 @@ import { parseTestWallets, statsSummary } from './stats';
 import { fromNano } from '@ton/core';
 
 // ---------- the database, as Cloudflare D1 offers it ----------
-import { visitsDaily, visitsNow, ownerId } from './visits';
+import { visitsDaily, visitsNow, visitsMove, ownerId } from './visits';
 import { keyRoutes, checkLockedSend, checkAck, checkLockedReport, e2eeOn, loadLog, makeDailyRoot, rootFile, REPORT_MAX_MESSAGES } from './keys';
 import { LEGACY_LABEL, LegacyItem, sealLegacy } from '../../app/src/e2ee/legacy';
 import { b64url, fromB64url } from '../../app/src/e2ee/keylog';
@@ -67,6 +67,7 @@ export interface Env {
                                    // messages are refused and old ones are locked to each person's own key, then wiped here.
     LEGACY_DONE?: string;       // item 64: "1" once the owner destroyed MSG_KEY: the server never decrypts anything again.
     KEYS_DB?: D1;               // optional own database for locked-chat keys (falls back to DB)
+    SITE_DB?: D1;               // optional own database of the website (visits, /check counters), bound as VISITS there (owner setting 3, 16 Dec 2026); falls back to DB
 }
 
 /** What a Worker hands to fetch(): lets work (like an alert) finish after the reply is sent. */
@@ -713,7 +714,7 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
             // Private website visitor count (item 50): only the owner (secret REPORTS_TO) gets numbers.
             const owner = ownerId(env.REPORTS_TO);
             const text = owner === msg.from.id
-                ? await visitsNow(env.DB, now())
+                ? await visitsNow(env.SITE_DB ?? env.DB, now())
                 : owner === null
                     ? `Website visit numbers go only to the Twinseal owner. Owner: save ${msg.from.id} (your Telegram user ID) as the secret REPORTS_TO on the twinseal-chat worker in Cloudflare, then send /visits again.`
                     : 'This command is only for the Twinseal team.';
@@ -1407,8 +1408,8 @@ export function createServer(makeReads: (env: Env, hooks?: ReadHooks) => ChainRe
                 // Daily key check (item 62): today's root; the GitHub publisher job posts it on TON.
                 ctx.waitUntil(makeDailyRoot(env, now()).then((r) => console.log('key root', r ? r.n : 'not due')).catch((e) => console.log('key root failed', redact(e?.message))));
                 // Private website visitor count (item 50): sum up yesterday and send the owner one line.
-                ctx.waitUntil(visitsDaily(env.DB, now(), env.BOT_TOKEN ? ownerId(env.REPORTS_TO) : null, async (chatId, text) =>
-                    (await tgCall(env, 'sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).status === 200)
+                ctx.waitUntil(visitsMove(env.DB, env.SITE_DB, now()).then(() => visitsDaily(env.SITE_DB ?? env.DB, now(), env.BOT_TOKEN ? ownerId(env.REPORTS_TO) : null, async (chatId, text) =>
+                    (await tgCall(env, 'sendMessage', { chat_id: chatId, text, disable_web_page_preview: true })).status === 200))
                     .then((sent) => console.log('website visits', sent ? 'sent' : 'not sent'))
                     .catch((e) => console.log('website visits failed', redact(e?.message))));
             }

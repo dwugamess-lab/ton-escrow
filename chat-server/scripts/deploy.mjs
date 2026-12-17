@@ -20,6 +20,9 @@ process.stdout.write(wrangler(['d1', 'execute', 'twinseal-chat', '--remote', '--
 // same tables too, or pairing, backup generations and the key log would fail there (item 67 whole-picture pass).
 const keysDb = /binding\s*=\s*"KEYS_DB"\s*\n\s*database_name\s*=\s*"([^"]+)"/.exec(readFileSync('wrangler.toml', 'utf8'));
 if (keysDb) process.stdout.write(wrangler(['d1', 'execute', keysDb[1], '--remote', '--file=schema.sql', '--yes']));
+// The website's own database (binding SITE_DB, owner setting 3): only its four tables.
+const siteDb = /binding\s*=\s*"SITE_DB"\s*\n\s*database_name\s*=\s*"([^"]+)"/.exec(readFileSync('wrangler.toml', 'utf8'));
+if (siteDb) process.stdout.write(wrangler(['d1', 'execute', siteDb[1], '--remote', '--file=site-schema.sql', '--yes']));
 
 console.log('2/3 upload the Worker');
 process.stdout.write(wrangler(['deploy']));
