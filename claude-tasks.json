@@ -526,8 +526,8 @@
       "id": 73,
       "task": "Owner: limit Cloudflare preview builds (security review 13 Dec 2026), only after item 66 (locked-chat phone test) no longer needs the test copy. Cloudflare > Workers & Pages > twinseal and twinseal-home > Settings > Builds > Branch control: preview deployments None (or only named branches). Also check that the VISITS binding and secrets of twinseal-home exist only under Production. Then remove the test origin from FRONTEND_ORIGINS in chat-server/wrangler.toml and delete the E2EE_TESTERS secret",
       "test": "A push to a new claude/ branch creates no Cloudflare Pages deployment (no 'Cloudflare Pages' check run on its commit); wrangler.toml FRONTEND_ORIGINS lists only https://twinseal.pages.dev",
-      "done": false,
-      "note": "19 Dec 2026: seller phone paired from the test copy (old messages readable); buyer phone set up fresh (24 h safety wait). Test origin removed from FRONTEND_ORIGINS (now app.twinseal.app + twinseal.pages.dev). Owner steps left: delete secret E2EE_TESTERS on worker twinseal-chat; set preview deployments to None on twinseal and twinseal-home.",
+      "done": true,
+      "note": "19 Dec 2026 DONE: E2EE_TESTERS deleted (Delete & Deploy, health OK) and preview deployments set to None on twinseal and twinseal-home (checked in the dashboard). Earlier the same day: seller phone paired from the test copy (old messages readable); buyer phone set up fresh (24 h safety wait). Test origin removed from FRONTEND_ORIGINS (now app.twinseal.app + twinseal.pages.dev). Owner steps left: delete secret E2EE_TESTERS on worker twinseal-chat; set preview deployments to None on twinseal and twinseal-home.",
       "owner": true
     },
     {
