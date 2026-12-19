@@ -25,6 +25,9 @@ of a weakness until it is fixed. Twinseal's contracts have **not** had a profess
   (`LEGACY_HISTORY` in `app/src/e2ee/keylog.ts`), so anyone can compare them with check #1. Any newer step, and
   every other wallet, gets today's rules in full. Old-address approvals also count only if the wallet signed them
   before the move (tests in `tests/E2eePeer.spec.ts`).
+- **Locked chat test copy closed.** The test copy of the app used during the phone tests (a preview address on
+  twinseal.pages.dev) can no longer talk to the chat server: only the live app's addresses are allowed
+  (`FRONTEND_ORIGINS` in `chat-server/wrangler.toml`, test in `tests/LockedChatSwitch.spec.ts`).
 
 ### 17 Dec 2026
 - **Locked chat for everyone.** End-to-end encrypted deal chat ("locked chat", design in
