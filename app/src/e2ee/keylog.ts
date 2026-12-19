@@ -18,6 +18,8 @@
 //
 // Entries are canonical JSON (sorted keys, no spaces), so the same entry always hashes the same.
 
+import { leafKey } from './keyroot';
+
 export type Net = 'mainnet' | 'testnet';
 export type DeviceKind = 'phone' | 'desktop';
 
@@ -358,7 +360,7 @@ export type Approval =
  * nothing can renew or re-add it.
  */
 export async function applyEntry(state: LogState, entryText: string, approval: Approval, at: number, c: CryptoFns,
-    revoked?: Map<string, number>): Promise<{ state: LogState; entry: KeyEntry; hash: string }> {
+    revoked?: Map<string, number>, opts: { legacy?: boolean } = {}): Promise<{ state: LogState; entry: KeyEntry; hash: string }> {
     const e = parseEntry(entryText);
     if (e.net !== state.net) throw bad('wrong network');
     if (e.wallet !== state.wallet) throw bad('wrong wallet');
@@ -419,7 +421,8 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
                 // A device may remove only devices that were added through it (F1), never leave itself and its
                 // own tree as the only devices left (F2), and do this once a day per wallet (F3). Anything
                 // else needs the wallet: a stolen device can't strip the owner's devices (item 67 review).
-                const why = deviceRemoveBlock(state, byDevice, e.target!, at);
+                // Not for the test history of LEGACY_HISTORY: those steps were taken before these limits existed.
+                const why = opts.legacy ? null : deviceRemoveBlock(state, byDevice, e.target!, at);
                 if (why) throw bad(why);
                 s.lastDeviceRemoveAt = at;
                 // Devices added through the removed one go with it, as for a wallet removal (whole-picture review,
@@ -458,20 +461,50 @@ export async function applyEntry(state: LogState, entryText: string, approval: A
 export type StoredEntry = { entry: string; auth: KeyAuth; at: number; hash: string };
 
 /**
+ * Locked chat history from before the 8-AI review limits (14-16 Dec 2026) and the app move (17 Dec 2026). Only
+ * the owner's 4 test wallets had locked chat then (server switch E2EE_TESTERS), and their logs were already posted
+ * on the blockchain in the daily key check #1 (18 Dec 2026, 02:37 UTC) as { leaf key: "seq:head" } below. Steps
+ * 1..seq of exactly these logs (the hash chain must end at that head) are replayed without the device-removal
+ * limits that came later, and their wallet approvals may name the old app address (peer.ts). Any later step, and
+ * every other wallet, gets today's rules in full. Anyone can compare this list with the posted check #1.
+ */
+export const LEGACY_HISTORY: Readonly<Record<string, string>> = {
+    'b797cce9e07384e7bf0502f3b06c59e17b70548215855d6d92a78ea4be37e0b3': '2:6e71094bcf74e5a0e603045df9e91f33eaa0caa3914e9555f40253ff9421e853',
+    '1676569f2ad80eb46fab83a5886dac15a9b76d92ead90919e7f4e275f17c9eed': '2:9bd553c8fcf9ad9716b37993995f7dc71cb75ccefcd3a760f3a70277121cd5b2',
+    '61a1422763a68ad98e26f12ac4af753d9b812de3bb2a9a0336015f0ff3002cb5': '10:44d7e6179dc796f3117b7e4b5b56d189ca28042deb27e1981e3ac052874bc3f6',
+    'd8608345c3b7dc389b4839e5bae8682527163d751ee5c03e59eb3e6e72fc8963': '2:343e95e0cedd1e8bb6c25d0ed15a02c7514b3f9532941431465b47851704500d',
+};
+
+/** How many first steps of this log are the posted test history (0 = none: today's rules for every step). */
+export async function legacySteps(c: CryptoFns, net: Net, wallet: string, entries: StoredEntry[],
+    history: Readonly<Record<string, string>> | null = net === 'mainnet' ? LEGACY_HISTORY : null): Promise<number> {
+    if (!history) return 0;
+    const v = history[await leafKey(c, net, wallet)];
+    if (!v) return 0;
+    const [n, head] = v.split(':');
+    const seq = Number(n);
+    if (!Number.isSafeInteger(seq) || seq < 1 || entries.length < seq || entries[seq - 1].hash !== head) return 0;
+    return seq;
+}
+
+/**
  * Replay a whole log. `walletOk(entry, hash)` must say whether a wallet approval is valid (the server
  * trusts what it checked when the entry arrived; peers check the proofs themselves, item 59).
  */
 export async function replayLog(net: Net, wallet: string, entries: StoredEntry[], c: CryptoFns,
-    walletOk: (e: StoredEntry) => Promise<boolean>, revoked?: Map<string, number>): Promise<LogState> {
+    walletOk: (e: StoredEntry, legacy: boolean) => Promise<boolean>, revoked?: Map<string, number>,
+    history?: Readonly<Record<string, string>> | null): Promise<LogState> {
     let s = emptyState(net, wallet);
-    for (const se of entries) {
+    const legacyN = await legacySteps(c, net, wallet, entries, history);
+    for (const [i, se] of entries.entries()) {
+        const legacy = i < legacyN;
         let approval: Approval;
         if (se.auth.by === 'device') approval = se.auth;
         else {
-            if (!(await walletOk(se))) throw bad(`wallet approval of step ${s.seq + 1} is not valid`);
+            if (!(await walletOk(se, legacy))) throw bad(`wallet approval of step ${s.seq + 1} is not valid`);
             approval = { by: 'wallet', verified: true };
         }
-        const r = await applyEntry(s, se.entry, approval, se.at, c, revoked);
+        const r = await applyEntry(s, se.entry, approval, se.at, c, revoked, { legacy });
         if (r.hash !== se.hash) throw bad(`step ${r.entry.seq} hash does not match`);
         s = r.state;
     }
