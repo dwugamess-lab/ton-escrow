@@ -19,6 +19,13 @@ binding = "DB"
 database_name = "twinseal-chat"
 database_id = "8ee796d3-74b5-47b2-be7b-82ea30b19d41"
 
+# The website's own database (owner setting 3, 19 Dec 2026). The website (Pages project twinseal-home) binds it as
+# VISITS; here it is only read for the owner's /visits numbers and the daily move of finished days (src/visits.ts).
+[[d1_databases]]
+binding = "SITE_DB"
+database_name = "twinseal-site"
+database_id = "914f1c93-0910-45f4-8339-d8c798b40466"
+
 [vars]
 TON_NETWORK = "mainnet"
 # The app's own address (item 8, 17 Dec 2026): wallets sign chat sign-in proofs for it. Must equal LIVE_APP_URL in
