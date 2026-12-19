@@ -139,7 +139,7 @@ Anyone can close an expired trade themselves too, so the keeper is a convenience
   project; the address is fixed in `app/scripts/build-mainnet.mjs`). Build settings in Cloudflare: `NODE_VERSION` and `VITE_TONCENTER_KEY` (a throwaway, rate-limited key: it ends up in the public
   page, so never reuse the keeper's key).
 - **Testnet:** GitHub Pages, published by `.github/workflows/deploy-pages.yml` whenever `app/` or the testnet
-  config changes on `main`: https://dwugamess-lab.github.io/ton-escrow/
+  config changes on `main`: https://twinseal-app.github.io/ton-escrow/
 - **Telegram Serverless** (`deploy-app.yml`, manual) is ready for when it leaves its beta waitlist: save
   BotFather → bot → Serverless → CLI Access token as the secret `TGCLOUD_TOKEN`.
 

@@ -43,7 +43,7 @@ fix this file in the same pull request.
 | Beta limits | 500 GRAM per trade, **0% fee** (multisig order #2), 0.1 GRAM minimum price | |
 | Vetted collections (mainnet) | Telegram Usernames `EQCA14o1-…zwnPi`, Anonymous Telegram Numbers `EQAOQdwd…si5N` | `config/collections.mainnet.json` |
 | Tests | 106 of 106 pass (`npm test`, about 2 minutes) | Run 8 Dec |
-| Testnet app | https://dwugamess-lab.github.io/ton-escrow/ (GitHub Pages, `deploy-pages.yml`). Testnet owner/fee wallet: the owner's everyday wallet ending `7hrS`. Testnet cap: 4,000 GRAM | |
+| Testnet app | https://twinseal-app.github.io/ton-escrow/ (GitHub Pages, `deploy-pages.yml`). Testnet owner/fee wallet: the owner's everyday wallet ending `7hrS`. Testnet cap: 4,000 GRAM | |
 
 **Deleted on 8 Dec 2026 (with the owner's approval):** the old bot @PactlyMarketBot, and the old
 Cloudflare Pages project `pactly-app` (pactly-app.pages.dev). Neither can come back. The repository was
@@ -53,7 +53,7 @@ renamed in PR #20; the app moved to twinseal.pages.dev.
 
 | Where | What is there | Who can change it |
 |---|---|---|
-| GitHub `dwugamess-lab/ton-escrow` | All code, rules, checklist, docs, workflows | Claude via pull requests; owner merges |
+| GitHub `twinseal-app/ton-escrow` (organization `twinseal-app`, owned by the owner's account `dwugamess-lab`; moved there 19 Dec 2026, old links forward) | All code, rules, checklist, docs, workflows | Claude via pull requests; owner merges |
 | Cloudflare (account Dwu.gamess@gmail.com) → Workers & Pages → **twinseal** | Builds `main` automatically. Build command `cd app && npm ci && npm run build:mainnet`, output `app/dist`. Variables: `APP_URL=https://twinseal.pages.dev`, `NODE_VERSION=22`, `VITE_TONCENTER_KEY` (secret, never read or copy it) | Owner (Claude guides with marked buttons) |
 | Telegram @BotFather (owner's account) | @TwinsealBot settings: menu button, Mini App URL, description, about, avatar | Claude in the owner's Telegram Web when asked; owner approves |
 | Telegram Desktop on the owner's PC, or the phone app | Where bot **previews** can be added (not Telegram Web). **Videos fail silently from Desktop** (tested again 9 Dec 2026): add videos from the phone app. New previews are added in front of the old ones, so add them last-to-first | Claude via computer use, or the owner |
@@ -122,6 +122,15 @@ which must return nothing.
 10. **Professional audit** before raising the 500 GRAM limit or switching fees on.
 11. **Later ideas the owner agreed to:** a separate landing page (item 7), a tutorial video (script = item
     6), a @TwinsealUpdates announcement channel, bot notifications, daily X posts.
+
+- **19 Dec 2026: repo moved to the organization `twinseal-app`** (the name `twinseal` was already taken by
+  someone else). GitHub forwards old `dwugamess-lab/ton-escrow` links and git remotes. Secrets, the `wallets`
+  environment, the "Protect main" ruleset and the scanners moved with it. The Cloudflare GitHub app is installed on
+  `twinseal-app` for this repo only, and the Pages projects `twinseal` and `twinseal-home` and the Worker
+  `twinseal-chat` were disconnected and reconnected to `twinseal-app/ton-escrow` (Cloudflare does not follow a
+  transfer by itself). After a reconnect, Pages resets "Preview branch" to "All": it was set back to None on both.
+  The testnet copy moved to `https://twinseal-app.github.io/ton-escrow/` (GitHub does not forward Pages addresses).
+  The chat Worker address still says `dwu-gamess` (that is the Cloudflare account's subdomain, not GitHub).
 
 ## 5. Brand
 

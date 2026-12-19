@@ -568,7 +568,7 @@ function checkPage(q, r, origin, typed = '', countLine = '') {
   </div>
 </main>
 <footer class="foot">
-  <div class="w"><a class="logo" href="/">${logo}Twinseal</a><p class="fnote">Only @TwinsealBot is ours. We never message you first. <a href="/">Home</a> · <a href="https://x.com/TwinsealApp">X @TwinsealApp</a> · <a href="https://github.com/dwugamess-lab/ton-escrow">Code</a></p></div>
+  <div class="w"><a class="logo" href="/">${logo}Twinseal</a><p class="fnote">Only @TwinsealBot is ours. We never message you first. <a href="/">Home</a> · <a href="https://x.com/TwinsealApp">X @TwinsealApp</a> · <a href="https://github.com/twinseal-app/ton-escrow">Code</a></p></div>
 </footer>
 </body>
 </html>`;

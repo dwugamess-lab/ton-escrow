@@ -14,7 +14,7 @@ Please read it first: issues listed there as known or accepted are not new findi
 ## How to report (privately)
 
 1. Open GitHub's private form:
-   **[Report a vulnerability](https://github.com/dwugamess-lab/ton-escrow/security/advisories/new)**
+   **[Report a vulnerability](https://github.com/twinseal-app/ton-escrow/security/advisories/new)**
    (needs a free GitHub account). Only you and the Twinseal maintainers can see the report.
 2. Include:
    - what goes wrong and who loses what (item, GRAM, or access);
@@ -26,7 +26,7 @@ Please read it first: issues listed there as known or accepted are not new findi
 Never send anyone your recovery words. Twinseal will never ask for them, and never messages you first.
 
 Non-security bugs (wording, layout, a broken button) go to ordinary
-[GitHub issues](https://github.com/dwugamess-lab/ton-escrow/issues).
+[GitHub issues](https://github.com/twinseal-app/ton-escrow/issues).
 
 ## In scope
 
@@ -67,7 +67,7 @@ Most serious first:
 ## Rules for testing
 
 - **Use your own trades and wallets.** Test on testnet or in the TON Sandbox (`npm test`) wherever you can.
-  The testnet app is at https://dwugamess-lab.github.io/ton-escrow/.
+  The testnet app is at https://twinseal-app.github.io/ton-escrow/.
 - Never touch, block or front-run other people's trades on mainnet, and never move funds that are not yours.
 - No spam, flooding or denial-of-service against the contracts, the app or its data services.
 - Stop as soon as you have shown the problem, and report it straight away.
