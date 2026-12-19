@@ -8,7 +8,7 @@ import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { e2eeReady, deriveDeviceKeys, newAccountKey, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
 import { isSealedName, logDeviceName, ownDeviceName } from '../app/src/e2ee/devname';
-import { PENDING_KEPT, walletProofTimeOk } from '../app/src/e2ee/peer';
+import { OLD_APP_DOMAIN, PENDING_KEPT, proofDomainOk, walletProofTimeOk } from '../app/src/e2ee/peer';
 import { WALLET_ADD_WAIT } from '../app/src/e2ee/keylog';
 import {
     CERT_SECONDS, DEVICE_REMOVE_GAP_S, GENESIS, StoredEntry, approvalTree, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns,
@@ -156,6 +156,29 @@ describe('wallet approvals checked by the peer (item 59)', () => {
             expect(await checkWalletApproval(noNet, w.raw, otherSite.entries[0])).toBe(false);
         });
     }
+
+    it('19 Dec 2026: after the move to app.twinseal.app, only twinseal.pages.dev proofs signed before the move still count', async () => {
+        expect(OLD_APP_DOMAIN).toEqual({ domain: 'twinseal.pages.dev', before: Date.parse('2026-12-17T06:00:00Z') / 1000 });
+        const w = makeWallet('v4r2', 'moved');
+        const live = { ...env(async () => { throw new Error('no network'); }), domain: 'app.twinseal.app', oldDomain: OLD_APP_DOMAIN };
+        const before = OLD_APP_DOMAIN.before - 5 * 86400; // a tester's step 1 on 12 Dec
+        const old = await new LogBuilder(w).add(dev(), 'wallet', before, { stateInit: true, domain: 'twinseal.pages.dev' });
+        expect(await checkWalletApproval(live, w.raw, old.entries[0])).toBe(true);
+        // the same old address with a proof signed after the move: refused (the server could only have taken it earlier)
+        const after = await new LogBuilder(w).add(dev(), 'wallet', OLD_APP_DOMAIN.before + 60, { stateInit: true, domain: 'twinseal.pages.dev' });
+        expect(await checkWalletApproval(live, w.raw, after.entries[0])).toBe(false);
+        // no other older address: the test copy's own address and look-alikes are refused, even before the move
+        for (const d of ['claude-project-thread-ezhh6a.twinseal.pages.dev', 'twinseal.pages.dev.evil.example', 'evil.example', 'twinseal.app']) {
+            const other = await new LogBuilder(w).add(dev(), 'wallet', before, { stateInit: true, domain: d });
+            expect(await checkWalletApproval(live, w.raw, other.entries[0])).toBe(false);
+        }
+        // the new address works as before
+        const now = await new LogBuilder(w).add(dev(), 'wallet', OLD_APP_DOMAIN.before + 3600, { stateInit: true, domain: 'app.twinseal.app' });
+        expect(await checkWalletApproval(live, w.raw, now.entries[0])).toBe(true);
+        // without oldDomain (testnet, any other build), the old address is refused
+        expect(await checkWalletApproval({ ...live, oldDomain: undefined }, w.raw, old.entries[0])).toBe(false);
+        expect(proofDomainOk({ domain: 'app.twinseal.app', oldDomain: OLD_APP_DOMAIN }, { domain: { value: 'twinseal.pages.dev' }, timestamp: 1.5 })).toBe(false);
+    });
 
     it('a proof for another step, or far from when it arrived, is refused', async () => {
         const w = makeWallet('v4r2', 'q');

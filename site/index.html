@@ -145,6 +145,9 @@
   <div class="w">
     <div class="shead"><span class="kick">Security updates</span><h2 class="mt22">Safer, day by day.</h2><p class="lede">Every change that makes Twinseal safer, newest first. Facts only: Twinseal is not professionally audited yet.</p></div>
     <ol class="days" tabindex="0" aria-label="Security updates, newest first. Scroll for older days.">
+      <li><time datetime="2026-12-19">19 Dec 2026</time><ul>
+        <li><b>Locked chat key check after the app move.</b> Wallet approvals for locked chat made before the app moved to app.twinseal.app named the old address, so those few early chats (only our own test accounts) stopped for safety. The app now also accepts that one older Twinseal address, but only for approvals signed before the move; anything newer must name the new address.</li>
+      </ul></li>
       <li><time datetime="2026-12-17">17 Dec 2026</time><ul>
         <li><b>Locked chat for everyone.</b> End-to-end encrypted deal chat is switched on for all users: once both people turn it on with their wallets, new messages are sealed on their own devices and our server can't read them. It was tested on Android phones, an iPhone, Telegram Web and Telegram Desktop with two wallet apps, and read line by line by eight AIs until all agreed. It is not independently audited yet. A daily fingerprint of everyone's device keys is posted on the blockchain so a swapped key can be caught. Older messages are sealed to the people in each chat from 4 Jan 2027, then the readable copies are deleted.</li>
         <li><b>App on its own address.</b> The app now lives at app.twinseal.app, on the domain Twinseal owns; the old address forwards there. Wallet sign-ins for deal chat are only accepted for the new address.</li>

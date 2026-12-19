@@ -15,6 +15,15 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 19 Dec 2026
+- **Locked chat key check after the app move.** Each person's app checks the other person's list of device keys,
+  including the wallet approval of every step. Since the app moved to app.twinseal.app, it only accepted approvals
+  naming that address. Accounts that turned on locked chat before the move (only Twinseal's own test accounts) had
+  first steps approved for the old address, twinseal.pages.dev, so their chats stopped for safety. The app now also
+  accepts that one older Twinseal address, and only for approvals the wallet signed before the move (17 Dec 2026,
+  06:00 UTC). Any approval signed later must name app.twinseal.app. No other address is accepted (tests in
+  `tests/E2eePeer.spec.ts`).
+
 ### 17 Dec 2026
 - **Locked chat for everyone.** End-to-end encrypted deal chat ("locked chat", design in
   `docs/E2EE_CHAT_DESIGN.md`) is switched on for all users (server `E2EE = "1"`, app switch in
