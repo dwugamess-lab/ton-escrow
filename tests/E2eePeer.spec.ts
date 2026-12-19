@@ -8,10 +8,11 @@ import { keyPairFromSeed, sign, KeyPair } from '@ton/crypto';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
 import { e2eeReady, deriveDeviceKeys, newAccountKey, newDeviceSeed, DeviceKeys } from '../app/src/e2ee/core';
 import { isSealedName, logDeviceName, ownDeviceName } from '../app/src/e2ee/devname';
-import { PENDING_KEPT, walletProofTimeOk } from '../app/src/e2ee/peer';
+import { leafKey } from '../app/src/e2ee/keyroot';
+import { OLD_APP_DOMAIN, PENDING_KEPT, proofDomainOk, walletProofTimeOk } from '../app/src/e2ee/peer';
 import { WALLET_ADD_WAIT } from '../app/src/e2ee/keylog';
 import {
-    CERT_SECONDS, DEVICE_REMOVE_GAP_S, GENESIS, StoredEntry, approvalTree, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns,
+    CERT_SECONDS, DEVICE_REMOVE_GAP_S, GENESIS, LEGACY_HISTORY, StoredEntry, legacySteps, approvalTree, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, pairCode, replayLog, walletPayload, webCryptoFns,
 } from '../app/src/e2ee/keylog';
 import {
     MAINNET_PROVIDERS, PeerCheckError, PeerEnv, Pin, chainKey, checkPeerLog, checkWalletApproval, keyFromStateInit, noticeText, safetyNumber,
@@ -156,6 +157,33 @@ describe('wallet approvals checked by the peer (item 59)', () => {
             expect(await checkWalletApproval(noNet, w.raw, otherSite.entries[0])).toBe(false);
         });
     }
+
+    it('19 Dec 2026: after the move to app.twinseal.app, only twinseal.pages.dev proofs signed before the move still count', async () => {
+        expect(OLD_APP_DOMAIN).toEqual({ domain: 'twinseal.pages.dev', before: Date.parse('2026-12-17T06:00:00Z') / 1000 });
+        const w = makeWallet('v4r2', 'moved');
+        const live = { ...env(async () => { throw new Error('no network'); }), domain: 'app.twinseal.app', oldDomain: OLD_APP_DOMAIN };
+        const before = OLD_APP_DOMAIN.before - 5 * 86400; // a tester's step 1 on 12 Dec
+        const old = await new LogBuilder(w).add(dev(), 'wallet', before, { stateInit: true, domain: 'twinseal.pages.dev' });
+        expect(await checkWalletApproval(live, w.raw, old.entries[0], true)).toBe(true);
+        // ...but only for a step of the posted test history: the same proof in any other log is refused
+        expect(await checkWalletApproval(live, w.raw, old.entries[0])).toBe(false);
+        // the same old address with a proof signed after the move: refused (the server could only have taken it earlier)
+        const after = await new LogBuilder(w).add(dev(), 'wallet', OLD_APP_DOMAIN.before + 60, { stateInit: true, domain: 'twinseal.pages.dev' });
+        expect(await checkWalletApproval(live, w.raw, after.entries[0], true)).toBe(false);
+        // no other older address: the test copy's own address and look-alikes are refused, even before the move
+        for (const d of ['claude-project-thread-ezhh6a.twinseal.pages.dev', 'twinseal.pages.dev.evil.example', 'evil.example', 'twinseal.app']) {
+            const other = await new LogBuilder(w).add(dev(), 'wallet', before, { stateInit: true, domain: d });
+            expect(await checkWalletApproval(live, w.raw, other.entries[0], true)).toBe(false);
+        }
+        // the new address works as before
+        const now = await new LogBuilder(w).add(dev(), 'wallet', OLD_APP_DOMAIN.before + 3600, { stateInit: true, domain: 'app.twinseal.app' });
+        expect(await checkWalletApproval(live, w.raw, now.entries[0])).toBe(true);
+        // without oldDomain (testnet, any other build), the old address is refused
+        expect(await checkWalletApproval({ ...live, oldDomain: undefined }, w.raw, old.entries[0], true)).toBe(false);
+        expect(proofDomainOk({ domain: 'app.twinseal.app', oldDomain: OLD_APP_DOMAIN }, { domain: { value: 'twinseal.pages.dev' }, timestamp: 1.5 }, true)).toBe(false);
+        expect(proofDomainOk({ domain: 'app.twinseal.app', oldDomain: OLD_APP_DOMAIN }, { domain: { value: 'twinseal.pages.dev' }, timestamp: OLD_APP_DOMAIN.before - 1 }, true)).toBe(true);
+        expect(proofDomainOk({ domain: 'app.twinseal.app', oldDomain: OLD_APP_DOMAIN }, { domain: { value: 'twinseal.pages.dev' }, timestamp: OLD_APP_DOMAIN.before }, true)).toBe(false);
+    });
 
     it('a proof for another step, or far from when it arrived, is refused', async () => {
         const w = makeWallet('v4r2', 'q');
@@ -369,6 +397,46 @@ describe('devices: certificates, renewals and on-chain removal (item 61)', () =>
         const s = await replay(b);
         expect(deviceRemoveBlock(s, pk(a.signPk), pk(b1.signPk), T0 + 120)).toMatch(/use the wallet/);
         expect(deviceRemoveBlock(s, pk(b1.signPk), pk(b1.signPk), T0 + 120)).toBeNull();
+    });
+
+    it('19 Dec 2026: only the posted test history (exact wallet + head) is replayed without the later removal limits', async () => {
+        const a = dev(), b1 = dev(), b2 = dev();
+        const b = await new LogBuilder(w()).add(a, 'wallet', T0);
+        await b.add(b1, a, T0 + 60);
+        await b.remove(b1, a, T0 + 120);          // F2 refuses this today (13 Dec test: the phone removed the PC)
+        await expect(replay(b)).rejects.toThrow(/use the wallet/);
+        const key = await leafKey(C, 'mainnet', b.w.raw);
+        const pinned = { [key]: `3:${b.entries[2].hash}` };
+        const ok = (h: Record<string, string> | null) => replayLog('mainnet', b.w.raw, b.entries, C, async () => true, undefined, h);
+        expect((await ok(pinned)).seq).toBe(3);
+        expect(await legacySteps(C, 'mainnet', b.w.raw, b.entries, pinned)).toBe(3);
+        // another head, another wallet, a log shorter than the pin, or testnet: no exception
+        await expect(ok({ [key]: `3:${'ab'.repeat(32)}` })).rejects.toThrow(/use the wallet/);
+        await expect(ok({ [await leafKey(C, 'mainnet', makeWallet('v4r2', 'other').raw)]: `3:${b.entries[2].hash}` })).rejects.toThrow(/use the wallet/);
+        expect(await legacySteps(C, 'mainnet', b.w.raw, b.entries.slice(0, 2), pinned)).toBe(0);
+        expect(await legacySteps(C, 'testnet', b.w.raw, b.entries)).toBe(0);
+        // a step AFTER the pinned history gets today's rules in full
+        const later = await new LogBuilder(w()).add(a, 'wallet', T0);
+        await later.add(b1, a, T0 + 60);
+        await later.add(b2, a, T0 + 90);
+        await later.remove(b2, a, T0 + 120);
+        await later.remove(b1, a, T0 + 120 + DEVICE_REMOVE_GAP_S);
+        const lk = await leafKey(C, 'mainnet', later.w.raw);
+        await expect(replayLog('mainnet', later.w.raw, later.entries, C, async () => true, undefined, { [lk]: `3:${later.entries[2].hash}` })).rejects.toThrow(/use the wallet/);
+        // malformed pins never turn the exception on
+        for (const bad of ['', '3', '0:' + b.entries[2].hash, '-1:' + b.entries[2].hash, '3.5:' + b.entries[2].hash, 'x:' + b.entries[2].hash, '4:' + b.entries[2].hash]) {
+            expect(await legacySteps(C, 'mainnet', b.w.raw, b.entries, { [key]: bad })).toBe(0);
+        }
+        // a step after the pinned prefix is never "legacy", so an old-address wallet proof there is refused (round 2, Mistral)
+        const two = await new LogBuilder(w()).add(a, 'wallet', T0);
+        await two.add(b2, 'wallet', T0 + 60);
+        const seen: boolean[] = [];
+        await replayLog('mainnet', two.w.raw, two.entries, C, async (_se, legacy) => { seen.push(legacy); return true; }, undefined,
+            { [await leafKey(C, 'mainnet', two.w.raw)]: `1:${two.entries[0].hash}` });
+        expect(seen).toEqual([true, false]);
+        // the built-in list is exactly the 4 wallets of the posted check #1, each with a sane "seq:head"
+        expect(Object.keys(LEGACY_HISTORY)).toHaveLength(4);
+        for (const [k, v] of Object.entries(LEGACY_HISTORY)) { expect(k).toMatch(/^[0-9a-f]{64}$/); expect(v).toMatch(/^[1-9]\d*:[0-9a-f]{64}$/); }
     });
 
     it('item 67 review C1(c): the wallet or the chain removes the named device and everything added through it', async () => {

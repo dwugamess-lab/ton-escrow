@@ -140,7 +140,9 @@ function b64std(s: string): Uint8Array {
 
 export type PeerEnv = {
     crypto: CryptoFns;
-    domain: string;               // the app's domain the proof must name, e.g. twinseal.pages.dev
+    domain: string;               // the app's domain the proof must name, e.g. app.twinseal.app
+    /** Twinseal's one older app address, accepted only for proofs signed before the app moved (see OLD_APP_DOMAIN). */
+    oldDomain?: { domain: string; before: number };
     fetch: FetchLike;
     providers: Providers;
     keyCache?: Map<string, string>; // wallet → key, for this session
@@ -167,12 +169,29 @@ export function walletProofTimeOk(se: { entry: string; at: number }, timestamp: 
     return age <= (waits ? WALLET_ADD_WAIT + PENDING_KEPT + 3600 : 3600);
 }
 
+/**
+ * The live app moved from twinseal.pages.dev to app.twinseal.app on 17 Dec 2026 (PR 114). Wallet approvals in the
+ * owner's test history (keylog.ts LEGACY_HISTORY, posted on the blockchain) name the old address, and the chat
+ * server accepted them then. Accept that one older address of ours only for those steps, and only for proofs whose
+ * wallet-signed time is before the move (19 Dec 2026: the testers' chat stopped, "wallet approval of step 1 is not valid").
+ */
+export const OLD_APP_DOMAIN = { domain: 'twinseal.pages.dev', before: 1797487200 /* 2026-12-17 06:00 UTC */ } as const;
+
+/** Does the proof name this app's address (or its older one, signed before the move)? */
+export function proofDomainOk(env: Pick<PeerEnv, 'domain' | 'oldDomain'>, p: { domain?: { value?: string }; timestamp: number }, legacy: boolean): boolean {
+    const d = p.domain?.value;
+    if (d === env.domain) return true;
+    // Only for a step of the posted test history (keylog.ts LEGACY_HISTORY), never for any other step or wallet.
+    const old = env.oldDomain;
+    return legacy && !!old && d === old.domain && Number.isSafeInteger(p.timestamp) && p.timestamp < old.before;
+}
+
 /** Checks one wallet approval of one entry. */
-export async function checkWalletApproval(env: PeerEnv, wallet: string, se: StoredEntry): Promise<boolean> {
+export async function checkWalletApproval(env: PeerEnv, wallet: string, se: StoredEntry, legacy = false): Promise<boolean> {
     if (se.auth.by !== 'wallet') return false;
     const p = se.auth.proof;
     const stateInit = se.auth.stateInit;
-    if (p.domain?.value !== env.domain) return false;
+    if (!proofDomainOk(env, p, legacy)) return false;
     let parts;
     try { parts = splitWalletPayload(p.payload); } catch { return false; }
     if (parts.hash !== se.hash) return false;
@@ -269,7 +288,7 @@ export async function checkPeerLog(
     // 2. Replay everything, checking each wallet approval ourselves.
     let state: LogState;
     try {
-        state = await replayLog(net, wallet, entries, env.crypto, (se) => checkWalletApproval(env, wallet, se), revoked);
+        state = await replayLog(net, wallet, entries, env.crypto, (se, legacy) => checkWalletApproval(env, wallet, se, legacy), revoked);
     } catch (e) {
         if (e instanceof PeerCheckError) throw e;
         throw new PeerCheckError(`This person's security keys failed a check (${e instanceof KeyLogError ? e.message : 'bad data'}). Chat stopped for safety.`, 'invalid');

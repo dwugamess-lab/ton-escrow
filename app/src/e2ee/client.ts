@@ -15,7 +15,7 @@ import {
 import {
     CERT_SECONDS, GENESIS, LogState, MAX_HISTORY_CHARS, StoredEntry, activeDevices, approvalTree, b64url, deviceRemoveBlock, canonical, entryHash, entrySigMessage, walletPayload, webCryptoFns,
 } from './keylog';
-import { MAINNET_PROVIDERS, PeerEnv, Pin, TESTNET_PROVIDERS, checkPeerLog } from './peer';
+import { MAINNET_PROVIDERS, OLD_APP_DOMAIN, PeerEnv, Pin, TESTNET_PROVIDERS, checkPeerLog } from './peer';
 import { DeviceStore, LockedChat, Transport, accountKeysFor } from './session';
 import { JoinRow, JoinTicket, answerJoin, joinCode, joinRows, startJoin } from './pairing';
 import { approveCheck } from './deviceCheck';
@@ -64,7 +64,10 @@ const REVOCATIONS: NonNullable<PeerEnv['revocationCache']> = new Map();
 
 export function peerEnv(): PeerEnv {
     return {
-        crypto: C, domain: APP_DOMAIN, fetch: (u, i) => chainFetch(u, i),
+        crypto: C, domain: APP_DOMAIN,
+        // Live mainnet app only: its key logs from before the move to app.twinseal.app name the old address.
+        oldDomain: NETWORK === 'mainnet' && APP_DOMAIN === 'app.twinseal.app' ? OLD_APP_DOMAIN : undefined,
+        fetch: (u, i) => chainFetch(u, i),
         providers: NETWORK === 'mainnet' ? MAINNET_PROVIDERS : TESTNET_PROVIDERS, keyCache: WALLET_KEYS,
         revokeAddress: REVOKE_ADDRESS || undefined, revocationCache: REVOCATIONS,
     };

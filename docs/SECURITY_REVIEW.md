@@ -15,6 +15,17 @@ change went live. Days with no security change are left out. Each entry is short
 sections further down. Rules for this log: only facts, nothing called "audited" or "fully secure", and no details
 of a weakness until it is fixed. Twinseal's contracts have **not** had a professional audit yet.
 
+### 19 Dec 2026
+- **Locked chat: the owner's early test history.** Each person's app re-checks the other person's whole list of
+  device keys under today's rules. The only lists made before those rules (the device-removal limits from the
+  14-16 Dec review, and wallet approvals naming the old address twinseal.pages.dev from before the 17 Dec move)
+  are the owner's 4 test wallets, which had locked chat early; they stopped with a safety warning. Their history
+  up to the point already posted on the blockchain in daily key check #1 (18 Dec 2026) is now replayed without
+  those two later rules, and nothing else: the exact wallets and the last step of each are written in the code
+  (`LEGACY_HISTORY` in `app/src/e2ee/keylog.ts`), so anyone can compare them with check #1. Any newer step, and
+  every other wallet, gets today's rules in full. Old-address approvals also count only if the wallet signed them
+  before the move (tests in `tests/E2eePeer.spec.ts`).
+
 ### 17 Dec 2026
 - **Locked chat for everyone.** End-to-end encrypted deal chat ("locked chat", design in
   `docs/E2EE_CHAT_DESIGN.md`) is switched on for all users (server `E2EE = "1"`, app switch in
