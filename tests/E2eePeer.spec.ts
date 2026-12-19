@@ -423,6 +423,17 @@ describe('devices: certificates, renewals and on-chain removal (item 61)', () =>
         await later.remove(b1, a, T0 + 120 + DEVICE_REMOVE_GAP_S);
         const lk = await leafKey(C, 'mainnet', later.w.raw);
         await expect(replayLog('mainnet', later.w.raw, later.entries, C, async () => true, undefined, { [lk]: `3:${later.entries[2].hash}` })).rejects.toThrow(/use the wallet/);
+        // malformed pins never turn the exception on
+        for (const bad of ['', '3', '0:' + b.entries[2].hash, '-1:' + b.entries[2].hash, '3.5:' + b.entries[2].hash, 'x:' + b.entries[2].hash, '4:' + b.entries[2].hash]) {
+            expect(await legacySteps(C, 'mainnet', b.w.raw, b.entries, { [key]: bad })).toBe(0);
+        }
+        // a step after the pinned prefix is never "legacy", so an old-address wallet proof there is refused (round 2, Mistral)
+        const two = await new LogBuilder(w()).add(a, 'wallet', T0);
+        await two.add(b2, 'wallet', T0 + 60);
+        const seen: boolean[] = [];
+        await replayLog('mainnet', two.w.raw, two.entries, C, async (_se, legacy) => { seen.push(legacy); return true; }, undefined,
+            { [await leafKey(C, 'mainnet', two.w.raw)]: `1:${two.entries[0].hash}` });
+        expect(seen).toEqual([true, false]);
         // the built-in list is exactly the 4 wallets of the posted check #1, each with a sane "seq:head"
         expect(Object.keys(LEGACY_HISTORY)).toHaveLength(4);
         for (const [k, v] of Object.entries(LEGACY_HISTORY)) { expect(k).toMatch(/^[0-9a-f]{64}$/); expect(v).toMatch(/^[1-9]\d*:[0-9a-f]{64}$/); }
